@@ -6,7 +6,7 @@ use std::{
 };
 
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite},
+    io::{AsyncRead, AsyncWrite},
     time::Instant,
 };
 
@@ -19,7 +19,7 @@ use crate::consent::{
 
 pub(in crate::win::remote_ipc) const WORKER_HELLO: &[u8] = b"worker-ready/1";
 pub(in crate::win::remote_ipc) const BROKER_HELLO: &[u8] = b"broker-ready/1";
-/// The companion's greeting to the privileged worker of a session with UAC rights.
+/// The companion's greeting to a privileged worker.
 pub(in crate::win::remote_ipc) const MEDIA_HELLO: &[u8] = b"media-ready/1";
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -83,28 +83,17 @@ impl Participant {
                     super::media::worker(connection).await
                 }
                 Self::Privileged => {
-                    let (connection, media) =
+                    let connection =
                         delivery::receive_privileged(&image, deadline, async |destination| {
                             let mut connection = destination.connect()?;
                             connection.send(WORKER_HELLO, deadline).await?;
-                            let hello = connection.receive(deadline).await?;
-                            let media = match &*hello {
-                                BROKER_HELLO => false,
-                                MEDIA_HELLO => true,
-                                _ => return Err(denied()),
-                            };
-                            Ok((connection, media))
+                            expect(&mut connection, MEDIA_HELLO, deadline).await?;
+                            Ok(connection)
                         })
                         .await?;
                     reached(Stage::Connected);
                     reached(Stage::Standby);
-                    // The service itself stands by; the companion of a session with UAC rights
-                    // runs the secure desktop and elevated input through this worker.
-                    if media {
-                        super::media::privileged(connection).await
-                    } else {
-                        standby(connection).await
-                    }
+                    super::media::privileged(connection).await
                 }
                 Self::Consent => {
                     consent(
@@ -119,7 +108,12 @@ impl Participant {
                         delivery::receive_companion(&image, deadline).await?;
                     let mut connection = listener.accept(deadline).await?;
                     expect(&mut connection, WORKER_HELLO, deadline).await?;
-                    connection.send(BROKER_HELLO, deadline).await?;
+                    let hello = if connection.peer.privileged() {
+                        MEDIA_HELLO
+                    } else {
+                        BROKER_HELLO
+                    };
+                    connection.send(hello, deadline).await?;
                     let control = launcher.connected(deadline).await?;
                     reached(Stage::Connected);
                     reached(Stage::Standby);
@@ -232,24 +226,6 @@ pub(in crate::win::remote_ipc) async fn expect<S: AsyncRead + AsyncWrite + AsRaw
     Ok(())
 }
 
-// No operation has been authorized. Await EOF without a heartbeat and refuse any payload.
-async fn standby<S: AsyncRead + Unpin>(connection: Connection<S>) -> io::Result<()> {
-    let mut pipe = connection.pipe.ok_or_else(denied)?;
-    match pipe.read(&mut [0u8; 1]).await {
-        Ok(0) => Ok(()),
-        Ok(_) => Err(denied()),
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::BrokenPipe | io::ErrorKind::NotConnected
-            ) =>
-        {
-            Ok(())
-        }
-        Err(error) => Err(error),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::tests::pair;
@@ -262,25 +238,6 @@ mod tests {
         worker.send(BROKER_HELLO, deadline).await.unwrap();
         assert_eq!(
             expect(&mut broker, WORKER_HELLO, deadline)
-                .await
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::PermissionDenied
-        );
-    }
-
-    #[tokio::test]
-    async fn standby_exits_on_disconnect_and_rejects_unsolicited_data() {
-        let (broker, worker) = pair().await;
-        drop(worker);
-        super::super::bounded(Instant::now() + IO_TIMEOUT, standby(broker))
-            .await
-            .unwrap();
-        let (broker, mut worker) = pair().await;
-        let deadline = Instant::now() + IO_TIMEOUT;
-        worker.send(WORKER_HELLO, deadline).await.unwrap();
-        assert_eq!(
-            super::super::bounded(deadline, standby(broker))
                 .await
                 .unwrap_err()
                 .kind(),

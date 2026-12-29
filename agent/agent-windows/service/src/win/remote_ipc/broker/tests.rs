@@ -26,7 +26,6 @@ use super::*;
 
 const CHILD: &str = "win::remote_ipc::broker::tests::companion_child";
 const USER_CHILD: &str = "win::remote_ipc::broker::tests::ordinary_bootstrap_child";
-const PRIVILEGED_CHILD: &str = "win::remote_ipc::broker::tests::privileged_participant_child";
 const CONSENT_CHILD: &str = "win::remote_ipc::broker::tests::consent_participant_child";
 
 #[test]
@@ -42,7 +41,7 @@ fn ordinary_process_cannot_prepare_a_system_companion() {
 fn duplication_creates_a_separate_noninherited_token_without_changing_its_source() {
     let source = current_token(TOKEN_QUERY | TOKEN_DUPLICATE).unwrap();
     let before = Token::read(&source).unwrap();
-    let mut attributes = access("S-1-5-5-123-456", TOKEN_QUERY, TOKEN_ALL_ACCESS).unwrap();
+    let mut attributes = access(Some("S-1-5-5-123-456"), TOKEN_QUERY, TOKEN_ALL_ACCESS).unwrap();
     let copy = copy(&source, &mut attributes).unwrap();
     let after = Token::read(&copy).unwrap();
     assert!(before.same_logon(&after));
@@ -90,7 +89,7 @@ fn token_acl_update_is_scoped_read_back_and_requires_write_dac() {
     let token = unsafe { OwnedHandle::from_raw_handle(raw) };
     let before = Token::read(&token).unwrap();
     assert!(!before.same_primary_identity(&original));
-    let attributes = access("S-1-5-5-123-456", TOKEN_QUERY, TOKEN_ALL_ACCESS).unwrap();
+    let attributes = access(Some("S-1-5-5-123-456"), TOKEN_QUERY, TOKEN_ALL_ACCESS).unwrap();
     replace_dacl(&token, &attributes).unwrap();
     let configured = read_dacl(&token).unwrap();
     assert!(configured.1, "DACL must remain protected");
@@ -116,7 +115,7 @@ fn token_acl_update_is_scoped_read_back_and_requires_write_dac() {
     );
     // SAFETY: successful duplication returned one owned query-only handle.
     let query = unsafe { OwnedHandle::from_raw_handle(raw) };
-    let forbidden = access("S-1-5-5-123-789", TOKEN_ALL_ACCESS, TOKEN_ALL_ACCESS).unwrap();
+    let forbidden = access(Some("S-1-5-5-123-789"), TOKEN_ALL_ACCESS, TOKEN_ALL_ACCESS).unwrap();
     assert_eq!(
         replace_dacl(&query, &forbidden).unwrap_err().raw_os_error(),
         Some(ERROR_ACCESS_DENIED as i32)
@@ -458,17 +457,9 @@ fn process_state(process: &OwnedHandle) -> String {
     }
 }
 
-#[test]
-#[ignore = "privileged child fixture, launched only by the isolated SYSTEM trial"]
-fn privileged_participant_child() {
-    super::super::participant::Participant::Privileged
-        .run()
-        .unwrap();
-}
-
-/// A SYSTEM worker in the console session connects to the service's own control endpoint and
-/// stops when the service closes it.
-async fn privileged_participant(parent: &Peer, session: u32, image: &Path) {
+/// A vacant session: the companion serves the SYSTEM worker alone, answers a browser offer, takes
+/// no second privileged worker, and both stop when the service closes the control channel.
+async fn vacant_participants(parent: &Peer, session: u32, image: &Path) {
     let observer = std::sync::Arc::new(crate::win::sessions::Observer::default());
     let target = observer
         .collect()
@@ -486,41 +477,63 @@ async fn privileged_participant(parent: &Peer, session: u32, image: &Path) {
     println!("privileged target: {described}");
     let token = super::super::tokens::PreparedToken::privileged(parent, observer.clone(), target)
         .unwrap_or_else(|error| panic!("privileged token for {described}: {error}"));
-    let worker = super::super::launch::SuspendedWorker::spawn_fixture(
-        parent,
-        token,
-        image,
-        &format!("--exact {PRIVILEGED_CHILD} --ignored"),
-    )
-    .unwrap();
-    let process = worker.peer().unwrap();
+    let worker = super::super::launch::SuspendedWorker::spawn(parent, token, image).unwrap();
+    let companion = SuspendedBroker::spawn(parent, &worker, image).unwrap();
+    let companion_process = companion.process.query_handle().unwrap();
     let started = std::time::Instant::now();
     let deadline = tokio::time::Instant::now() + super::super::STARTUP_TIMEOUT;
-    let (running, connection) = super::super::bootstrap::start_privileged(parent, worker, deadline)
+    let (running, mut control) = super::super::bootstrap::start_pair(
+        parent, companion, worker, deadline,
+    )
+    .await
+    .unwrap_or_else(|error| {
+        panic!(
+            "a companion must serve the privileged worker: {error} after {:?} (companion {})",
+            started.elapsed(),
+            process_state(&companion_process)
+        )
+    });
+    println!("vacant pair connected after {:?}", started.elapsed());
+    let soon = || tokio::time::Instant::now() + Duration::from_secs(5);
+    let host = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+    let reply = control
+        .exchange(
+            &super::super::media::offer_message(
+                &[host],
+                None,
+                &browser_offer(),
+                midas_remote_auth::Transfer::NONE,
+            ),
+            soon(),
+        )
         .await
-        .unwrap_or_else(|error| {
-            panic!(
-                "privileged worker must connect to the service: {error} after {:?}",
-                started.elapsed()
-            )
-        });
-    println!(
-        "privileged worker connected to the service after {:?}",
-        started.elapsed()
-    );
-    process.recheck().unwrap();
-    assert!(!running.has_exited().unwrap());
-    drop(connection);
-    for _ in 0..50 {
-        if running.has_exited().unwrap() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        .expect("companion reply to the offer");
+    let answer = super::super::media::read_answer(&reply).expect("an SDP answer");
+    assert!(answer.contains("m=video"), "{answer}");
+    let second = control
+        .exchange(
+            &super::super::media::listen_message(4, uuid::Uuid::new_v4()),
+            soon(),
+        )
+        .await
+        .unwrap();
+    assert!(!super::super::media::listening(&second));
+    for worker in &running {
+        assert!(!worker.has_exited().unwrap());
     }
-    assert!(
-        running.has_exited().unwrap(),
-        "privileged worker should stop after the service closes its channel"
-    );
+    drop(control);
+    for worker in &running {
+        for _ in 0..50 {
+            if worker.has_exited().unwrap() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(
+            worker.has_exited().unwrap(),
+            "both stop after the service closes the control channel"
+        );
+    }
 }
 
 #[test]
@@ -1082,14 +1095,12 @@ fn isolated_system_query_access() {
     println!(
         "release agent pair confirmed readiness, refused a missing endpoint and stopped on disconnect"
     );
-    runtime.block_on(privileged_participant(
+    runtime.block_on(vacant_participants(
         owner.peer().unwrap(),
         session,
-        &image,
+        &image.with_file_name("midas-agent.exe"),
     ));
-    println!(
-        "SYSTEM worker in the console session connected only to the service and stopped with it"
-    );
+    println!("vacant pair answered a browser offer and stopped with the service's control channel");
     runtime.block_on(consent_participant(
         owner.peer().unwrap(),
         &user_token,

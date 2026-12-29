@@ -31,7 +31,7 @@ const hu = {
   workstation:
     "Az üres munkamenet nem jogosít fel felügyelet nélküli munkaállomás-vezérlésre.",
   connectionNote:
-    "A távoli kép és vezérlés ezen a lapon nyílik meg, miután a bejelentkezett felhasználó engedélyezte a kérést. Üres munkamenethez a felügyelet nélküli kapcsolat még nem indítható.",
+    "A távoli kép és vezérlés ezen a lapon nyílik meg, miután a bejelentkezett felhasználó engedélyezte a kérést. Üres szerveres munkamenethez felügyelet nélküli kapcsolat indítható, ha a szabályzat engedi.",
   expired: "A lista elévült. Új kijelöléshez kérd le ismét a munkameneteket.",
   refreshed: "Lekérve",
   validity:
@@ -81,7 +81,7 @@ const en: Record<keyof typeof hu, string> = {
   workstation:
     "A vacant session does not authorize unattended workstation control.",
   connectionNote:
-    "Remote view and control open on this page once the signed-in user allows the request. Unattended connections to a vacant session cannot be started yet.",
+    "Remote view and control open on this page once the signed-in user allows the request. A vacant server session accepts an unattended connection when its policy allows it.",
   expired:
     "The list has expired. Fetch sessions again before choosing a target.",
   refreshed: "Fetched",

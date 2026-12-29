@@ -468,6 +468,24 @@ export const api = {
       csrf,
       signal,
     }),
+  startUnattended: (
+    tenant: string,
+    device: string,
+    body: {
+      mode: "normal" | "administrative";
+      uac: true;
+      reason: string;
+      session: SessionSelection;
+    },
+    csrf: string,
+    signal: AbortSignal,
+  ) =>
+    request<unknown>(`${devicePath(tenant, device)}/unattended-requests`, {
+      method: "POST",
+      body,
+      csrf,
+      signal,
+    }),
   requestRemote: (
     tenant: string,
     device: string,

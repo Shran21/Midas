@@ -829,6 +829,9 @@ where
     let Role::Worker { session, .. } = connection.peer.role else {
         return Err(denied());
     };
+    // In a vacant session the served worker is the privileged one: it shows the sign-in screen and
+    // never gets files or the clipboard, which belong to a signed-in user.
+    let vacant = connection.peer.privileged();
     let image = image.to_path_buf();
     let (incoming, mut writer) = connection.split()?;
     let mut incoming = reader(incoming);
@@ -843,7 +846,8 @@ where
             let reply = if message == [REPORTS] {
                 reports_reply(&collected)
             } else if let Some((handle, endpoint)) = read_listen(&message) {
-                let accepted = !listening
+                let accepted = !vacant
+                    && !listening
                     && accept_privileged(
                         handle,
                         endpoint,
@@ -906,7 +910,14 @@ where
         tokio::select! {
             message = incoming.recv() => {
                 let Some(message) = message else { break Ok(()) };
-                if message == KEEPALIVE_MESSAGE || read_desktop(&message).is_some() {
+                if message == KEEPALIVE_MESSAGE {
+                    continue;
+                }
+                if let Some(state) = read_desktop(&message) {
+                    if vacant {
+                        desktop = state;
+                        forward(&frames, message);
+                    }
                     continue;
                 }
                 // Frames and the encoder report follow the picture's source; the user's transfer
@@ -988,11 +999,11 @@ where
                     }
                     Command::Keyframe | Command::Stop => (true, true),
                     // Files and the clipboard belong to the user; never to the privileged worker.
-                    Command::Transfer(_) => (true, false),
+                    Command::Transfer(_) => (!vacant, false),
                     // Only with UAC rights, whose privileged worker handles the secure desktop
                     // that Ctrl+Alt+Del opens; the console session and Windows policy decide too.
                     Command::Sas => {
-                        let sent = privileged.is_some() && secure_attention(session);
+                        let sent = (vacant || privileged.is_some()) && secure_attention(session);
                         tracing::info!(sent, "Ctrl+Alt+Del requested");
                         forward(&frames, sas_result_message(sent).to_vec());
                         (false, false)

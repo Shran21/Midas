@@ -134,6 +134,8 @@ export type RemoteRequest = {
   mode: "normal" | "administrative";
   uac: boolean;
   transfer: Transfer;
+  /** Started on a vacant server session, without a local answer. */
+  unattended: boolean;
   os_session_id: string;
   /** The requester's name as the consent window showed it. */
   requester: string;
@@ -159,6 +161,7 @@ export function readRequest(
     !uuid(value.id) ||
     (value.mode !== "normal" && value.mode !== "administrative") ||
     typeof value.uac !== "boolean" ||
+    typeof value.unattended !== "boolean" ||
     typeof value.os_session_id !== "string" ||
     !/^[1-9]\d{0,9}$/.test(value.os_session_id) ||
     typeof value.requester !== "string" ||
@@ -217,6 +220,7 @@ export function readRequest(
     mode: value.mode,
     uac: value.uac,
     transfer,
+    unattended: value.unattended,
     os_session_id: value.os_session_id,
     requester: value.requester,
     state: value.state,

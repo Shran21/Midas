@@ -79,6 +79,24 @@ impl Peer {
         })
     }
 
+    /// The worker a companion serves, by its own token: the user's, or in a vacant session the
+    /// privileged one. The service hands the process over; nothing else can name it.
+    pub(super) fn served(process: OwnedHandle, image: &Path) -> io::Result<Self> {
+        let session = Snapshot::read(&process)?.token.session;
+        Self::ordinary(process.try_clone()?, image)
+            .or_else(|_| Self::worker(process, image, Worker::Privileged, session))
+    }
+
+    pub(super) fn privileged(&self) -> bool {
+        matches!(
+            self.role,
+            Role::Worker {
+                kind: Worker::Privileged,
+                ..
+            }
+        )
+    }
+
     fn pin(process: OwnedHandle, image: &Path, role: Role) -> io::Result<Self> {
         let snapshot = Snapshot::read(&process)?;
         if snapshot.image != image || !snapshot.allows(&role) {

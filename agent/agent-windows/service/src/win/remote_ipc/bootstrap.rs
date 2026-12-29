@@ -26,6 +26,8 @@ pub mod delivery;
 
 /// Starts the matching pair under one deadline. A failed startup drops both job owners. The
 /// returned control channel reaches the companion, which carries the session's media.
+/// Starts a companion and the worker it serves under one deadline: the signed-in user's, or in a
+/// vacant session the privileged one.
 pub async fn start_pair(
     parent: &Peer,
     broker: SuspendedBroker,
@@ -38,50 +40,6 @@ pub async fn start_pair(
     let running_worker = worker.deliver_to(parent, endpoint, deadline).await?;
     let (running_broker, control) = listening.connected().await?;
     Ok(([running_broker, running_worker], control))
-}
-
-type ServiceChannel = super::Connection<tokio::net::windows::named_pipe::NamedPipeServer>;
-
-/// Starts a privileged worker under one deadline. The service is both its launcher and its
-/// control endpoint, so startup delivery and the worker's greeting are awaited together.
-pub async fn start_privileged(
-    parent: &Peer,
-    worker: SuspendedWorker,
-    deadline: tokio::time::Instant,
-) -> io::Result<(RunningWorker, ServiceChannel)> {
-    let id = worker.bootstrap_id.ok_or_else(denied)?;
-    let peer = worker.peer()?;
-    if !matches!(
-        peer.role,
-        super::identity::Role::Worker {
-            kind: super::Worker::Privileged,
-            ..
-        }
-    ) {
-        return Err(denied());
-    }
-    let binding = worker.binding(parent)?;
-    let listener = super::Listener::bind(parent, peer.duplicate()?)?;
-    let endpoint = super::endpoint_id(listener.name())?;
-    let (worker, handle_value) = worker.transfer_broker(parent, parent)?;
-    let sender = delivery::Sender::for_privileged(id, peer)?;
-    if tokio::time::Instant::now() >= deadline {
-        return Err(io::ErrorKind::TimedOut.into());
-    }
-    let running = worker.resume(parent)?;
-    let (_, connection) = tokio::try_join!(
-        sender.send(handle_value, endpoint, &binding, parent, deadline),
-        async {
-            let mut connection = listener.accept(deadline).await?;
-            super::participant::expect(&mut connection, super::participant::WORKER_HELLO, deadline)
-                .await?;
-            connection
-                .send(super::participant::BROKER_HELLO, deadline)
-                .await?;
-            Ok::<_, io::Error>(connection)
-        },
-    )?;
-    Ok((running, connection))
 }
 
 /// Starts the consent window in the user's session. It gets no handle to the service: a standard
@@ -176,7 +134,12 @@ impl Prepared {
         let id = self.worker.bootstrap_id.ok_or_else(denied)?;
         let binding = self.worker.binding(parent)?;
         let value = self.handle_value;
-        let sender = delivery::Sender::bind(id, self.worker.peer()?)?;
+        let worker = self.worker.peer()?;
+        let sender = if worker.privileged() {
+            delivery::Sender::for_privileged(id, worker)?
+        } else {
+            delivery::Sender::bind(id, worker)?
+        };
         let broker = self.broker.duplicate()?;
         if tokio::time::Instant::now() >= deadline {
             return Err(io::ErrorKind::TimedOut.into());

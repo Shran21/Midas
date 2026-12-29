@@ -1007,6 +1007,7 @@ pub async fn verify(
     ));
     assert_eq!(broker.calls.load(Ordering::SeqCst), calls);
     sqlx::raw_sql("DROP TRIGGER reject_transport_audit ON midas.tenant_audit; DROP FUNCTION midas.reject_transport_audit();").execute(&mut *admin).await.unwrap();
+    verify_unattended_api(ctx, admin, &selection, broker).await;
     let Decision::Granted(session) = start(make_request()).await.unwrap().unwrap() else {
         panic!("fresh grant after cancellation");
     };
@@ -1027,4 +1028,123 @@ pub async fn verify(
     sqlx::query("UPDATE midas.devices SET platform='linux',unattended_enabled=$3,unattended_window_start=$4,unattended_window_end=$5 WHERE tenant_id=$1 AND id=$2")
         .bind(ctx.tenant).bind(ctx.device).bind(original_device.0).bind(original_device.1).bind(original_device.2).execute(&mut *admin).await.unwrap();
     session
+}
+
+/// The same grant through the panel API: started, renewed under the policy and ended.
+async fn verify_unattended_api(
+    ctx: &Context<'_>,
+    admin: &mut PgConnection,
+    selection: &SessionSelection,
+    broker: &Arc<Broker>,
+) {
+    let device = format!("/api/tenants/{}/devices/{}", ctx.tenant, ctx.device);
+    let start = format!("{device}/unattended-requests");
+    let body = || {
+        serde_json::json!({
+            "mode": "administrative",
+            "uac": true,
+            "reason": "Unattended API trial",
+            "session": selection,
+        })
+    };
+    let post = async |path: &str, body: Value| {
+        call(ctx.app, "POST", path, Some(ctx.manager), Some(body), &[]).await
+    };
+    assert_eq!(
+        call(ctx.app, "POST", &start, None, Some(body()), &[])
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let mut unexplained = body();
+    unexplained["reason"] = " ".into();
+    assert_eq!(post(&start, unexplained).await.0, StatusCode::BAD_REQUEST);
+    broker.presence.store(1, Ordering::SeqCst);
+    let (status, refused, _) = post(&start, body()).await;
+    assert_eq!(
+        (status, refused["error"].as_str()),
+        (StatusCode::CONFLICT, Some("local_consent_required"))
+    );
+    assert!(!broker.allowed());
+    broker.presence.store(0, Ordering::SeqCst);
+
+    // Ended by the operator, after its picture was set up once.
+    let (status, view, _) = post(&start, body()).await;
+    assert_eq!(status, StatusCode::CREATED, "{view}");
+    assert_eq!(
+        (view["state"].as_str(), view["unattended"].as_bool()),
+        (Some("active"), Some(true))
+    );
+    assert!(broker.allowed());
+    let path = format!("{device}/remote-requests/{}", view["id"].as_str().unwrap());
+    let offer = serde_json::json!({ "sdp": "v=0" });
+    let (status, answer, _) = post(&format!("{path}/media"), offer.clone()).await;
+    assert_eq!(
+        (status, answer["sdp"].as_str()),
+        (StatusCode::OK, Some("answer to 3 bytes"))
+    );
+    assert_eq!(
+        post(&format!("{path}/media"), offer).await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        post(
+            &format!("{path}/chat"),
+            serde_json::json!({ "text": "Van ott valaki?" })
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT,
+        "nobody is signed in to chat with"
+    );
+    assert_eq!(post(&start, body()).await.0, StatusCode::CONFLICT);
+    assert!(
+        call(ctx.app, "DELETE", &path, Some(ctx.manager), None, &[])
+            .await
+            .0
+            .is_success()
+    );
+    assert_eq!(settled(ctx, &path, "active").await["state"], "ended");
+    broker.stopped().await;
+
+    // Renewed past its first grant, then ended because the customer's opt-in was withdrawn.
+    let (status, view, _) = post(&start, body()).await;
+    assert_eq!(status, StatusCode::CREATED, "{view}");
+    let path = format!("{device}/remote-requests/{}", view["id"].as_str().unwrap());
+    let first = view["until"].as_i64().unwrap();
+    let renewed = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let (_, body, _) = call(ctx.app, "GET", &path, Some(ctx.manager), None, &[]).await;
+            assert_eq!(body["state"], "active", "{body}");
+            if body["until"].as_i64().unwrap() >= first + 8 {
+                return body;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .expect("the session renews");
+    assert!(broker.allowed(), "{renewed}");
+    sqlx::query("UPDATE midas.tenants SET unattended_enabled=false WHERE id=$1")
+        .bind(ctx.tenant)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(15), settled_slowly(ctx, &path))
+        .await
+        .expect("a withdrawn opt-in ends the session at the next renewal");
+    assert_eq!(
+        (ended["state"].as_str(), ended["reason"].as_str()),
+        (Some("ended"), Some("revoked"))
+    );
+    broker.stopped().await;
+    assert!(!post(&start, body()).await.0.is_success());
+    sqlx::query("UPDATE midas.tenants SET unattended_enabled=true WHERE id=$1")
+        .bind(ctx.tenant)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    let ends: Vec<String> = sqlx::query_scalar("SELECT details->>'result' FROM midas.tenant_audit WHERE tenant_id=$1 AND device_id=$2 AND action='remote.session_end' AND details->>'unattended'='true' AND details->>'reason'='Unattended API trial' ORDER BY sequence")
+        .bind(ctx.tenant).bind(ctx.device).fetch_all(&mut *admin).await.unwrap();
+    assert_eq!(ends, ["operator", "revoked"]);
 }

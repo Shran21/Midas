@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use crate::enrollment::{Admission, AgentEvidence};
 
-use super::*;
+use super::{attended::Scope, *};
 
 pub mod grants;
 use grants::{GrantDecision, GrantRequest};
@@ -132,21 +132,56 @@ impl UnattendedRequest {
         Ok(())
     }
 
+    pub(crate) fn scope(&self) -> Scope {
+        Scope {
+            mode: self.mode,
+            uac: self.uac,
+            transfer: self.transfer,
+            unattended: true,
+        }
+    }
+
     fn permissions(&self) -> Vec<Permission> {
-        let mut permissions = vec![
-            Permission::DeviceRead,
-            Permission::RemoteView,
-            Permission::RemoteControl,
-            Permission::RemoteUnattended,
-        ];
-        if matches!(self.mode, RemoteMode::Administrative) {
-            permissions.push(Permission::RemoteAdmin);
-        }
-        if self.uac {
-            permissions.push(Permission::RemoteUacInteract);
-        }
-        permissions.extend(self.transfer.permissions());
-        permissions
+        self.scope().permissions()
+    }
+
+    /// The session and rights this request names, as its grants bind them.
+    fn claims(
+        &self,
+        target: Target,
+        identity: &SessionInfo,
+        challenge: Uuid,
+        issued_at: i64,
+        expires_at: i64,
+    ) -> Result<Claims> {
+        Ok(Claims {
+            id: Uuid::new_v4(),
+            challenge,
+            operator: identity.operator_id,
+            target: GrantTarget {
+                connection: Connection {
+                    tenant: target.tenant,
+                    device: target.device.ok_or(AccessError::InvalidInput)?,
+                    id: self.session.connection_id,
+                },
+                session: self
+                    .session
+                    .os_session_id
+                    .parse()
+                    .map_err(|_| AccessError::InvalidInput)?,
+                generation: self.session.generation,
+            },
+            rights: Rights {
+                mode: match self.mode {
+                    RemoteMode::Normal => Mode::Normal,
+                    RemoteMode::Administrative => Mode::Administrative,
+                },
+                uac: self.uac,
+                transfer: self.transfer.rights(),
+            },
+            issued_at,
+            expires_at,
+        })
     }
 }
 
@@ -250,6 +285,66 @@ impl Authorizer {
             .map(|(decision, _)| decision)
     }
 
+    /// Renews an active unattended session: the operator's session, every permission, both
+    /// opt-ins, the maintenance window and the agent credential must hold now. The passkey is not
+    /// asked again. The agent observes the session itself before it applies the renewal.
+    pub(crate) async fn renew_unattended_grant(
+        &self,
+        (sessions, token): (&Sessions, &SessionToken),
+        target: Target,
+        request: &UnattendedRequest,
+        observation: &SessionObservation,
+        issuance: GrantRequest<'_>,
+    ) -> Result<SignedGrant> {
+        let identity = sessions.validate(token, false).await?;
+        let mut tx = self.unattended_tx(target.tenant).await?;
+        Self::evaluate_in(&mut tx, &identity, target, &request.permissions(), false).await?;
+        let active: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM midas.devices d JOIN midas.agent_credentials c ON c.tenant_id=d.tenant_id AND c.device_id=d.id WHERE d.tenant_id=$1 AND d.id=$2 AND d.enrollment='active' AND c.fingerprint=$3 AND c.revoked_at IS NULL AND c.expires_at > clock_timestamp())")
+            .bind(target.tenant).bind(target.device).bind(&observation.source.credential_fingerprint).fetch_one(&mut *tx).await?;
+        if !active {
+            return Err(AccessError::Offline);
+        }
+        let policy = device_policy(&mut tx, target).await?;
+        let (now, session_deadline): (i64, i64) = sqlx::query_as("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint, floor(extract(epoch FROM least(expires_at, idle_expires_at)))::bigint FROM midas.browser_sessions WHERE id=$1")
+            .bind(identity.id).fetch_one(&mut *tx).await?;
+        drop(tx);
+        let window = policy
+            .maintenance_window
+            .filter(|window| window.contains(now))
+            .ok_or(AccessError::Denied)?;
+        let expiry = (now + midas_remote_auth::MAX_LIFETIME_SECONDS as i64)
+            .min(window.ends_at)
+            .min(session_deadline);
+        if expiry <= now {
+            return Err(AccessError::Unauthenticated);
+        }
+        let claims = request.claims(target, &identity, issuance.challenge, now, expiry)?;
+        issuance.authority.sign(&claims, &observation.source)
+    }
+
+    /// The end of an unattended session, with the reason it was started for.
+    pub(crate) async fn record_unattended_end(
+        &self,
+        identity: &SessionInfo,
+        target: Target,
+        request: &UnattendedRequest,
+        id: Uuid,
+        (outcome, label): (Outcome, &str),
+    ) -> Result<()> {
+        let mut event = Event::new(Action::RemoteSessionEnd, outcome, Actor::session(identity))
+            .detail("unattended", true)
+            .detail("request_id", id.to_string())
+            .detail("mode", json!(request.mode))
+            .detail("uac", request.uac)
+            .detail("transfer", json!(request.transfer))
+            .detail("session", json!(request.session))
+            .detail("reason", request.reason.trim())
+            .detail("result", label);
+        event.tenant = Some(target.tenant);
+        event.device = target.device;
+        self.record_decision(&event).await
+    }
+
     pub async fn issue_unattended_grant(
         &self,
         sessions: &Sessions,
@@ -309,16 +404,9 @@ impl Authorizer {
             let expiry = (now + remaining).min(window.ends_at).min(session_deadline);
             if expiry <= now { return Err(AccessError::FreshPasskeyRequired); }
             if let Some(issuance) = &issuance {
-                let id = Uuid::new_v4();
-                let claims = Claims {
-                    id, challenge: issuance.challenge, operator: identity.operator_id,
-                    target: GrantTarget { connection: Connection { tenant: target.tenant, device: target.device.ok_or(AccessError::InvalidInput)?, id: request.session.connection_id },
-                        session: request.session.os_session_id.parse().map_err(|_| AccessError::InvalidInput)?, generation: request.session.generation },
-                    rights: Rights { mode: match request.mode { RemoteMode::Normal => Mode::Normal, RemoteMode::Administrative => Mode::Administrative }, uac: request.uac, transfer: request.transfer.rights() },
-                    issued_at: now, expires_at: expiry,
-                };
+                let claims = request.claims(target, &identity, issuance.challenge, now, expiry)?;
                 signed = Some(issuance.authority.sign(&claims, &observation.source)?);
-                grant_id = Some(id);
+                grant_id = Some(claims.id);
             }
             Ok(UnattendedDecision::Eligible { access, session: request.session.clone(), expires_at: expiry })
         }.await;

@@ -31,6 +31,8 @@ const hu = {
   remaining: (seconds: number) => `A kérés ${seconds} másodperc múlva lejár.`,
   active:
     "A felhasználó engedélyezte a kérést, a kapcsolat él. A távoli kép lent jelenik meg.",
+  activeUnattended:
+    "A felügyelet nélküli kapcsolat él, a bejelentkező képernyő lent jelenik meg. Ha valaki bejelentkezik a munkamenetbe, a kapcsolat véget ér; utána a felhasználó jóváhagyásával kérhető új.",
   activeRemaining: (seconds: number) =>
     `A felhatalmazás még ${seconds} másodpercig érvényes.`,
   declined: (who: string) =>
@@ -106,6 +108,8 @@ const en: {
   remaining: (seconds) => `The request expires in ${seconds} seconds.`,
   active:
     "The user allowed the request and the connection is active. The remote picture appears below.",
+  activeUnattended:
+    "The unattended connection is active and the sign-in screen appears below. When somebody signs in to the session, the connection ends; a new one then needs that user's approval.",
   activeRemaining: (seconds) =>
     `The authorization remains valid for ${seconds} seconds.`,
   declined: (who) => `${who} declined the request. No connection was made.`,

@@ -134,7 +134,7 @@ pub struct Session {
     ended: Arc<AtomicI32>,
     stop: watch::Sender<bool>,
     sender: mpsc::Sender<Command>,
-    /// What renewals of an attended session are signed for, once its grant is acknowledged.
+    /// What renewals are signed for, once the first grant is acknowledged.
     renewal: Option<Box<Renewal>>,
     /// The agent's transfer reports and chat, for the request that handles them.
     inbound: Mutex<Option<mpsc::Receiver<FromAgent>>>,
@@ -783,6 +783,7 @@ impl Enrollment {
         };
         let os_session = os_session(&request.session)?;
         let (stop, stopped) = watch::channel(false);
+        let (inbound_sender, inbound) = mpsc::channel(INBOUND);
         let mut session = Session {
             request: id,
             deadline: Mutex::new(Instant::now() + LIFETIME),
@@ -791,7 +792,7 @@ impl Enrollment {
             stop,
             sender: sender.clone(),
             renewal: None,
-            inbound: Mutex::new(None),
+            inbound: Mutex::new(Some(inbound)),
             _slot: slot,
         };
         let (reply, result) = oneshot::channel();
@@ -815,7 +816,7 @@ impl Enrollment {
                 stop: stopped,
                 active: session.active.clone(),
                 ended: session.ended.clone(),
-                inbound: None,
+                inbound: Some(inbound_sender),
                 reply,
             })
             .map_err(|_| AccessError::Offline)?;
@@ -837,6 +838,8 @@ impl Enrollment {
         let GrantDecision::Issued(grant) = decision else {
             return Ok(Decision::LocalConsentRequired);
         };
+        let first = grant_id(&authority, &grant)?;
+        let observation = challenge.observation.ok_or(AccessError::Offline)?;
         send_grant(
             &authority,
             &sender,
@@ -846,6 +849,11 @@ impl Enrollment {
             &mut session,
         )
         .await?;
+        session.renewal = Some(Box::new(Renewal {
+            authority,
+            observation,
+            grant: Mutex::new(first),
+        }));
         Ok(Decision::Granted(session))
     }
 
@@ -967,10 +975,7 @@ impl Enrollment {
                 },
             )
             .await?;
-        let first = verify(&authority.public_key(), &grant)
-            .map_err(|_| AccessError::Unavailable)?
-            .claims()
-            .id;
+        let first = grant_id(&authority, &grant)?;
         let delivered = send_grant(
             &authority,
             &sender,
@@ -1020,6 +1025,39 @@ impl Enrollment {
             .await?;
         session.renew(grant).await
     }
+
+    /// Renews an unattended session: the policy and its maintenance window must still allow it.
+    pub(crate) async fn renew_unattended(
+        &self,
+        sessions: &Sessions,
+        token: &SessionToken,
+        target: Target,
+        request: &UnattendedRequest,
+        session: &Session,
+    ) -> Result<()> {
+        let (renewal, previous) = session.renewal().ok_or(AccessError::Offline)?;
+        let grant = self
+            .authorizer
+            .renew_unattended_grant(
+                (sessions, token),
+                target,
+                request,
+                &renewal.observation,
+                GrantRequest {
+                    authority: &renewal.authority,
+                    challenge: previous,
+                },
+            )
+            .await?;
+        session.renew(grant).await
+    }
+}
+
+fn grant_id(authority: &GrantAuthority, grant: &SignedGrant) -> Result<Uuid> {
+    Ok(verify(&authority.public_key(), grant)
+        .map_err(|_| AccessError::Unavailable)?
+        .claims()
+        .id)
 }
 
 fn os_session(selection: &SessionSelection) -> Result<u32> {

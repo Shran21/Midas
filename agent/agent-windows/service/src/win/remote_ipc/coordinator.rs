@@ -19,9 +19,7 @@ use midas_remote_auth::{Error, Mode, Rights, Target, Transfer};
 
 use super::{
     IO_TIMEOUT, Peer, STARTUP_TIMEOUT,
-    bootstrap::{
-        attach_privileged, delivery::Control, start_consent, start_pair, start_privileged,
-    },
+    bootstrap::{attach_privileged, delivery::Control, start_consent, start_pair},
     broker::SuspendedBroker,
     denied,
     launch::{RunningWorker, SuspendedWorker, supervise},
@@ -45,16 +43,13 @@ struct Window {
     control: Control,
 }
 
-type Channel = super::Connection<tokio::net::windows::named_pipe::NamedPipeServer>;
-
 pub struct Coordinator {
     image: PathBuf,
     parent: Peer,
     observer: Arc<Observer>,
     runtime: tokio::runtime::Handle,
     active: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// The running ordinary session's companion, which carries its video.
-    /// The companion's control channel and the transfer the grant allows.
+    /// The running session's companion, which carries its video, and the transfer it allows.
     media: Arc<tokio::sync::Mutex<Option<(Control, Transfer)>>>,
     window: Mutex<Option<Window>>,
     chat: Arc<Chat>,
@@ -120,26 +115,27 @@ impl Coordinator {
         })
     }
 
-    /// Started workers, plus the service's control channel to a privileged worker or to the
-    /// ordinary pair's companion; closing it stops them, so it lives as long as the supervision.
-    /// With UAC rights an occupied session also gets the privileged worker, attached to the
-    /// companion, for the secure desktop and elevated windows in the same connection.
+    /// Started workers, plus the service's control channel to their companion; closing it stops
+    /// them, so it lives as long as the supervision. A vacant session has only the privileged
+    /// worker. With UAC rights an occupied session gets one next to the user's, for the secure
+    /// desktop and elevated windows in the same connection.
     fn start(
         &self,
         session: OsSession,
         kind: Kind,
         uac: bool,
-    ) -> std::io::Result<(Vec<RunningWorker>, Option<Channel>, Option<Control>)> {
+    ) -> std::io::Result<(Vec<RunningWorker>, Control)> {
         let deadline = tokio::time::Instant::now() + STARTUP_TIMEOUT;
         match kind {
             Kind::Privileged => {
                 let token =
                     PreparedToken::privileged(&self.parent, self.observer.clone(), session)?;
                 let worker = SuspendedWorker::spawn(&self.parent, token, &self.image)?;
-                let (running, connection) =
+                let companion = SuspendedBroker::spawn(&self.parent, &worker, &self.image)?;
+                let (pair, control) =
                     self.runtime
-                        .block_on(start_privileged(&self.parent, worker, deadline))?;
-                Ok((vec![running], Some(connection), None))
+                        .block_on(start_pair(&self.parent, companion, worker, deadline))?;
+                Ok((pair.into(), control))
             }
             Kind::Ordinary => {
                 let token =
@@ -165,7 +161,7 @@ impl Coordinator {
                     ))?;
                     workers.push(running);
                 }
-                Ok((workers, None, Some(control)))
+                Ok((workers, control))
             }
         }
     }
@@ -332,13 +328,12 @@ fn presence(session: &OsSession) -> Presence {
     }
 }
 
-/// A vacant session has no user token, so only the privileged worker can serve it, and the grant
-/// must allow the privileged route. An occupied desktop keeps the user's own worker.
+/// A vacant session has no user token and shows only the sign-in screen, which is a secure
+/// desktop: the privileged worker serves it, and only with UAC rights. An occupied desktop keeps
+/// the user's own worker.
 fn worker_for(presence: Presence, rights: Rights) -> Result<Kind, Error> {
     match presence {
-        Presence::Vacant if rights.mode == Mode::Administrative || rights.uac => {
-            Ok(Kind::Privileged)
-        }
+        Presence::Vacant if rights.uac => Ok(Kind::Privileged),
         Presence::Vacant => Err(Error::Desktop),
         Presence::Occupied => Ok(Kind::Ordinary),
         Presence::Unknown => Err(Error::Target),
@@ -374,7 +369,7 @@ impl Native for Coordinator {
         let kind = worker_for(presence(&session), lease.rights())?;
         let id = lease.id();
         let uac = lease.rights().uac;
-        let (workers, channel, control) = self.start(session, kind, uac).map_err(|error| {
+        let (workers, control) = self.start(session, kind, uac).map_err(|error| {
             tracing::warn!(lease = %id, ?kind, %error, "remote support workers could not start");
             Error::Target
         })?;
@@ -389,8 +384,12 @@ impl Native for Coordinator {
             });
         let media = self.media.clone();
         let chat = self.chat.clone();
-        let transfer = lease.rights().transfer;
-        *media.blocking_lock() = control.map(|control| (control, transfer));
+        // Files and the clipboard belong to a signed-in user.
+        let transfer = match kind {
+            Kind::Ordinary => lease.rights().transfer,
+            Kind::Privileged => Transfer::NONE,
+        };
+        *media.blocking_lock() = Some((control, transfer));
         *active = Some(self.runtime.spawn(async move {
             match supervise(workers, watched(&lease, window, &chat)).await {
                 Ok(stopped) => tracing::info!(lease = %id, ?stopped, "remote support workers stopped"),
@@ -399,7 +398,6 @@ impl Native for Coordinator {
                 }
             }
             media.lock().await.take();
-            drop(channel);
             drop(lease);
         }));
         Ok(())
@@ -521,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn a_vacant_session_needs_the_privileged_route() {
+    fn a_vacant_session_needs_uac_rights() {
         let normal = Rights {
             mode: Mode::Normal,
             uac: false,
@@ -540,7 +538,8 @@ mod tests {
         assert_eq!(worker_for(Presence::Vacant, normal), Err(Error::Desktop));
         assert_eq!(
             worker_for(Presence::Vacant, administrative),
-            Ok(Kind::Privileged)
+            Err(Error::Desktop),
+            "the sign-in screen is a secure desktop"
         );
         assert_eq!(worker_for(Presence::Vacant, uac), Ok(Kind::Privileged));
         assert_eq!(worker_for(Presence::Occupied, normal), Ok(Kind::Ordinary));

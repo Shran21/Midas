@@ -40,7 +40,7 @@ A megfigyelő sorosítja a natív adatgyűjtést, hogy egy korábban elkezdett l
 
 A `remote_ipc::coordinator` a Windows-szolgáltatás natív háttere a távoli engedélyekhez. Az `observe` a kért munkamenetet friss WTS-adatból keresi meg. Csak azonos azonosítójú és generációjú munkamenetet fogad el, a foglaltságot pedig ugyanabból az adatból adja, amelyet a szerver is lát. Az elfogadott lease-nél az `activate` újra lekéri a munkamenetet, és kiválasztja a segédet:
 
-- üres munkamenetben nincs felhasználói token, ezért csak az [emelt segéd](windows-bootstrap-handles.md) szolgálhatja ki, és csak rendszergazdai vagy UAC-jogot tartalmazó engedéllyel;
+- üres munkamenetben nincs felhasználói token, ezért csak az [emelt segéd](windows-bootstrap-handles.md) szolgálhatja ki, és csak UAC-jogot tartalmazó engedéllyel, mert az üres munkamenet a bejelentkező képernyőt, vagyis biztonságos asztalt mutat;
 - foglalt munkamenetben a felhasználó saját normál segéde és SYSTEM-közvetítője indul, de csak helyi jóváhagyással kiadott lease-szel;
 - ismeretlen állapotú munkamenetet elutasít.
 
@@ -102,7 +102,7 @@ The observer serializes native collection so an earlier query cannot overwrite a
 
 `remote_ipc::coordinator` is the Windows service's native backend for remote grants. `observe` finds the requested session in fresh WTS data. It accepts only a session with the same ID and generation and reports presence from the same data the server sees. For an accepted lease, `activate` queries the session again and chooses the worker:
 
-- a vacant session has no user token, so only the [privileged worker](windows-bootstrap-handles.md#english) can serve it, and only for a grant with administrative or UAC rights;
+- a vacant session has no user token, so only the [privileged worker](windows-bootstrap-handles.md#english) can serve it, and only for a grant with UAC rights, because a vacant session shows the sign-in screen, which is a secure desktop;
 - an occupied session starts the user's own ordinary worker and its SYSTEM companion, but only for a lease issued after local consent;
 - a session in an unknown state is refused.
 

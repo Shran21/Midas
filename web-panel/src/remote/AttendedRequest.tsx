@@ -36,7 +36,7 @@ export type Started = {
 
 type Problem = "fresh" | "busy" | "offline" | "denied" | "error";
 
-function endsAt(request: RemoteRequest, received: number) {
+export function endsAt(request: RemoteRequest, received: number) {
   if (request.until === null) return null;
   const left = Math.min(
     Math.max(0, request.until * 1000 - Date.now()),
@@ -146,6 +146,7 @@ export function RequestButtons({
         value.os_session_id !== session.os_session_id ||
         value.mode !== mode ||
         value.uac !== uac ||
+        value.unattended ||
         !sameTransfer(value.transfer, transfer)
       )
         throw new Error("invalid request");
@@ -354,7 +355,7 @@ export function RequestStatus({
       case "waiting":
         return c.waiting(who);
       case "active":
-        return c.active;
+        return request.unattended ? c.activeUnattended : c.active;
       case "declined":
         return c.declined(who);
       case "expired":
@@ -403,15 +404,17 @@ export function RequestStatus({
             language={language}
             fail={fail}
           />
-          <ChatPanel
-            tenant={tenant}
-            device={device.id}
-            request={request.id}
-            account={account}
-            csrf={csrf}
-            language={language}
-            fail={fail}
-          />
+          {!request.unattended && (
+            <ChatPanel
+              tenant={tenant}
+              device={device.id}
+              request={request.id}
+              account={account}
+              csrf={csrf}
+              language={language}
+              fail={fail}
+            />
+          )}
         </>
       )}
       <div className="remote-request-actions">

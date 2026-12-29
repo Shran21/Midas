@@ -383,6 +383,8 @@ function Picker({
                 language={language}
                 fail={fail}
                 confirmIdentity={confirmIdentity}
+                blocked={started !== null && !finished(started.request.state)}
+                onStarted={setStarted}
               />
             )}
         </div>

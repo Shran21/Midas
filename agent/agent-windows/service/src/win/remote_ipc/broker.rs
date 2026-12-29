@@ -29,7 +29,8 @@ use super::{
     tokens::{current_token, no_impersonation},
 };
 
-/// A session-zero companion whose identity is queryable only by the selected user logon.
+/// A session-zero companion whose identity is queryable only by the selected user logon, or by
+/// nobody but SYSTEM when it serves the privileged worker of a vacant session.
 pub struct SuspendedBroker {
     process: Process,
     identity: Peer,
@@ -189,8 +190,7 @@ impl Preparation {
             return Err(denied());
         }
         parent.check(std::process::id())?;
-        let sid = user.user_logon_sid()?;
-        let mut attributes = access(sid, TOKEN_QUERY, TOKEN_ALL_ACCESS)?;
+        let mut attributes = access(reader(&user)?, TOKEN_QUERY, TOKEN_ALL_ACCESS)?;
         let original = current_token(TOKEN_QUERY | TOKEN_DUPLICATE)?;
         let source = Token::read(&original)?;
         let token = copy(&original, &mut attributes)?;
@@ -230,7 +230,7 @@ impl Preparation {
     fn process_attributes(&self) -> io::Result<SecurityAttributes> {
         self.check()?;
         access(
-            self.user.user_logon_sid()?,
+            reader(&self.user)?,
             PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
             PROCESS_ALL_ACCESS,
         )
@@ -254,7 +254,7 @@ impl Preparation {
         if before.same_primary_identity(&self.source) || !before.same_logon(&self.expected) {
             return Err(denied());
         }
-        let attributes = access(self.user.user_logon_sid()?, TOKEN_QUERY, TOKEN_ALL_ACCESS)?;
+        let attributes = access(reader(&self.user)?, TOKEN_QUERY, TOKEN_ALL_ACCESS)?;
         replace_dacl(&token, &attributes)?;
         if Token::read(&token)? != before {
             return Err(denied());
@@ -264,10 +264,18 @@ impl Preparation {
     }
 }
 
-fn access(logon_sid: &str, rights: u32, system_rights: u32) -> io::Result<SecurityAttributes> {
-    SecurityAttributes::from_sddl(&format!(
-        "D:P(A;;0x{system_rights:08x};;;SY)(A;;0x{rights:08x};;;{logon_sid})"
-    ))
+/// Who besides SYSTEM may look at the companion: the signed-in user it serves, or nobody.
+fn reader(worker: &Peer) -> io::Result<Option<&str>> {
+    if worker.privileged() {
+        worker.recheck()?;
+        return Ok(None);
+    }
+    worker.user_logon_sid().map(Some)
+}
+
+fn access(reader: Option<&str>, rights: u32, system_rights: u32) -> io::Result<SecurityAttributes> {
+    let reader = reader.map_or(String::new(), |sid| format!("(A;;0x{rights:08x};;;{sid})"));
+    SecurityAttributes::from_sddl(&format!("D:P(A;;0x{system_rights:08x};;;SY){reader}"))
 }
 
 fn replace_dacl(token: &OwnedHandle, attributes: &SecurityAttributes) -> io::Result<()> {

@@ -211,6 +211,10 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             post(check_unattended),
         )
         .route(
+            "/api/tenants/{id}/devices/{device}/unattended-requests",
+            post(request_unattended),
+        )
+        .route(
             "/api/tenants/{id}/devices/{device}/remote-requests",
             post(request_attended),
         )
@@ -596,6 +600,25 @@ async fn request_attended(
         .request_attended(state.clone(), &context.token, tenant, device, request)
         .await?;
     Ok((StatusCode::ACCEPTED, Json(view)))
+}
+
+/// Starts an unattended session; an occupied one is refused with the reason, so the panel can
+/// offer the attended request instead. Followed and ended like an attended request.
+async fn request_unattended(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((tenant, device)): Path<(Uuid, Uuid)>,
+    Json(request): Json<crate::authorization::unattended::UnattendedRequest>,
+) -> Result<(StatusCode, Json<crate::remote_requests::RequestView>)> {
+    let enrollment = state
+        .enrollment
+        .clone()
+        .ok_or(Failure(StatusCode::SERVICE_UNAVAILABLE, "unavailable"))?;
+    enrollment
+        .request_unattended(state.clone(), &context.token, tenant, device, request)
+        .await?
+        .map(|view| (StatusCode::CREATED, Json(view)))
+        .ok_or(Failure(StatusCode::CONFLICT, "local_consent_required"))
 }
 
 async fn remote_request(

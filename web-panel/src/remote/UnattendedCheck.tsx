@@ -6,8 +6,9 @@ import {
   type SessionSelection,
 } from "../api";
 import type { Language } from "../i18n";
+import { endsAt, type Started } from "./AttendedRequest";
 import { decisionCopy } from "./decisionCopy";
-import { readDecision, validReason } from "./model";
+import { readDecision, readRequest, validReason } from "./model";
 
 type Props = {
   tenant: string;
@@ -17,7 +18,13 @@ type Props = {
   language: Language;
   fail: (error: unknown) => boolean;
   confirmIdentity: (force?: boolean, margin?: number) => Promise<string>;
+  /** Another request or connection from this page is still running. */
+  blocked: boolean;
+  onStarted: (started: Started) => void;
 };
+
+/** Seconds a passkey confirmation must stay fresh for the session to start. */
+const START_MARGIN = 30;
 type Feedback = {
   kind:
     | "eligible"
@@ -26,10 +33,20 @@ type Feedback = {
     | "denied"
     | "unavailable"
     | "failed"
+    | "busy"
     | "fresh"
     | "invalidReason";
   deadline?: number;
 };
+
+function problem(error: unknown): Feedback["kind"] {
+  if (!(error instanceof ApiError)) return "failed";
+  if (error.code === "fresh_passkey_required") return "fresh";
+  if (error.code === "local_consent_required") return "consent";
+  if (error.code === "conflict") return "busy";
+  if (error.status === 409) return "unavailable";
+  return [403, 404].includes(error.status) ? "denied" : "failed";
+}
 
 export function UnattendedCheck({
   tenant,
@@ -39,13 +56,14 @@ export function UnattendedCheck({
   language,
   fail,
   confirmIdentity,
+  blocked,
+  onStarted,
 }: Props) {
   const c = decisionCopy[language];
   const id = useId();
   const [mode, setMode] = useState<"normal" | "administrative">("normal");
-  const [uac, setUac] = useState(false);
   const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"check" | "start" | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const request = useRef<AbortController | null>(null);
   const mounted = useRef(false);
@@ -68,8 +86,12 @@ export function UnattendedCheck({
     return () => clearTimeout(timeout);
   }, [feedback]);
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  /** One request at a time, given up after `limit`; a changed target drops its answer. */
+  const run = async (
+    kind: "check" | "start",
+    limit: number,
+    work: (signal: AbortSignal, current: () => boolean) => Promise<void>,
+  ) => {
     if (request.current || busy || document.visibilityState !== "visible")
       return;
     if (!validReason(reason)) {
@@ -78,25 +100,41 @@ export function UnattendedCheck({
     }
     const controller = new AbortController();
     request.current = controller;
-    setBusy(true);
+    const current = () => request.current === controller;
+    setBusy(kind);
     setFeedback(null);
     const timeout = setTimeout(() => {
-      if (request.current !== controller) return;
+      if (!current()) return;
       request.current = null;
       controller.abort();
-      setBusy(false);
+      setBusy(null);
       setFeedback({ kind: "unavailable" });
-    }, 12_000);
+    }, limit);
     timer.current = timeout;
     try {
+      await work(controller.signal, current);
+    } catch (error) {
+      if (current() && !fail(error)) setFeedback({ kind: problem(error) });
+    } finally {
+      clearTimeout(timeout);
+      if (current()) {
+        request.current = null;
+        setBusy(null);
+      }
+    }
+  };
+
+  const check = (event: FormEvent) => {
+    event.preventDefault();
+    void run("check", 12_000, async (signal, current) => {
       const result = await api.checkUnattended(
         tenant,
         device.id,
-        { mode, uac, reason, session },
+        { mode, uac: true, reason, session },
         csrf,
-        controller.signal,
+        signal,
       );
-      if (request.current !== controller) return;
+      if (!current()) return;
       const received = performance.now();
       const wallNow = Date.now();
       const decision = readDecision(result, session, wallNow);
@@ -109,38 +147,57 @@ export function UnattendedCheck({
             }
           : { kind: "consent" },
       );
-    } catch (error) {
-      if (request.current === controller && !fail(error)) {
-        setFeedback({
-          kind:
-            error instanceof ApiError
-              ? error.code === "fresh_passkey_required"
-                ? "fresh"
-                : error.status === 409
-                  ? "unavailable"
-                  : [403, 404].includes(error.status)
-                    ? "denied"
-                    : "failed"
-              : "failed",
-        });
-      }
-    } finally {
-      clearTimeout(timeout);
-      if (request.current === controller) {
-        request.current = null;
-        setBusy(false);
-      }
+    });
+  };
+
+  // The passkey prompt has no time limit of ours, so only the request itself is timed.
+  const start = async () => {
+    if (busy || blocked) return;
+    if (!validReason(reason)) {
+      setFeedback({ kind: "invalidReason" });
+      return;
     }
+    let token: string;
+    try {
+      token = await confirmIdentity(false, START_MARGIN);
+    } catch (error) {
+      if (mounted.current && !fail(error)) setFeedback({ kind: "fresh" });
+      return;
+    }
+    if (!mounted.current) return;
+    await run("start", 25_000, async (signal, current) => {
+      const response = await api.startUnattended(
+        tenant,
+        device.id,
+        { mode, uac: true, reason, session },
+        token,
+        signal,
+      );
+      const received = performance.now();
+      const value = readRequest(response);
+      if (
+        !value?.unattended ||
+        value.os_session_id !== session.os_session_id ||
+        value.mode !== mode
+      )
+        throw new Error("invalid request");
+      if (current())
+        onStarted({
+          request: value,
+          account: "",
+          ends: endsAt(value, received),
+        });
+    });
   };
   const authenticate = async () => {
     if (busy) return;
-    setBusy(true);
+    setBusy("check");
     try {
       await confirmIdentity(true);
     } catch (error) {
       if (mounted.current && !fail(error)) setFeedback({ kind: "fresh" });
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current) setBusy(null);
     }
   };
   const status =
@@ -148,15 +205,21 @@ export function UnattendedCheck({
     performance.now() >= (feedback.deadline ?? 0)
       ? "expired"
       : feedback?.kind;
+  if (!device.permissions.includes("remote.uac.interact"))
+    return (
+      <p className="notice" role="status">
+        {c.needsUac}
+      </p>
+    );
   return (
     <form
       className="remote-check"
-      onSubmit={(event) => void submit(event)}
+      onSubmit={check}
       aria-labelledby={`${id}-title`}
     >
       <h3 id={`${id}-title`}>{c.title}</h3>
       <p className="muted">{c.intro}</p>
-      <fieldset disabled={busy}>
+      <fieldset disabled={busy !== null}>
         <label htmlFor={`${id}-mode`}>{c.mode}</label>
         <select
           id={`${id}-mode`}
@@ -175,19 +238,7 @@ export function UnattendedCheck({
             <option value="administrative">{c.admin}</option>
           )}
         </select>
-        {device.permissions.includes("remote.uac.interact") && (
-          <label className="remote-check-uac">
-            <input
-              type="checkbox"
-              checked={uac}
-              onChange={(event) => {
-                setUac(event.target.checked);
-                setFeedback(null);
-              }}
-            />
-            {c.uac}
-          </label>
-        )}
+        <p className="muted">{c.uac}</p>
         <label htmlFor={`${id}-reason`}>{c.reason}</label>
         <input
           id={`${id}-reason`}
@@ -203,9 +254,19 @@ export function UnattendedCheck({
         <p id={`${id}-hint`} className="muted">
           {c.reasonHint}
         </p>
-        <button type="submit" className="button primary">
-          {busy ? c.checking : c.check}
-        </button>
+        <div className="remote-request-actions">
+          <button
+            type="button"
+            className="button primary"
+            disabled={blocked}
+            onClick={() => void start()}
+          >
+            {busy === "start" ? c.starting : c.start}
+          </button>
+          <button type="submit" className="button">
+            {busy === "check" ? c.checking : c.check}
+          </button>
+        </div>
       </fieldset>
       {status && (
         <p
@@ -225,7 +286,7 @@ export function UnattendedCheck({
         <button
           type="button"
           className="button"
-          disabled={busy}
+          disabled={busy !== null}
           onClick={() => void authenticate()}
         >
           {c.authenticate}

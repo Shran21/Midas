@@ -1,5 +1,6 @@
-//! Attended remote-support requests started from the admin panel. Each request runs in its own
-//! task, which owns the grant session; the panel only reads the status and may cancel it.
+//! Remote-support requests started from the admin panel: attended ones, which the signed-in user
+//! answers, and unattended ones on a vacant server session. Each runs in its own task, which owns
+//! the grant session; the panel only reads the status and may cancel it.
 
 use std::{
     collections::HashMap,
@@ -14,13 +15,14 @@ use uuid::Uuid;
 
 use crate::{
     audit::{Action, Actor, Event, Outcome},
-    auth::sessions::{SessionToken, Sessions},
+    auth::sessions::{SessionInfo, SessionToken, Sessions},
     authorization::{
         AccessError, Permission, RemoteMode, Target, Transfer,
-        attended::{Asked, AttendedRequest, CONSENT_TIMEOUT, refusal},
+        attended::{Asked, AttendedRequest, CONSENT_TIMEOUT, Scope, refusal},
+        unattended::UnattendedRequest,
     },
     enrollment::Enrollment,
-    remote_grants::{Attended, FromAgent, Session},
+    remote_grants::{Attended, Decision, FromAgent, Session},
 };
 
 type Result<T> = std::result::Result<T, AccessError>;
@@ -150,6 +152,8 @@ pub struct RequestView {
     pub mode: RemoteMode,
     pub uac: bool,
     pub transfer: Transfer,
+    /// Started on a vacant server session under its policy, without a local answer.
+    pub unattended: bool,
     pub os_session_id: String,
     /// The requester's name as the consent window shows it.
     pub requester: String,
@@ -161,9 +165,7 @@ struct Tracked {
     tenant: Uuid,
     device: Uuid,
     operator: Uuid,
-    mode: RemoteMode,
-    uac: bool,
-    transfer: Transfer,
+    scope: Scope,
     os_session_id: String,
     requester: String,
     status: watch::Receiver<Status>,
@@ -179,14 +181,25 @@ impl Tracked {
     fn view(&self, id: Uuid) -> RequestView {
         RequestView {
             id,
-            mode: self.mode,
-            uac: self.uac,
-            transfer: self.transfer,
+            mode: self.scope.mode,
+            uac: self.scope.uac,
+            transfer: self.scope.transfer,
+            unattended: self.scope.unattended,
             os_session_id: self.os_session_id.clone(),
             requester: self.requester.clone(),
             status: *self.status.borrow(),
         }
     }
+}
+
+/// How a followed session started, which decides how it renews and how its end is recorded.
+enum Start<'a> {
+    Attended(&'a Asked<'a>),
+    Unattended {
+        sessions: &'a Sessions,
+        token: &'a SessionToken,
+        request: &'a UnattendedRequest,
+    },
 }
 
 #[derive(Clone, Default)]
@@ -199,6 +212,13 @@ impl Requests {
             !entry.status.borrow().finished() || entry.created.elapsed() < RETAIN
         });
         entries
+    }
+
+    fn unfinished(&self, operator: Uuid) -> usize {
+        self.entries()
+            .values()
+            .filter(|entry| entry.operator == operator && !entry.status.borrow().finished())
+            .count()
     }
 
     fn find(&self, id: Uuid, tenant: Uuid, device: Uuid, operator: Uuid) -> Option<RequestView> {
@@ -257,13 +277,7 @@ impl Enrollment {
                 .await?;
             Err(error)
         };
-        let unfinished = self
-            .remote_requests
-            .entries()
-            .values()
-            .filter(|entry| entry.operator == operator && !entry.status.borrow().finished())
-            .count();
-        if unfinished >= OPERATOR_LIMIT {
+        if self.remote_requests.unfinished(operator) >= OPERATOR_LIMIT {
             return refuse(AccessError::Conflict).await;
         }
         let reserved = match self.reserve(target, &request.session) {
@@ -287,9 +301,7 @@ impl Enrollment {
             tenant,
             device,
             operator,
-            mode: request.mode,
-            uac: request.uac,
-            transfer: request.transfer,
+            scope: request.scope(),
             os_session_id: request.session.os_session_id.clone(),
             requester: requester.operator_name.clone(),
             status: watched,
@@ -302,7 +314,6 @@ impl Enrollment {
         let view = tracked.view(id);
         self.remote_requests.entries().insert(id, tracked);
         let enrollment = self.clone();
-        let requests = self.remote_requests.clone();
         let token = token.clone();
         tokio::spawn(async move {
             let sessions = (*sessions).as_ref();
@@ -356,105 +367,229 @@ impl Enrollment {
                     return;
                 }
             };
-            let session = Arc::new(session);
-            if let Some(entry) = requests.entries().get_mut(&id) {
-                entry.session = Some(Arc::downgrade(&session));
-                entry.chat.open = true;
-            }
-            status.send_replace(Status::Active {
-                until: unix_now() + session.remaining().as_secs() as i64,
-            });
-            // Each renewal checks the operator's authorization again; without one the agent ends
-            // the session within a grant lifetime.
-            let mut renew =
-                tokio::time::interval_at(tokio::time::Instant::now() + RENEW_EVERY, RENEW_EVERY);
-            let mut reason = None;
-            let mut inbound = session.take_inbound();
-            let mut recorded = 0;
-            while session.is_active() {
-                tokio::select! {
-                    () = tokio::time::sleep(Duration::from_millis(250)) => {}
-                    Some(message) = next_inbound(&mut inbound) => match message {
-                        // A session cannot flood the audit: beyond the limit reports are counted.
-                        FromAgent::Transfer(report) => {
-                            recorded += 1;
-                            if recorded <= TRANSFER_AUDIT_LIMIT {
-                                let _ = enrollment
-                                    .authorizer
-                                    .record_transfer(&requester.identity, target, id, &report)
-                                    .await;
-                            }
-                        }
-                        FromAgent::Chat(text) => {
-                            if let Some(entry) = requests.entries().get_mut(&id) {
-                                entry.chat.push(Speaker::User, text);
-                            }
-                        }
-                    },
-                    () = cancelled(&mut stop) => {
-                        reason = Some("operator");
-                        session.revoke();
-                    }
-                    _ = renew.tick() => match enrollment.renew_attended(&asked, &session).await {
-                        Ok(()) => {
-                            status.send_replace(Status::Active {
-                                until: unix_now() + session.remaining().as_secs() as i64,
-                            });
-                        }
-                        Err(error) => {
-                            reason = Some(match error {
-                                AccessError::Offline
-                                | AccessError::Unavailable
-                                | AccessError::Conflict => "offline",
-                                _ => "revoked",
-                            });
-                            session.revoke();
-                        }
-                    },
-                }
-            }
-            let reason = reason.or_else(|| {
-                session.ended_by_agent().map(|ended| match ended {
-                    wire::EndReason::Local => "local",
-                    wire::EndReason::Desktop => "desktop",
-                    wire::EndReason::Expired => "expired",
-                    _ => "stopped",
-                })
-            });
-            drop(session);
-            // The chat ends with the session; the audit learns only how much was said.
-            let counts = requests
-                .entries()
-                .get_mut(&id)
-                .map(|entry| entry.chat.close())
-                .unwrap_or_default();
-            if counts != [0, 0] {
-                let _ = enrollment
-                    .authorizer
-                    .record_chat(&requester.identity, target, id, counts)
-                    .await;
-            }
-            let label = reason.unwrap_or("expired");
-            let outcome = if matches!(label, "operator" | "local") {
-                Outcome::Success
-            } else {
-                Outcome::Failure
-            };
-            let _ = enrollment
-                .authorizer
-                .record_attended(
+            enrollment
+                .follow(
+                    &Start::Attended(&asked),
                     &requester.identity,
                     target,
-                    &request,
-                    id,
-                    (Action::RemoteSessionEnd, outcome, label),
+                    session,
+                    &status,
+                    &mut stop,
                 )
                 .await;
-            status.send_replace(Status::Ended {
-                reason: reason.filter(|reason| *reason != "operator"),
-            });
         });
         Ok(view)
+    }
+
+    /// Starts an unattended session on a vacant server session. It answers once the agent has
+    /// applied the grant; `None` means that somebody is signed in and has to be asked instead.
+    pub async fn request_unattended<S>(
+        self: &Arc<Self>,
+        sessions: Arc<S>,
+        token: &SessionToken,
+        tenant: Uuid,
+        device: Uuid,
+        request: UnattendedRequest,
+    ) -> Result<Option<RequestView>>
+    where
+        S: AsRef<Sessions> + Send + Sync + 'static,
+    {
+        let target = Target {
+            tenant,
+            device: Some(device),
+        };
+        let identity = (*sessions).as_ref().validate(token, false).await?;
+        if self.remote_requests.unfinished(identity.operator_id) >= OPERATOR_LIMIT {
+            let error = AccessError::Conflict;
+            self.authorizer
+                .record_unattended_refusal(&identity, target, &request, &error)
+                .await?;
+            return Err(error);
+        }
+        let Decision::Granted(session) = self
+            .authorize_remote((*sessions).as_ref(), token, tenant, device, &request)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let requester = self
+            .authorizer
+            .operator_name(tenant, identity.operator_id)
+            .await?;
+        let id = session.id();
+        let (status, watched) = watch::channel(Status::Active {
+            until: unix_now() + session.remaining().as_secs() as i64,
+        });
+        let (cancel, mut stop) = watch::channel(false);
+        let tracked = Tracked {
+            tenant,
+            device,
+            operator: identity.operator_id,
+            scope: request.scope(),
+            os_session_id: request.session.os_session_id.clone(),
+            requester,
+            status: watched,
+            cancel,
+            created: Instant::now(),
+            session: None,
+            offered: false,
+            chat: Conversation::default(),
+        };
+        let view = tracked.view(id);
+        self.remote_requests.entries().insert(id, tracked);
+        let enrollment = self.clone();
+        let token = token.clone();
+        tokio::spawn(async move {
+            let start = Start::Unattended {
+                sessions: (*sessions).as_ref(),
+                token: &token,
+                request: &request,
+            };
+            enrollment
+                .follow(&start, &identity, target, session, &status, &mut stop)
+                .await;
+        });
+        Ok(Some(view))
+    }
+
+    async fn renew_started(
+        &self,
+        start: &Start<'_>,
+        target: Target,
+        session: &Session,
+    ) -> Result<()> {
+        match start {
+            Start::Attended(asked) => self.renew_attended(asked, session).await,
+            Start::Unattended {
+                sessions,
+                token,
+                request,
+            } => {
+                self.renew_unattended(sessions, token, target, request, session)
+                    .await
+            }
+        }
+    }
+
+    /// Owns a granted session until it ends: renews it, passes on what the agent reports, and
+    /// records the end.
+    async fn follow(
+        &self,
+        start: &Start<'_>,
+        identity: &SessionInfo,
+        target: Target,
+        session: Session,
+        status: &watch::Sender<Status>,
+        stop: &mut watch::Receiver<bool>,
+    ) {
+        let id = session.id();
+        let session = Arc::new(session);
+        if let Some(entry) = self.remote_requests.entries().get_mut(&id) {
+            entry.session = Some(Arc::downgrade(&session));
+            // Without a signed-in user there is nobody to chat with.
+            entry.chat.open = matches!(start, Start::Attended(_));
+        }
+        status.send_replace(Status::Active {
+            until: unix_now() + session.remaining().as_secs() as i64,
+        });
+        // Each renewal checks the operator's authorization again; without one the agent ends
+        // the session within a grant lifetime.
+        let mut renew =
+            tokio::time::interval_at(tokio::time::Instant::now() + RENEW_EVERY, RENEW_EVERY);
+        let mut reason = None;
+        let mut inbound = session.take_inbound();
+        let mut recorded = 0;
+        while session.is_active() {
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_millis(250)) => {}
+                Some(message) = next_inbound(&mut inbound) => match message {
+                    // A session cannot flood the audit: beyond the limit reports are counted.
+                    FromAgent::Transfer(report) => {
+                        recorded += 1;
+                        if recorded <= TRANSFER_AUDIT_LIMIT {
+                            let _ = self
+                                .authorizer
+                                .record_transfer(identity, target, id, &report)
+                                .await;
+                        }
+                    }
+                    FromAgent::Chat(text) => {
+                        if let Some(entry) = self.remote_requests.entries().get_mut(&id) {
+                            entry.chat.push(Speaker::User, text);
+                        }
+                    }
+                },
+                () = cancelled(stop) => {
+                    reason = Some("operator");
+                    session.revoke();
+                }
+                _ = renew.tick() => match self.renew_started(start, target, &session).await {
+                    Ok(()) => {
+                        status.send_replace(Status::Active {
+                            until: unix_now() + session.remaining().as_secs() as i64,
+                        });
+                    }
+                    Err(error) => {
+                        reason = Some(match error {
+                            AccessError::Offline
+                            | AccessError::Unavailable
+                            | AccessError::Conflict => "offline",
+                            _ => "revoked",
+                        });
+                        session.revoke();
+                    }
+                },
+            }
+        }
+        let reason = reason.or_else(|| {
+            session.ended_by_agent().map(|ended| match ended {
+                wire::EndReason::Local => "local",
+                wire::EndReason::Desktop => "desktop",
+                wire::EndReason::Expired => "expired",
+                _ => "stopped",
+            })
+        });
+        drop(session);
+        // The chat ends with the session; the audit learns only how much was said.
+        let counts = self
+            .remote_requests
+            .entries()
+            .get_mut(&id)
+            .map(|entry| entry.chat.close())
+            .unwrap_or_default();
+        if counts != [0, 0] {
+            let _ = self
+                .authorizer
+                .record_chat(identity, target, id, counts)
+                .await;
+        }
+        let label = reason.unwrap_or("expired");
+        let outcome = if matches!(label, "operator" | "local") {
+            Outcome::Success
+        } else {
+            Outcome::Failure
+        };
+        let _ = match start {
+            Start::Attended(asked) => {
+                self.authorizer
+                    .record_attended(
+                        identity,
+                        target,
+                        asked.request,
+                        id,
+                        (Action::RemoteSessionEnd, outcome, label),
+                    )
+                    .await
+            }
+            Start::Unattended { request, .. } => {
+                self.authorizer
+                    .record_unattended_end(identity, target, request, id, (outcome, label))
+                    .await
+            }
+        };
+        status.send_replace(Status::Ended {
+            reason: reason.filter(|reason| *reason != "operator"),
+        });
     }
 
     /// Sends the operator's chat message to the signed-in user of the active request. Checked
@@ -479,19 +614,19 @@ impl Enrollment {
             .authorizer
             .authorize(sessions, token, target, Permission::RemoteControl)
             .await?;
-        let Some((mode, uac, transfer)) = self
+        let Some(scope) = self
             .remote_requests
             .entries()
             .get(&id)
             .filter(|e| {
                 e.tenant == tenant && e.device == device && e.operator == decision.operator_id
             })
-            .map(|e| (e.mode, e.uac, e.transfer))
+            .map(|e| e.scope)
         else {
             return Ok(None);
         };
         self.authorizer
-            .authorize_attended_operation(sessions, token, target, mode, uac, transfer)
+            .authorize_session_operation(sessions, token, target, scope)
             .await?;
         let mut entries = self.remote_requests.entries();
         let Some(entry) = entries.get_mut(&id) else {
@@ -569,7 +704,7 @@ impl Enrollment {
             .authorizer
             .authorize(sessions, token, target, Permission::RemoteControl)
             .await?;
-        let Some((mode, uac, transfer, active)) = self
+        let Some((scope, active)) = self
             .remote_requests
             .entries()
             .get(&id)
@@ -582,13 +717,13 @@ impl Enrollment {
                     .as_ref()
                     .and_then(Weak::upgrade)
                     .is_some_and(|session| session.is_active());
-                (e.mode, e.uac, e.transfer, active)
+                (e.scope, active)
             })
         else {
             return Ok(None);
         };
         self.authorizer
-            .authorize_attended_operation(sessions, token, target, mode, uac, transfer)
+            .authorize_session_operation(sessions, token, target, scope)
             .await?;
         if !active {
             return Err(AccessError::Offline);
@@ -645,18 +780,18 @@ impl Enrollment {
         let own = |e: &Tracked| {
             e.tenant == tenant && e.device == device && e.operator == decision.operator_id
         };
-        let Some((mode, uac, transfer)) = self
+        let Some(scope) = self
             .remote_requests
             .entries()
             .get(&id)
             .filter(|e| own(e))
-            .map(|e| (e.mode, e.uac, e.transfer))
+            .map(|e| e.scope)
         else {
             return Ok(None);
         };
         // The picture starts control: the session's whole mode must still be granted.
         self.authorizer
-            .authorize_attended_operation(sessions, token, target, mode, uac, transfer)
+            .authorize_session_operation(sessions, token, target, scope)
             .await?;
         let session = {
             let mut entries = self.remote_requests.entries();

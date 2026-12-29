@@ -438,8 +438,7 @@ pub(in crate::win::remote_ipc) async fn receive_consent(deadline: Instant) -> io
     launcher.connected(deadline).await
 }
 
-/// Reads the locator from the service-created privileged worker environment; the control
-/// endpoint belongs to the service itself.
+/// Reads the locator from the service-created privileged worker environment.
 pub(in crate::win::remote_ipc) async fn receive_privileged<T>(
     installed_image: &Path,
     deadline: Instant,
@@ -459,7 +458,7 @@ pub(in crate::win::remote_ipc) async fn receive_privileged<T>(
     .map(|(worker, _)| worker)
 }
 
-/// Confirms readiness only after the companion has bound the ordinary worker's control pipe.
+/// Confirms readiness only after the companion has bound its worker's control pipe.
 pub async fn receive_listener(
     installed_image: &Path,
     deadline: Instant,
@@ -477,7 +476,7 @@ pub(in crate::win::remote_ipc) async fn receive_companion(
     let broker = Peer::broker(current_process()?, installed_image)?;
     reached(Stage::Identity);
     receive_record(Recipient::Broker, deadline, async |handle, endpoint| {
-        let worker = Peer::ordinary(import_process(handle)?, installed_image)?;
+        let worker = Peer::served(import_process(handle)?, installed_image)?;
         ipc::Listener::bind_at(&broker, worker, endpoint)
     })
     .await

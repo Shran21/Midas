@@ -4,7 +4,7 @@
 
 ## Magyar
 
-A MIDAS-041 jelenlegi megvalósítása a szerveres szabályzat tárolását, webes szerkesztőjét, adminisztrációs API-ját, belső döntési szolgáltatását, a Windows-munkamenetek hiteles agentcsatornán történő lekérdezését és webes kijelölését, valamint a friss agentmegfigyelésen alapuló hozzáférés-ellenőrzést tartalmazza. Távoli kép- vagy beviteli kapcsolatot még nem indít. Az aláírt felhatalmazás kiadója, agentoldali ellenőrzése és mTLS-csatornás kézbesítése elkészült. Az utóbbi külön natív végrehajtót igényel; a Windows-szolgáltatás koordinátora ezt a `remote_support` beállítás bekapcsolásakor kínálja. A foglalt asztalhoz szükséges [helyi jóváhagyás](tavsegitesi-felhatalmazas.md#helyi-jóváhagyás-midas-048) elkészült. A telepített szerveren végzett próba a végső kézi ellenőrzés része. [Felhatalmazási szerződés és integrációs határok](tavsegitesi-felhatalmazas.md).
+A MIDAS-041 jelenlegi megvalósítása a szerveres szabályzat tárolását, webes szerkesztőjét, adminisztrációs API-ját, belső döntési szolgáltatását, a Windows-munkamenetek hiteles agentcsatornán történő lekérdezését és webes kijelölését, valamint a friss agentmegfigyelésen alapuló hozzáférés-ellenőrzést és a [kapcsolat indítását](#kapcsolat-indítása) tartalmazza. Az aláírt felhatalmazás kiadója, agentoldali ellenőrzése és mTLS-csatornás kézbesítése elkészült. Az utóbbi külön natív végrehajtót igényel; a Windows-szolgáltatás koordinátora ezt a `remote_support` beállítás bekapcsolásakor kínálja. A foglalt asztalhoz szükséges [helyi jóváhagyás](tavsegitesi-felhatalmazas.md#helyi-jóváhagyás-midas-048) elkészült. A telepített szerveren végzett próba a végső kézi ellenőrzés része. [Felhatalmazási szerződés és integrációs határok](tavsegitesi-felhatalmazas.md).
 
 ### Beállítás
 
@@ -47,7 +47,7 @@ A lista a felhasználót, munkamenetszámot, konzolt vagy állomásnevet, jelenl
 
 Nincs automatikus munkamenet-lekérdezés. A lista és a kijelölés legfeljebb 30 másodpercig marad meg, a kérés indításától, monoton órával mérve. Ez megjelenítési érvényesség, nem végrehajtási engedély. Új lekérés, hiba, lap- vagy célváltás, böngészős munkamenetcsere, háttérbe helyezés, illetve észlelt kapcsolatvesztés, képességhiány vagy a megtekintési jog elvesztése törli a korábbi adatot és kijelölést. A megszakított kérés késői válasza nem töltheti vissza. Új agentkapcsolatból érkező lista új kijelölést kér; a böngésző nem figyeli folyamatosan az OS-munkamenetek változását, ezért későbbi kapcsolatindítás előtt kötelező a friss, szerveroldali ellenőrzés.
 
-A lista billentyűzettel is kezelhető. Lejáráskor a benne lévő fókusz a frissítőgombra kerül, keskeny nézetben az aktív eszközlap látható marad. A felület magyarul és angolul, világos és sötét módban működik. A tényleges kapcsolatindítás még nem érhető el; a kijelölés jelenleg csak a webes nézetben él, nem kerül helyi tárolóba vagy végrehajtási kérésbe. Szerverprofil és megfelelő vezérlési/unattended jogosultság mellett a kijelölt cél ellenőrizhető: a kezelő megadja a módot, az UAC-igényt és az indoklást. A pozitív eredmény lejár, szerkesztéskor eltűnik; cél-, jogosultság- vagy hitelesítésváltás és a lista lejárása az egész ellenőrző űrlapot törli. Lejárt passkey-hitelesítésnél a felület megerősítést kínál, utána új célkijelölés szükséges.
+A lista billentyűzettel is kezelhető. Lejáráskor a benne lévő fókusz a frissítőgombra kerül, keskeny nézetben az aktív eszközlap látható marad. A felület magyarul és angolul, világos és sötét módban működik. A kijelölés csak a webes nézetben él, helyi tárolóba nem kerül. Szerverprofil és megfelelő vezérlési, unattended és UAC-jogosultság mellett a kijelölt cél ellenőrizhető, és a kapcsolat elindítható: a kezelő megadja a módot és az indoklást. A pozitív eredmény lejár, szerkesztéskor eltűnik; cél-, jogosultság- vagy hitelesítésváltás és a lista lejárása az egész ellenőrző űrlapot törli. Lejárt passkey-hitelesítésnél a felület megerősítést kínál, utána új célkijelölés szükséges.
 
 ### Windows-munkamenetek lekérdezése
 
@@ -96,11 +96,22 @@ A jelenlétet csak az igazolt agentcsatorna megfigyelése adhatja; a böngésző
 
 A foglalt cél `LocalConsentRequired` eredményt ad, amiből nem indulhat unattended kapcsolat. A natív megfigyelőnek a zárolt és a leválasztott, de bejelentkezett felhasználó munkamenetét is foglaltnak kell jelentenie. Üres cél esetén az aktuális karbantartási ablak is kötelező. Az `Eligible` eredmény a megfigyelésből hátralévő, legfeljebb 30 másodpercig, de az ablak, a böngészős munkamenet és a friss passkey határidejénél nem tovább érvényes. A kérés eredménye, módja, UAC-igénye, érvényes indoklása, kijelölt célja és lejárata auditálható.
 
-Ez szabályzatdöntés, nem végrehajtható felhatalmazás. A későbbi aláírt felhatalmazás kiadásánál és felhasználásánál újra kell ellenőrizni a jogosultságot, szabályzatot, célmunkamenetet, lejáratot és visszavonást. Nincs HTTP-végpont, amely böngésző által megadott „üres munkamenet” alapján kapcsolatot indítana.
+Ez szabályzatdöntés, nem végrehajtható felhatalmazás: a kapcsolat indítása mindent újra ellenőriz.
+
+### Kapcsolat indítása
+
+A `POST /api/tenants/{id}/devices/{device}/unattended-requests` az ellenőrzéssel azonos adatokat kap. A szerver friss megfigyelést kér az agenttől, és csak akkor ad ki aláírt, legfeljebb 30 másodperces engedélyt, ha a munkamenet üres, és minden feltétel teljesül. A böngésző jelenlétállítása nem számít. Foglalt munkamenetnél a válasz `local_consent_required`, ekkor a [helyi jóváhagyásos kérés](tavsegitesi-felhatalmazas.md#helyi-jóváhagyás-midas-048) használható. Sikeres indítás után a kapcsolat ugyanazokon a végpontokon követhető, és ugyanúgy bontható, mint a jóváhagyott.
+
+- **UAC-jog:** az üres munkamenet csak a bejelentkező képernyőt mutatja. Ez biztonságos asztal, ezért az indításhoz a `remote.uac.interact` jog is kell; enélkül az agent elutasítja.
+- **Megújítás:** a szerver tízmásodpercenként újraellenőrzi a kezelő bejelentkezését és jogait, az ügyfél és a szerver engedélyét, a karbantartási ablakot és az agent tanúsítványát. Ha bármelyik megszűnik, a kapcsolat véget ér. Az ablak vége után egyetlen engedély sem érvényes.
+- **Kép és bevitel:** az agent a cél munkamenetben az emelt segédet, a 0. munkamenetben pedig a kísérőfolyamatot indítja el. Fájlátvitel, vágólap és chat nincs, mert ezek a bejelentkezett felhasználóhoz tartoznak.
+- **Bejelentkezés:** ha valaki bejelentkezik a munkamenetbe, akár maga a kezelő a távoli képen, a kapcsolat véget ér. A foglalt asztalhoz helyi jóváhagyás kell. A kezelő így felügyelet nélkül a bejelentkező képernyőig jut el, a bejelentkezett asztalt nem vezérelheti.
+
+Az audit az indítás kérését, az engedély kiadását, a kézbesítést és a befejezést is rögzíti, az indoklással együtt.
 
 ## English
 
-The current MIDAS-041 implementation provides server-policy storage, a web editor, an administration API, an internal decision service, Windows session queries over the authenticated agent channel and web target selection, plus access checks based on fresh agent observations. It does not start remote media or input. Signed-grant issuance, agent enforcement and mTLS-channel delivery are implemented. Delivery requires a separate native backend; the Windows service coordinator offers it when the `remote_support` setting is on. The [local consent](tavsegitesi-felhatalmazas.md#local-consent-midas-048) an occupied desktop needs is implemented. A trial on an installed server is part of the final manual verification. [Grant contract and integration boundaries](tavsegitesi-felhatalmazas.md#english).
+The current MIDAS-041 implementation provides server-policy storage, a web editor, an administration API, an internal decision service, Windows session queries over the authenticated agent channel and web target selection, plus access checks based on fresh agent observations and [starting the connection](#starting-the-connection). Signed-grant issuance, agent enforcement and mTLS-channel delivery are implemented. Delivery requires a separate native backend; the Windows service coordinator offers it when the `remote_support` setting is on. The [local consent](tavsegitesi-felhatalmazas.md#local-consent-midas-048) an occupied desktop needs is implemented. A trial on an installed server is part of the final manual verification. [Grant contract and integration boundaries](tavsegitesi-felhatalmazas.md#english).
 
 ### Configuration
 
@@ -131,7 +142,7 @@ The list shows account, session number, console or station, presence and lock st
 
 There is no automatic session polling. The list and selection last up to 30 seconds measured from request start using a monotonic clock. This is display freshness, not execution authorization. Refresh, failure, tab or target changes, browser-session rotation, hiding the page, or observed loss of connectivity, capability or viewing permission clear previous data and selection. A cancelled request's late response cannot restore them. Lists from a new agent connection require reselection. The browser does not continuously watch OS session changes, so starting a later connection must perform a fresh server-side check.
 
-Keyboard selection is supported. On expiry, focus inside the list returns to the refresh button; the active device tab remains visible on narrow screens. Hungarian/English and light/dark modes are supported. Actual connection initiation remains unavailable: the selection currently lives only in the view and is not persisted locally or submitted for execution.
+Keyboard selection is supported. On expiry, focus inside the list returns to the refresh button; the active device tab remains visible on narrow screens. Hungarian/English and light/dark modes are supported. The selection lives only in the view and is not persisted locally. With a server profile and the matching control, unattended and UAC permissions, the operator can check the selected target and start the connection by giving the mode and a reason.
 
 ### Querying Windows sessions
 
@@ -167,4 +178,15 @@ Presence comes from the verified agent channel, never a browser assertion. The o
 
 An occupied target returns `LocalConsentRequired`, which cannot start an unattended session. The native observer must also report locked and disconnected sessions with signed-in users as occupied. A vacant target additionally requires the current maintenance window. `Eligible` expires within the remaining observation lifetime, at most 30 seconds and no later than the maintenance window, browser session or fresh-passkey deadline. The decision, mode, UAC request, valid reason, selected target and expiry are audited.
 
-This is a policy decision, not an executable grant. Issuing and consuming the later signed grant must revalidate permissions, policy, target session, expiry and revocation. There is no HTTP endpoint that starts a connection from a browser-supplied claim of a vacant session.
+This is a policy decision, not an executable grant: starting the connection checks everything again.
+
+### Starting the connection
+
+`POST /api/tenants/{id}/devices/{device}/unattended-requests` takes the same data as the check. The server asks the agent for a fresh observation and issues a signed grant of at most 30 seconds only when the session is vacant and every condition holds. A presence claim from the browser counts for nothing. An occupied session answers `local_consent_required`; the [request with local consent](tavsegitesi-felhatalmazas.md#local-consent-midas-048) applies then. A started connection is followed and ended through the same endpoints as a consented one.
+
+- **UAC rights:** a vacant session shows only the sign-in screen. That is a secure desktop, so starting also needs `remote.uac.interact`; without it the agent refuses.
+- **Renewal:** every ten seconds the server rechecks the operator's sign-in and permissions, the customer and server opt-ins, the maintenance window and the agent credential. When any of them is gone, the connection ends. No grant outlives the window.
+- **Picture and input:** the agent starts the privileged worker in the target session and the companion in session zero. There is no file transfer, clipboard or chat, because those belong to a signed-in user.
+- **Signing in:** when somebody signs in to the session, even the operator through the remote picture, the connection ends. An occupied desktop needs local consent. Without attendance the operator therefore reaches the sign-in screen, but cannot control the signed-in desktop.
+
+The audit records the start request, the issued grant, its delivery and the end, together with the reason.

@@ -56,27 +56,50 @@ fn granted(target: Target, request: &AttendedRequest) -> Result<(GrantTarget, Ri
     ))
 }
 
-/// Every permission an attended session of this mode needs; administrative mode, UAC and each
-/// kind of transfer add their own, separately granted permission.
-fn mode_permissions(mode: RemoteMode, uac: bool, transfer: Transfer) -> Vec<Permission> {
-    let mut permissions = vec![
-        Permission::DeviceRead,
-        Permission::RemoteView,
-        Permission::RemoteControl,
-    ];
-    if matches!(mode, RemoteMode::Administrative) {
-        permissions.push(Permission::RemoteAdmin);
+/// What a session may do, as its request asked.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Scope {
+    pub(crate) mode: RemoteMode,
+    pub(crate) uac: bool,
+    pub(crate) transfer: Transfer,
+    pub(crate) unattended: bool,
+}
+
+impl Scope {
+    /// Every permission such a session needs; unattended access, administrative mode, UAC and
+    /// each kind of transfer add their own, separately granted permission.
+    pub(super) fn permissions(self) -> Vec<Permission> {
+        let mut permissions = vec![
+            Permission::DeviceRead,
+            Permission::RemoteView,
+            Permission::RemoteControl,
+        ];
+        if self.unattended {
+            permissions.push(Permission::RemoteUnattended);
+        }
+        if matches!(self.mode, RemoteMode::Administrative) {
+            permissions.push(Permission::RemoteAdmin);
+        }
+        if self.uac {
+            permissions.push(Permission::RemoteUacInteract);
+        }
+        permissions.extend(self.transfer.permissions());
+        permissions
     }
-    if uac {
-        permissions.push(Permission::RemoteUacInteract);
-    }
-    permissions.extend(transfer.permissions());
-    permissions
 }
 
 impl AttendedRequest {
+    pub(crate) fn scope(&self) -> Scope {
+        Scope {
+            mode: self.mode,
+            uac: self.uac,
+            transfer: self.transfer,
+            unattended: false,
+        }
+    }
+
     fn permissions(&self) -> Vec<Permission> {
-        mode_permissions(self.mode, self.uac, self.transfer)
+        self.scope().permissions()
     }
 
     fn fresh_passkey(&self) -> bool {
@@ -114,26 +137,19 @@ pub(crate) fn refusal(error: &AccessError) -> &'static str {
 }
 
 impl Authorizer {
-    /// A later operation of an active attended session, such as starting its picture. The
-    /// operator must hold every permission of the session's mode now; passkey freshness belongs
-    /// to the session start and is not asked again.
-    pub(crate) async fn authorize_attended_operation(
+    /// A later operation of an active session, such as starting its picture. The operator must
+    /// hold every permission of the session's scope now; passkey freshness belongs to the
+    /// session start and is not asked again.
+    pub(crate) async fn authorize_session_operation(
         &self,
         sessions: &Sessions,
         token: &SessionToken,
         target: Target,
-        mode: RemoteMode,
-        uac: bool,
-        transfer: Transfer,
+        scope: Scope,
     ) -> Result<AccessDecision> {
         let identity = sessions.validate(token, false).await?;
-        self.evaluate(
-            &identity,
-            target,
-            &mode_permissions(mode, uac, transfer),
-            false,
-        )
-        .await
+        self.evaluate(&identity, target, &scope.permissions(), false)
+            .await
     }
 
     /// Renews an active attended session. The operator's browser session must still be valid and
@@ -312,6 +328,17 @@ impl Authorizer {
         event.tenant = Some(target.tenant);
         event.device = target.device;
         self.record_decision(&event).await
+    }
+
+    /// The operator's name, as the panel shows who asked.
+    pub(crate) async fn operator_name(&self, tenant: Uuid, operator: Uuid) -> Result<String> {
+        let mut tx = self.tenant_transaction(tenant, true).await?;
+        let name = sqlx::query_scalar("SELECT display_name FROM midas.operators WHERE id = $1")
+            .bind(operator)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(name)
     }
 
     pub(crate) async fn record_attended(

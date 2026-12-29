@@ -143,21 +143,6 @@ impl SuspendedWorker {
         )
     }
 
-    /// Test fixtures run a child test of the same image in place of the release command.
-    #[cfg(test)]
-    pub(super) fn spawn_fixture(
-        broker: &Peer,
-        token: PreparedToken,
-        installed_image: &Path,
-        arguments: &str,
-    ) -> io::Result<Self> {
-        let environment: Environment = match token.kind() {
-            super::Worker::User { .. } => super::bootstrap::delivery::worker_environment,
-            super::Worker::Privileged => super::bootstrap::delivery::privileged_environment,
-        };
-        Self::spawn_with(broker, token, installed_image, arguments, environment)
-    }
-
     fn spawn_with(
         broker: &Peer,
         token: PreparedToken,
