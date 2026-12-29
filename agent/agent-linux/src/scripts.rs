@@ -153,7 +153,11 @@ mod tests {
                 part.extend_from_slice(data);
             }
         })?;
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0, "nothing stays");
+        assert_eq!(
+            std::fs::read_dir(&root).unwrap().count(),
+            0,
+            "nothing stays"
+        );
         std::fs::remove_dir_all(&root).unwrap();
         let (output, errors) = seen.into_inner().unwrap();
         Ok((
