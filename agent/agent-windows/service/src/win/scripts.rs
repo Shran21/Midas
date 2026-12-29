@@ -265,6 +265,17 @@ mod tests {
         timeout: Duration,
         stop: &AtomicBool,
     ) -> Result<Outcome, Refusal> {
+        run_watched(language, body, timeout, stop, &|_| {})
+    }
+
+    /// Shows `watch` the output so far whenever more arrives.
+    fn run_watched(
+        language: Language,
+        body: &str,
+        timeout: Duration,
+        stop: &AtomicBool,
+        watch: &(dyn Fn(&[u8]) + Sync),
+    ) -> Result<Outcome, Refusal> {
         let root = std::env::temp_dir().join(format!("midas-scripts-{}", uuid::Uuid::new_v4()));
         let scripts = Scripts::new(root.clone()).unwrap();
         let job = Job {
@@ -280,6 +291,7 @@ mod tests {
                 let mut seen = seen.lock().unwrap();
                 let part = if error { &mut seen.1 } else { &mut seen.0 };
                 part.extend_from_slice(data);
+                watch(&seen.0);
             }
         });
         let left = std::fs::read_dir(&root).map_or(0, |entries| entries.count());
@@ -377,19 +389,24 @@ mod tests {
 
     #[test]
     fn a_script_ends_with_everything_it_started() {
-        let started = Instant::now();
-        let outcome = run(
+        // Stopped once the child runs, however long PowerShell takes to start.
+        let stop = AtomicBool::new(false);
+        let outcome = run_watched(
             Language::Powershell51,
             "$p = Start-Process ping -ArgumentList '-n','300','127.0.0.1' -PassThru -WindowStyle Hidden\nWrite-Output $p.Id\nStart-Sleep 300",
-            Duration::from_secs(8),
-            &AtomicBool::new(false),
+            LONG,
+            &stop,
+            &|output| {
+                if output.ends_with(b"\n") {
+                    stop.store(true, Ordering::Release);
+                }
+            },
         )
         .unwrap();
         assert_eq!(
             (outcome.exit.ending, outcome.exit.code),
-            (Ending::TimedOut, None)
+            (Ending::Cancelled, None)
         );
-        assert!(started.elapsed() < Duration::from_secs(30));
         let pid: u32 = outcome
             .output
             .trim_start_matches('\u{feff}')
@@ -402,6 +419,23 @@ mod tests {
             .unwrap();
         let listed = String::from_utf8_lossy(&listed.stdout).to_lowercase();
         assert!(!listed.contains("ping.exe"), "{listed}");
+    }
+
+    #[test]
+    fn a_script_ends_at_its_time_limit() {
+        let started = Instant::now();
+        let outcome = run(
+            Language::Powershell51,
+            "Start-Sleep 300",
+            Duration::from_secs(2),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(
+            (outcome.exit.ending, outcome.exit.code),
+            (Ending::TimedOut, None)
+        );
+        assert!(started.elapsed() < Duration::from_secs(30));
     }
 
     #[test]
