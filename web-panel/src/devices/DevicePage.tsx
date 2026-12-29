@@ -18,6 +18,7 @@ import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
 import { SessionPicker } from "../remote/SessionPicker";
 import { errorText } from "../SignIn";
+import { DeviceScripts } from "../scripts/DeviceScripts";
 import { UnattendedPolicy } from "../unattended/UnattendedPolicy";
 import {
   actionIcons,
@@ -74,6 +75,7 @@ const tabs: Tab[] = [
   "inventory",
   "policy",
   "support",
+  "scripts",
 ];
 
 export function DevicePage(props: Props) {
@@ -271,6 +273,7 @@ export function DevicePage(props: Props) {
             unavailable={!!live.error}
           />
         )}
+        {tab === "scripts" && <DeviceScripts {...props} device={device} />}
       </div>
       {menu && (
         <DeviceMenu
@@ -292,6 +295,7 @@ function tabLabel(tab: Tab, t: Copy) {
     inventory: t.actionInventory,
     policy: t.actionPolicy,
     support: t.remote,
+    scripts: t.actionScripts,
   }[tab];
 }
 

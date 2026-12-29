@@ -26,6 +26,7 @@ import { type Copy, type Language, translations } from "./i18n";
 import { permissionNames } from "./permissions";
 import { type Preferences, remember, stored } from "./preferences";
 import { errorText, PreferenceControls } from "./SignIn";
+import { ScriptLibrary } from "./scripts/ScriptLibrary";
 import { freshPasskey } from "./unattended/model";
 import { UnattendedPolicy } from "./unattended/UnattendedPolicy";
 
@@ -47,7 +48,7 @@ const requirements: Record<Section, string[]> = {
   devices: ["device.read"],
   discovery: ["device.enroll", "directory.discover"],
   alerts: ["monitor.read"],
-  automation: ["script.execute", "updates.manage"],
+  automation: ["script.execute", "script.manage", "updates.manage"],
   access: ["access.manage"],
   audit: ["audit.read"],
   customers: [],
@@ -534,6 +535,26 @@ export function Shell({
         fail={fail}
         changes={changes}
         onOpen={openDevice}
+      />
+    );
+  } else if (
+    section === "automation" &&
+    tenantId &&
+    context.state === "ready" &&
+    ["script.manage", "script.execute"].some((permission) =>
+      context.value.tenant_wide.includes(permission),
+    )
+  ) {
+    content = (
+      <ScriptLibrary
+        key={tenantId}
+        tenant={tenantId}
+        manage={context.value.tenant_wide.includes("script.manage")}
+        t={t}
+        language={language}
+        changes={changes}
+        fail={fail}
+        confirmIdentity={confirmIdentity}
       />
     );
   } else {

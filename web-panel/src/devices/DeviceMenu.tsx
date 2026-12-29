@@ -217,6 +217,7 @@ export function useDeviceActions({
       case "inventory":
       case "policy":
       case "support":
+      case "scripts":
         return onOpen(device.id, action.id);
       case "remote":
       case "remoteAdmin":
@@ -288,7 +289,8 @@ export type Tab =
   | "monitoring"
   | "inventory"
   | "policy"
-  | "support";
+  | "support"
+  | "scripts";
 
 function RevokeDialog({
   device,

@@ -3558,3 +3558,88 @@ h1[tabindex="-1"]:focus {
 .remote-viewer-profile .button[aria-pressed="true"] {
   border-color: var(--accent);
 }
+.scripts-panel {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+.scripts-list {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.scripts-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.scripts-list > li > div:first-child {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.scripts-list p {
+  margin: 0;
+}
+.scripts-actions,
+.scripts-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.scripts-editor,
+.scripts-editor > fieldset,
+.scripts-parameters,
+.scripts-run {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.scripts-editor > fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.scripts-parameters,
+.scripts-run {
+  padding: 12px;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.scripts-parameter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+}
+.scripts-check,
+.scripts-archived {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.scripts-body,
+.scripts-output {
+  width: 100%;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.85rem;
+}
+.scripts-output {
+  max-height: 24rem;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -112,6 +112,12 @@ test("the host profile separates graphical and background capabilities", () => {
     "no graphical support without a desktop",
   );
   assert.equal(blocked.terminal, "planned");
+  const scripts = (capabilities: string[]) =>
+    hostCapabilities(device({ capabilities })).background.find(
+      (item) => item.id === "scripts",
+    )?.state;
+  assert.equal(scripts([]), "notEnabled");
+  assert.equal(scripts(["scripts.run"]), "available");
   assert.deepEqual(commonActionIds(core), [
     "refresh",
     "terminal",

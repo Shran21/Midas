@@ -96,8 +96,8 @@ const catalogue: Definition[] = [
     id: "scripts",
     permission: "script.execute",
     scope: "device",
+    // The page also shows earlier runs of an offline device.
     needsAgent: false,
-    planned: true,
   },
   {
     id: "updates",
@@ -264,7 +264,13 @@ export function hostCapabilities(device: DeviceSummary): {
           device.capabilities.some((name) => name.startsWith("health.")),
         ),
       },
-      ...(["terminal", "files", "scripts", "updates"] as const).map((id) => ({
+      {
+        id: "scripts",
+        state: device.capabilities.includes("scripts.run")
+          ? "available"
+          : "notEnabled",
+      },
+      ...(["terminal", "files", "updates"] as const).map((id) => ({
         id,
         state: "planned" as const,
       })),

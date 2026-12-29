@@ -1,4 +1,13 @@
 import type { Transfer } from "./remote/model";
+import type {
+  Runnable,
+  RunSummary,
+  RunView,
+  ScriptSummary,
+  ScriptView,
+  VersionSpec,
+  VersionView,
+} from "./scripts/model";
 
 export type Method =
   | "passkey"
@@ -450,6 +459,77 @@ export const api = {
     }),
   health: (tenant: string, device: string) =>
     request<HealthView>(`${devicePath(tenant, device)}/health`),
+  scripts: (tenant: string) =>
+    request<ScriptSummary[]>(`/api/tenants/${tenant}/scripts`),
+  script: (tenant: string, script: string) =>
+    request<ScriptView>(`/api/tenants/${tenant}/scripts/${script}`),
+  scriptVersion: (tenant: string, script: string, version: number) =>
+    request<VersionView>(
+      `/api/tenants/${tenant}/scripts/${script}/versions/${version}`,
+    ),
+  createScript: (
+    tenant: string,
+    body: { name: string; description: string; version: VersionSpec },
+    csrf: string,
+  ) =>
+    request<ScriptView>(`/api/tenants/${tenant}/scripts`, {
+      method: "POST",
+      body,
+      csrf,
+    }),
+  changeScript: (
+    tenant: string,
+    script: string,
+    body: { name: string; description: string; archived: boolean },
+    csrf: string,
+  ) =>
+    request<ScriptView>(`/api/tenants/${tenant}/scripts/${script}`, {
+      method: "PUT",
+      body,
+      csrf,
+    }),
+  addScriptVersion: (
+    tenant: string,
+    script: string,
+    body: { base: number; version: VersionSpec },
+    csrf: string,
+  ) =>
+    request<ScriptView>(`/api/tenants/${tenant}/scripts/${script}/versions`, {
+      method: "POST",
+      body,
+      csrf,
+    }),
+  runnableScripts: (tenant: string, device: string) =>
+    request<Runnable[]>(`${devicePath(tenant, device)}/scripts`),
+  scriptRuns: (tenant: string, device: string) =>
+    request<RunSummary[]>(`${devicePath(tenant, device)}/script-runs`),
+  scriptRun: (tenant: string, device: string, run: string) =>
+    request<RunView>(`${devicePath(tenant, device)}/script-runs/${run}`),
+  runScript: (
+    tenant: string,
+    device: string,
+    body: {
+      script: string;
+      version: number;
+      parameters: Record<string, string>;
+    },
+    csrf: string,
+  ) =>
+    request<RunView>(`${devicePath(tenant, device)}/script-runs`, {
+      method: "POST",
+      body,
+      csrf,
+    }),
+  cancelScriptRun: (
+    tenant: string,
+    device: string,
+    run: string,
+    csrf: string,
+  ) =>
+    request<void>(`${devicePath(tenant, device)}/script-runs/${run}`, {
+      method: "DELETE",
+      csrf,
+    }),
   checkUnattended: (
     tenant: string,
     device: string,
