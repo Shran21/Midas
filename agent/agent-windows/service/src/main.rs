@@ -117,6 +117,7 @@ mod windows {
                 .or_else(|| std::env::var("COMPUTERNAME").ok())
                 .ok_or("name is required")?,
             remote_support: false,
+            scripts: false,
         };
         let token = target
             .token_file

@@ -271,6 +271,18 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             post(acknowledge_alert),
         )
         .route(
+            "/api/tenants/{id}/devices/{device}/scripts",
+            get(runnable_scripts),
+        )
+        .route(
+            "/api/tenants/{id}/devices/{device}/script-runs",
+            get(script_runs).post(run_script),
+        )
+        .route(
+            "/api/tenants/{id}/devices/{device}/script-runs/{run}",
+            get(script_run).delete(cancel_script_run),
+        )
+        .route(
             "/api/tenants/{id}/scripts",
             get(scripts)
                 .post(create_script)
@@ -1293,6 +1305,69 @@ async fn acknowledge_alert(
         .acknowledge(&state.sessions, &context.token, id, alert)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn runnable_scripts(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((tenant, device)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Vec<crate::script_runs::Runnable>>> {
+    Ok(Json(
+        enrollment(&state)?
+            .runnable_scripts(&state.sessions, &context.token, tenant, device)
+            .await?,
+    ))
+}
+
+async fn script_runs(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((tenant, device)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Vec<crate::script_runs::RunSummary>>> {
+    Ok(Json(
+        enrollment(&state)?
+            .script_runs(&state.sessions, &context.token, tenant, device)
+            .await?,
+    ))
+}
+
+async fn run_script(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((tenant, device)): Path<(Uuid, Uuid)>,
+    Json(request): Json<crate::script_runs::RunRequest>,
+) -> Result<(StatusCode, Json<crate::script_runs::RunView>)> {
+    let enrollment = state
+        .enrollment
+        .clone()
+        .ok_or(Failure(StatusCode::SERVICE_UNAVAILABLE, "unavailable"))?;
+    let view = enrollment
+        .run_script(&state.sessions, &context.token, tenant, device, &request)
+        .await?;
+    Ok((StatusCode::ACCEPTED, Json(view)))
+}
+
+async fn script_run(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((tenant, device, run)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<crate::script_runs::RunView>> {
+    Ok(Json(
+        enrollment(&state)?
+            .script_run(&state.sessions, &context.token, tenant, device, run)
+            .await?,
+    ))
+}
+
+async fn cancel_script_run(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((tenant, device, run)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .cancel_script_run(&state.sessions, &context.token, tenant, device, run)
+        .await?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 /// A full-size script still fits when JSON escapes most of its characters.

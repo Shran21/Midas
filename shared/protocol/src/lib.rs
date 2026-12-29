@@ -11,6 +11,7 @@ pub mod directory;
 pub mod enrollment;
 pub mod policy;
 pub mod remote;
+pub mod script;
 pub mod sessions;
 
 /// Versions this build can speak.
@@ -48,7 +49,7 @@ impl VersionRange {
 pub struct Envelope {
     #[prost(
         oneof = "Body",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38"
     )]
     pub body: Option<Body>,
 }
@@ -120,6 +121,22 @@ pub enum Body {
     /// signed-in user to the server.
     #[prost(message, tag = "30")]
     RemoteChat(remote::Chat),
+    #[prost(message, tag = "31")]
+    ScriptPrepare(script::Prepare),
+    #[prost(message, tag = "32")]
+    ScriptChallenge(script::Challenge),
+    #[prost(message, tag = "33")]
+    ScriptDeliver(script::Deliver),
+    #[prost(message, tag = "34")]
+    ScriptPiece(script::Piece),
+    #[prost(message, tag = "35")]
+    ScriptStarted(script::Started),
+    #[prost(message, tag = "36")]
+    ScriptOutput(script::Output),
+    #[prost(message, tag = "37")]
+    ScriptEnded(script::Ended),
+    #[prost(message, tag = "38")]
+    ScriptCancel(script::Cancel),
 }
 
 /// First message from the agent.
@@ -154,6 +171,9 @@ pub struct Welcome {
     pub connection_id: Vec<u8>,
     #[prost(message, optional, tag = "5")]
     pub remote: Option<remote::Context>,
+    /// Whose grants start scripts on this connection; only for an agent that offers them.
+    #[prost(message, optional, tag = "6")]
+    pub scripts: Option<remote::Context>,
 }
 
 /// Refused handshake; the server closes the connection after sending it.

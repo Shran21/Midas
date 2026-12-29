@@ -280,12 +280,17 @@ async fn collect(paths: &Paths, config: &Config, state: &watch::Sender<State>) {
 }
 
 /// Keeps the agent enrolled and connected until `shutdown` becomes true.
+pub type OpenScripts = fn(std::path::PathBuf) -> std::io::Result<Arc<dyn crate::script::Runner>>;
+
 /// What a platform adds to the shared agent logic.
 #[derive(Clone, Default)]
 pub struct Probes {
     pub sessions: Option<crate::sessions::Probe>,
     /// Protected native backend for remote grants; only a platform service provides one.
     pub remote: Option<Arc<dyn crate::remote::transport::Native>>,
+    /// Opens the platform's script runner on its working directory; called only when the
+    /// configuration turns scripts on.
+    pub scripts: Option<OpenScripts>,
     pub inventory: Option<crate::inventory::Collector>,
     pub health: Option<crate::health::Checker>,
     /// Health check ids the platform implements; each becomes a `health.<id>` capability.
@@ -381,8 +386,26 @@ pub async fn serve(
             }
             backend
         });
+    let scripts = probes.scripts.filter(|_| config.scripts).and_then(|open| {
+        let (tenant, device) = crate::enrollment::device_identity(&certificate)?;
+        match open(paths.root.join("scripts")) {
+            Ok(runner) => {
+                tracing::info!(identity = %runner.identity(), "scripts are on");
+                Some(crate::script::Host {
+                    runner,
+                    tenant,
+                    device,
+                })
+            }
+            Err(error) => {
+                tracing::error!(%error, "scripts disabled: the runner could not start");
+                None
+            }
+        }
+    });
     let settings = Settings {
         remote,
+        scripts,
         sessions: probes.sessions,
         directory,
         metrics: Some(buffer),
@@ -417,6 +440,7 @@ mod tests {
         let probes = Probes {
             sessions: None,
             remote: None,
+            scripts: None,
             inventory: Some(Arc::new(crate::inventory::Snapshot::new)),
             health: Some(Arc::new(|_: &crate::health::Thresholds| Vec::new())),
             checks: vec![crate::health::SERVICES, crate::health::STORAGE],

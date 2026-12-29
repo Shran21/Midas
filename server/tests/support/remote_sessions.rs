@@ -270,6 +270,8 @@ pub async fn verify(ctx: Context<'_>, admin: &mut PgConnection) {
         midas_agent_core::remote::transport::Backend::new(ctx.tenant, ctx.device, broker.clone())
             .unwrap(),
     );
+    let echo = Arc::new(super::script_runs::Echo::default());
+    settings.scripts = Some(echo.host(&ctx));
     settings.sessions = Some(midas_agent_core::sessions::Probe::new(Arc::new(
         move || {
             Some(vec![OsSession {
@@ -301,11 +303,15 @@ pub async fn verify(ctx: Context<'_>, admin: &mut PgConnection) {
         generation.to_string()
     );
     assert_eq!(view["sessions"][0]["presence"], "vacant");
+    super::script_runs::verify(&ctx, admin, &echo).await;
     super::remote_transport::verify_attended(&ctx, admin, &view, &broker).await;
     let active_grant = super::remote_transport::verify(&ctx, admin, &view, &broker).await;
+    let endless = super::script_runs::start_endless(&ctx).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     stop.send_replace(true);
     agent.await.unwrap();
     assert!(!broker.allowed());
+    super::script_runs::lost(&ctx, &endless).await;
     tokio::time::timeout(Duration::from_secs(3), async {
         while active_grant.is_active() {
             tokio::time::sleep(Duration::from_millis(10)).await;

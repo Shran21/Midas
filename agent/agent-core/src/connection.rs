@@ -23,6 +23,8 @@ pub const DIRECTORY_EVERY: Duration = Duration::from_secs(6 * 3600);
 pub struct Settings {
     pub sessions: Option<crate::sessions::Probe>,
     pub remote: Option<crate::remote::transport::Backend>,
+    /// Present only when the configuration turns scripts on.
+    pub scripts: Option<crate::script::Host>,
     pub host: String,
     pub port: u16,
     /// Must carry the agent's client certificate; the server only accepts mTLS.
@@ -51,6 +53,7 @@ impl Settings {
         Self {
             sessions: None,
             remote: None,
+            scripts: None,
             host,
             port,
             tls,
@@ -148,11 +151,20 @@ async fn session(
     let mut capabilities: Vec<_> = settings
         .capabilities
         .iter()
-        .filter(|name| name.as_str() != midas_protocol::remote::CAPABILITY)
+        .filter(|name| {
+            ![
+                midas_protocol::remote::CAPABILITY,
+                midas_protocol::script::CAPABILITY,
+            ]
+            .contains(&name.as_str())
+        })
         .cloned()
         .collect();
     if settings.remote.is_some() {
         capabilities.push(midas_protocol::remote::CAPABILITY.into());
+    }
+    if settings.scripts.is_some() {
+        capabilities.push(midas_protocol::script::CAPABILITY.into());
     }
     let hello = Body::Hello(Hello {
         min_version: settings.supported.min,
@@ -187,6 +199,14 @@ async fn session(
             Err(_) => return Outcome::Failed(Reason::Handshake),
         },
         None if welcome.remote.is_some() => return Outcome::Failed(Reason::Handshake),
+        None => None,
+    };
+    let mut scripts = match &settings.scripts {
+        Some(host) => match host.connect(&welcome) {
+            Ok(engine) => engine,
+            Err(_) => return Outcome::Failed(Reason::Handshake),
+        },
+        None if welcome.scripts.is_some() => return Outcome::Failed(Reason::Handshake),
         None => None,
     };
     let keepalive = Duration::from_secs(
@@ -240,6 +260,11 @@ async fn session(
             result = crate::remote::transport::next(&mut remote), if remote.is_some() => {
                 let Some(result) = result else { return Outcome::Ended { connected }; };
                 if send(&mut socket, result, keepalive).await.is_err() {
+                    return Outcome::Ended { connected };
+                }
+            }
+            message = next_script(&mut scripts) => {
+                if send(&mut socket, message, keepalive).await.is_err() {
                     return Outcome::Ended { connected };
                 }
             }
@@ -327,6 +352,20 @@ async fn session(
                         tracing::debug!(?error, "chat message refused");
                     }
                 }
+                // A message without a matching run is ignored; the server times that run out.
+                Ok(
+                    message @ (Body::ScriptPrepare(_)
+                    | Body::ScriptDeliver(_)
+                    | Body::ScriptPiece(_)
+                    | Body::ScriptCancel(_)),
+                ) => {
+                    if let Some(scripts) = &mut scripts
+                        && let Some(answer) = scripts.receive(message, Instant::now())
+                        && send(&mut socket, answer, keepalive).await.is_err()
+                    {
+                        return Outcome::Ended { connected };
+                    }
+                }
                 Ok(Body::SessionRequest(request)) => {
                     if let Some(probe) = &settings.sessions
                         && midas_protocol::sessions::identifier(&request.request_id)
@@ -395,6 +434,16 @@ async fn session(
             }
         }
     }
+}
+
+/// The next message of the script engine; without one this never resolves.
+async fn next_script(scripts: &mut Option<crate::script::Engine>) -> Body {
+    if let Some(engine) = scripts
+        && let Some(message) = engine.next().await
+    {
+        return message;
+    }
+    std::future::pending().await
 }
 
 type Socket = WebSocketStream<TlsStream<TcpStream>>;

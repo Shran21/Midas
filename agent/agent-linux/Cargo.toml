@@ -19,6 +19,13 @@ tokio = { workspace = true, features = ["sync", "signal"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+midas-remote-auth = { path = "../../shared/remote-auth", version = "0.1.0" }
+uuid.workspace = true
+
 # Packages install the binary as /usr/bin/midas-agent; see packaging/README.md.
 [package.metadata.deb]
 name = "midas-agent"

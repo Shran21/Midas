@@ -72,6 +72,10 @@ pub struct Config {
     /// capture/input are integrated and the installed-system trials are done.
     #[serde(default)]
     pub remote_support: bool,
+    /// Lets operators run scripts from the customer's library as the agent's own account. Off
+    /// unless an administrator of this device turns it on.
+    #[serde(default)]
+    pub scripts: bool,
 }
 
 impl Config {
@@ -179,6 +183,7 @@ mod tests {
             kind: Kind::Workstation,
             name: "PC-01".into(),
             remote_support: false,
+            scripts: false,
         }
     }
 
@@ -213,6 +218,7 @@ mod tests {
                 .unwrap()
                 .remote_support
         );
+        assert!(!serde_json::from_str::<Config>(earlier).unwrap().scripts);
         let enabled = earlier.replace('}', r#","remote_support":true}"#);
         assert!(
             serde_json::from_str::<Config>(&enabled)

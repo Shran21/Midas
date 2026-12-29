@@ -46,6 +46,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 axum-server = { version = "0.8.0", features = ["tls-rustls-no-provider"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
+rustix = { version = "1.1", features = ["process"] }
 rustls-acme = { version = "0.15.4", default-features = false, features = ["ring", "webpki-roots", "axum"] }
 futures-util = "0.3"
 rcgen = "0.14.10"
@@ -88,6 +89,7 @@ windows-sys = { version = "0.61.2", features = [
   "Win32_System_ApplicationInstallationAndServicing",
   "Win32_System_Com",
   "Win32_System_DataExchange",
+  "Win32_System_Diagnostics_ToolHelp",
   "Win32_Globalization",
   "Win32_Graphics_Gdi",
   "Win32_NetworkManagement_IpHelper",

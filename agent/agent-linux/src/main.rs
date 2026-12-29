@@ -1,5 +1,7 @@
 mod health;
 mod inventory;
+#[cfg(unix)]
+mod scripts;
 
 use std::{path::PathBuf, process::ExitCode, sync::Arc};
 
@@ -106,6 +108,10 @@ fn main() -> ExitCode {
                 Platform::Linux,
                 runner::Probes {
                     remote: None,
+                    #[cfg(unix)]
+                    scripts: Some(|root| Ok(Arc::new(scripts::Scripts::new(root)))),
+                    #[cfg(not(unix))]
+                    scripts: None,
                     sessions: None,
                     inventory: Some(Arc::new(inventory::collect)),
                     health: Some(Arc::new(health::check)),

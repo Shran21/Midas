@@ -1990,9 +1990,12 @@ dependencies = [
  "clap",
  "midas-agent-core",
  "midas-protocol",
+ "midas-remote-auth",
+ "rustix",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

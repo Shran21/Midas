@@ -160,6 +160,7 @@ impl Fixture {
                 keepalive_seconds: 1,
                 server_version: "test".into(),
                 connection_id: connection.id.as_bytes().to_vec(),
+                scripts: None,
                 remote: Some(wire::Context {
                     tenant: connection.tenant.as_bytes().to_vec(),
                     device: connection.device.as_bytes().to_vec(),

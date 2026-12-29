@@ -40,6 +40,22 @@ impl GrantAuthority {
     pub fn public_key(&self) -> [u8; 32] {
         self.signer.public_key()
     }
+    /// Signs a script run for this very connection, while it is live.
+    pub(crate) fn sign_script(
+        &self,
+        claims: &midas_remote_auth::script::Claims,
+    ) -> Result<SignedGrant> {
+        if !self.source.is_live() {
+            return Err(AccessError::Offline);
+        }
+        if claims.connection != self.connection {
+            return Err(AccessError::Denied);
+        }
+        self.signer
+            .sign_script(claims)
+            .map_err(|_| AccessError::InvalidInput)
+    }
+
     pub(in crate::authorization) fn sign(
         &self,
         claims: &Claims,

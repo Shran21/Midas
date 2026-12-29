@@ -135,6 +135,20 @@ async fn serve(
         }
         _ => None,
     };
+    let mut scripts = match (&protocol.identities, &admission) {
+        (Some(identities), Some(admission))
+            if hello
+                .capabilities
+                .iter()
+                .any(|c| c == midas_protocol::script::CAPABILITY) =>
+        {
+            match identities.script_agents.register(admission) {
+                Ok(registration) => Some(registration),
+                Err(_) => return,
+            }
+        }
+        _ => None,
+    };
     let welcome = Body::Welcome(Welcome {
         version,
         keepalive_seconds: u32::try_from(protocol.keepalive.as_secs()).unwrap_or(u32::MAX),
@@ -144,6 +158,10 @@ async fn serve(
             .map(|a| a.connection_id().as_bytes().to_vec())
             .unwrap_or_default(),
         remote: remote_grants
+            .as_ref()
+            .zip(admission.as_ref())
+            .map(|(registration, admission)| registration.context(admission)),
+        scripts: scripts
             .as_ref()
             .zip(admission.as_ref())
             .map(|(registration, admission)| registration.context(admission)),
@@ -210,6 +228,12 @@ async fn serve(
                 }
                 continue;
             }
+            Some(order) = crate::script_runs::next(&mut scripts) => {
+                if let Some(message) = scripts.as_mut().and_then(|scripts| scripts.order(order))
+                    && send(&mut socket, message, protocol.handshake_timeout).await.is_err()
+                { break "closed"; }
+                continue;
+            }
             Some(request) = crate::remote_sessions::next(&mut session_queries), if session_pending.is_none() => {
                 if let Some(admission) = &admission
                     && let Some((pending, message)) = crate::remote_sessions::Pending::start(request, admission)
@@ -226,6 +250,7 @@ async fn serve(
             signal = changed(&mut admission) => {
                 if signal.revoked {
                     drop(remote_grants.take());
+                    drop(scripts.take());
                     let _ = timeout(protocol.handshake_timeout, socket.send(Message::Close(None))).await;
                     break "revoked";
                 }
@@ -280,6 +305,16 @@ async fn serve(
             Ok(Ok(Body::MediaAnswer(message))) => {
                 if let Some(registration) = &mut remote_grants {
                     registration.media_answer(message);
+                }
+            }
+            Ok(Ok(
+                message @ (Body::ScriptChallenge(_)
+                | Body::ScriptStarted(_)
+                | Body::ScriptOutput(_)
+                | Body::ScriptEnded(_)),
+            )) => {
+                if let Some(scripts) = &mut scripts {
+                    scripts.receive(message);
                 }
             }
             Ok(Ok(Body::SessionReport(report))) => {

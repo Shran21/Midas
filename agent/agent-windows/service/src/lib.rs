@@ -41,6 +41,7 @@ pub async fn run_agent(
         midas_protocol::enrollment::Platform::Windows,
         runner::Probes {
             remote,
+            scripts: Some(|root| Ok(std::sync::Arc::new(win::scripts::Scripts::new(root)?))),
             sessions,
             inventory: Some(std::sync::Arc::new(win::inventory::collect)),
             health: Some(std::sync::Arc::new(win::health::check)),

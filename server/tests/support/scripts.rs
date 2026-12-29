@@ -127,9 +127,16 @@ pub async fn verify(
         StatusCode::CREATED
     );
     let (_, listed) = send("GET", &base, manager, None).await;
-    assert_eq!(listed.as_array().unwrap().len(), 3);
+    // The run tests have left scripts of their own.
+    let listed: Vec<_> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|script| !script["name"].as_str().unwrap().starts_with("Futás"))
+        .collect();
+    assert_eq!(listed.len(), 3);
 
-    let events: Vec<(String, String)> = sqlx::query_as("SELECT action, details::text FROM midas.tenant_audit WHERE tenant_id = $1 AND action LIKE 'script.%' ORDER BY sequence")
+    let events: Vec<(String, String)> = sqlx::query_as("SELECT action, details::text FROM midas.tenant_audit WHERE tenant_id = $1 AND action LIKE 'script.%' AND details->>'name' NOT LIKE 'Futás%' ORDER BY sequence")
         .bind(tenant).fetch_all(&mut *admin).await.unwrap();
     let actions: Vec<_> = events.iter().map(|(action, _)| action.as_str()).collect();
     assert_eq!(
