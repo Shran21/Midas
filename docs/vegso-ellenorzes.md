@@ -34,6 +34,7 @@ Jelenleg nincs rögzített végső kézi elfogadás. Minden eredményhez kell az
 | Hálózat és képátvitel | Valós kép és bevitel, adaptív felbontás/bitráta/képfrissítés, hálózati romlás, helyreállás és a támogatott kódolók a végső tesztmátrix szerint. |
 | Tartomány | Elkülönített AD-tesztkörnyezetben felderítés, delegált beléptetés és hibakezelés. Teszttartomány jelenleg nem áll rendelkezésre. |
 | Telepítés és üzemeltetés | A kész frissítési, visszaállítási, jogosultság-visszavonási és vészleállítási folyamatok, továbbá a vállalt független biztonsági felülvizsgálat eredménye. |
+| 2. fázis zárása (MIDAS-060) | A fenti távsegítési sorok (MIDAS-041–059) sikeres próbája után a [fázisátnézés](fazisok/2-fazis.md) feltételeinek lezárása. |
 | MIDAS-086 és -087 | A [tíz vegyes gép egyhetes próbájának](meresek/tesztflotta.md) jegyzőkönyve a pilot indítása előtt, majd a pilot és a végső elfogadás saját bizonyítékai. |
 
 Az automatizált tesztben használt agentválasz, böngészős API-fixture vagy szoftveres állapotszimuláció nem helyettesíti a valódi Windows-szolgáltatásos, UAC-, hardveres vagy résztvevős próbát. A fejlesztői gépen nem történik rendszerszintű telepítési próba.
@@ -70,6 +71,7 @@ No final manual acceptance is recorded yet. Each result must identify the tested
 | Network and media | Actual video and input, adaptive resolution/bitrate/frame rate, degraded networks, recovery and supported encoders according to the final test matrix. |
 | Directory integration | Discovery, delegated domain join and failure handling in an isolated AD test environment. No test domain is currently available. |
 | Deployment and operations | Completed update, restore, permission revocation and emergency-stop workflows, plus the committed independent security review. |
+| Phase 2 closure (MIDAS-060) | After the remote-support trials above (MIDAS-041–059) succeed, closing the conditions of the [phase review](fazisok/2-fazis.md#english). |
 | MIDAS-086 and -087 | The [one-week trial with ten mixed devices](meresek/tesztflotta.md#english) before starting the pilot, followed by the pilot and final acceptance evidence. |
 
 An automated agent response, browser API fixture or simulated state does not replace an actual Windows service, UAC, hardware or participant trial. System-level installation trials are not performed on the development machine.
