@@ -87,3 +87,23 @@ fn offers_without_video_or_codec_are_refused_or_reported() {
     assert!(events.contains(&PeerEvent::NoCodec), "{events:?}");
     assert!(!peer.send_frame(&keyframe(0), Instant::now()).unwrap());
 }
+
+#[test]
+fn short_waits_do_not_round_up_to_the_system_tick() {
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    socket.set_nonblocking(cfg!(windows)).unwrap();
+    let wait = Duration::from_millis(2);
+    // The shortest of several, so a busy machine does not matter.
+    let shortest = (0..20)
+        .map(|_| {
+            let start = Instant::now();
+            assert!(receive_within(&socket, &mut [0; 16], wait).is_err());
+            start.elapsed()
+        })
+        .min()
+        .unwrap();
+    assert!(
+        shortest >= wait && shortest < Duration::from_millis(10),
+        "{shortest:?}"
+    );
+}

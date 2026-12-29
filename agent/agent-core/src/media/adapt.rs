@@ -67,6 +67,7 @@ pub struct Sample {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Network {
     pub rtt: Option<Duration>,
+    pub jitter: Option<Duration>,
     pub loss: Option<f64>,
     pub degraded: bool,
 }
@@ -95,21 +96,35 @@ const UNMEASURED_CAP: u64 = 1_000_000;
 const START_BITRATE: u64 = UNMEASURED_CAP;
 /// Sustained congestion cuts the current bitrate at most this often.
 const CUT_INTERVAL: Duration = Duration::from_secs(1);
+/// Loss reports trail the link by about this much; a further cut waits for them.
+const LOSS_LAG: Duration = Duration::from_secs(2);
 const STALE: Duration = Duration::from_secs(3);
 /// Increases need this long without any sign of congestion, between each step.
 const RAISE_AFTER: Duration = Duration::from_secs(3);
 const RAISE_STEP: f64 = 1.2;
+/// Far below the estimate after a congestion cut, quality comes back in larger steps.
+const CATCH_UP_STEP: f64 = 1.5;
+/// How long after a congestion cut the larger steps apply; the start stays gradual.
+const CATCH_UP_WINDOW: Duration = Duration::from_secs(60);
+const PROBE_CATCH_UP: Duration = Duration::from_secs(4);
+const PROBE_STEADY: Duration = Duration::from_secs(15);
 const HEADROOM: f64 = 0.85;
 const CONGESTION_CUT: f64 = 0.7;
 const SMOOTHING: f64 = 0.3;
 const LOSSY: f64 = 0.05;
 const JITTERY: Duration = Duration::from_millis(60);
+/// Jitter counts once this many reports in a row show it: a bandwidth probe resends old packets,
+/// whose timestamps make one or two reports jump on an idle link.
+const JITTER_REPORTS: usize = 3;
 const DELAYED: Duration = Duration::from_millis(150);
 const BACKLOG: usize = 2;
 /// A step up the quality ladder needs this much more bitrate than its threshold.
 const LADDER_MARGIN: f64 = 1.15;
 /// Increases look at the lowest raw estimate of this window, so a fluctuating link stays put.
 const FLOOR_WINDOW: Duration = Duration::from_secs(5);
+/// The base round trip is the least of this window, so a path with more delay of its own (a
+/// relay, a mobile link) becomes the new base instead of counting as queueing forever.
+const BASE_RTT_WINDOW: Duration = Duration::from_secs(10);
 const RECENT_LIMIT: usize = 128;
 
 /// Bitrate thresholds and what each allows, best first: (minimum bitrate, scale, frame rate).
@@ -146,8 +161,15 @@ pub struct Controller {
     estimate: Option<f64>,
     loss: Option<f64>,
     jitter: Option<f64>,
-    min_rtt: Option<Duration>,
+    /// The latest raw jitter reports.
+    jitters: VecDeque<Duration>,
+    /// Round trips of the base window, oldest first.
+    rtts: VecDeque<(Instant, Duration)>,
     rtt: Option<f64>,
+    /// The smoothed loss at the last cut of the current congestion episode, if one runs.
+    cutting: Option<f64>,
+    /// The last congestion cut, for the larger recovery steps after it.
+    congestion_cut: Option<Instant>,
     measured: Option<Instant>,
     /// Recent raw estimates; increases never go beyond their minimum.
     recent: VecDeque<(Instant, u64)>,
@@ -171,8 +193,11 @@ impl Controller {
             estimate: None,
             loss: None,
             jitter: None,
-            min_rtt: None,
+            jitters: VecDeque::new(),
+            rtts: VecDeque::new(),
             rtt: None,
+            cutting: None,
+            congestion_cut: None,
             measured: None,
             recent: VecDeque::new(),
             calm_since: now,
@@ -195,8 +220,11 @@ impl Controller {
         self.estimate = None;
         self.loss = None;
         self.jitter = None;
-        self.min_rtt = None;
+        self.jitters.clear();
+        self.rtts.clear();
         self.rtt = None;
+        self.cutting = None;
+        self.congestion_cut = None;
         self.measured = None;
         self.recent.clear();
         self.backlog_steps = 0;
@@ -279,20 +307,53 @@ impl Controller {
     /// Loss, jitter or delay above their limits in the smoothed measurements.
     fn congested(&self) -> bool {
         let lossy = self.loss.is_some_and(|loss| loss > LOSSY);
-        let jittery = self
-            .jitter
-            .is_some_and(|jitter| jitter > JITTERY.as_secs_f64());
-        let delayed = match (self.rtt, self.min_rtt) {
+        let jittery = self.jitters.len() == JITTER_REPORTS
+            && self.jitters.iter().all(|jitter| *jitter > JITTERY);
+        let base = self.rtts.iter().map(|(_, rtt)| *rtt).min();
+        let delayed = match (self.rtt, base) {
             (Some(rtt), Some(least)) => rtt > (least + DELAYED).as_secs_f64(),
             _ => false,
         };
         lossy || jittery || delayed
     }
 
+    /// How far the estimates of the last few seconds allow raising.
+    fn ceiling(&self) -> u64 {
+        let target = (self.estimate.unwrap_or(0.0) * HEADROOM) as u64;
+        let floor = self.recent.iter().map(|(_, estimate)| *estimate).min();
+        target.min((floor.unwrap_or(0) as f64 * HEADROOM) as u64)
+    }
+
+    /// How often to look for more bandwidth while the link is calm and the estimate leaves no
+    /// room for a large step: often after a congestion cut, rarely on a link that stays put.
+    pub fn probe_every(&self, now: Instant) -> Option<Duration> {
+        let held = !self.congested()
+            && self.current.bitrate < self.limits.max_bitrate
+            && (self.ceiling() as f64) < self.current.bitrate as f64 * CATCH_UP_STEP;
+        held.then(|| {
+            if self.catching_up(now) {
+                PROBE_CATCH_UP
+            } else {
+                PROBE_STEADY
+            }
+        })
+    }
+
+    fn catching_up(&self, now: Instant) -> bool {
+        self.congestion_cut
+            .is_some_and(|at| now.saturating_duration_since(at) < CATCH_UP_WINDOW)
+    }
+
+    /// The smoothed bandwidth estimate, in bits per second.
+    pub fn estimate(&self) -> Option<u64> {
+        self.estimate.map(|estimate| estimate as u64)
+    }
+
     /// The link as the operator sees it: smoothed measurements, and whether it is degraded now.
     pub fn network(&self) -> Network {
         Network {
             rtt: self.rtt.map(Duration::from_secs_f64),
+            jitter: self.jitter.map(Duration::from_secs_f64),
             loss: self.loss,
             degraded: self.congested(),
         }
@@ -319,13 +380,30 @@ impl Controller {
         }
         if let Some(jitter) = sample.jitter {
             self.jitter = Some(smooth(self.jitter, jitter.as_secs_f64()));
+            if self.jitters.len() == JITTER_REPORTS {
+                self.jitters.pop_front();
+            }
+            self.jitters.push_back(jitter);
         }
         if let Some(rtt) = sample.rtt {
-            self.min_rtt = Some(self.min_rtt.map_or(rtt, |least| least.min(rtt)));
+            while self
+                .rtts
+                .front()
+                .is_some_and(|(at, _)| now.saturating_duration_since(*at) > BASE_RTT_WINDOW)
+            {
+                self.rtts.pop_front();
+            }
+            if self.rtts.len() == RECENT_LIMIT {
+                self.rtts.pop_front();
+            }
+            self.rtts.push_back((now, rtt));
             self.rtt = Some(smooth(self.rtt, rtt.as_secs_f64()));
         }
         let backlog = sample.queued_frames >= BACKLOG;
         let congested = self.congested();
+        if !congested {
+            self.cutting = None;
+        }
         let stale = self
             .measured
             .is_none_or(|at| now.saturating_duration_since(at) >= STALE);
@@ -353,9 +431,21 @@ impl Controller {
             } else {
                 self.current.bitrate
             };
-            let cut = by_estimate.min(by_current);
+            // The first cut of an episode goes below both. The measurements lag the draining
+            // queue, so cutting on them again at once would end far below the link: afterwards
+            // only loss that still grows once its reports caught up cuts on, and otherwise the
+            // target follows the estimate down.
+            let loss = self.loss.unwrap_or(0.0);
+            let caught_up = now.saturating_duration_since(self.last_cut) >= LOSS_LAG;
+            let cut = match self.cutting {
+                None => by_estimate.min(by_current),
+                Some(before) if loss > before && caught_up => by_current,
+                Some(_) => target,
+            };
             if cut < self.current.bitrate {
                 self.last_cut = now;
+                self.congestion_cut = Some(now);
+                self.cutting = Some(loss);
                 return self.apply(cut, Reason::Congestion);
             }
             return None;
@@ -374,11 +464,16 @@ impl Controller {
             self.last_raise = now;
             return self.apply(self.current.bitrate, Reason::Recovery);
         }
-        let floor = self.recent.iter().map(|(_, estimate)| *estimate).min();
-        let ceiling = target.min((floor.unwrap_or(0) as f64 * HEADROOM) as u64);
+        let ceiling = self.ceiling();
         if ceiling as f64 > self.current.bitrate as f64 * 1.1 {
             self.last_raise = now;
-            let raised = ((self.current.bitrate as f64 * RAISE_STEP) as u64).min(ceiling);
+            let step =
+                if self.catching_up(now) && ceiling as f64 >= self.current.bitrate as f64 * 2.0 {
+                    CATCH_UP_STEP
+                } else {
+                    RAISE_STEP
+                };
+            let raised = ((self.current.bitrate as f64 * step) as u64).min(ceiling);
             return self.apply(raised, Reason::Recovery);
         }
         None

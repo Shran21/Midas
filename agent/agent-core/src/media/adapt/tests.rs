@@ -98,6 +98,7 @@ fn the_operator_sees_the_measurements_and_a_degraded_link() {
         control.network(),
         Network {
             rtt: None,
+            jitter: None,
             loss: None,
             degraded: false
         },
@@ -262,10 +263,11 @@ fn text_keeps_resolution_and_motion_keeps_frame_rate() {
             loss: Some(0.3),
             ..good(1_000_000)
         };
-        run(control, start + TICK * 80, std::iter::repeat_n(lossy, 3));
+        // Loss that lasts beyond its reporting lag keeps cutting.
+        run(control, start + TICK * 80, std::iter::repeat_n(lossy, 10));
         run(
             control,
-            start + TICK * 83,
+            start + TICK * 90,
             std::iter::repeat_n(good(1_000_000), 3),
         );
     }
@@ -340,4 +342,98 @@ fn frame_size_respects_the_encoder_limit_and_even_dimensions() {
     );
     assert_eq!(frame_size((1366, 768), 0.375, Limits::SOFTWARE), (512, 288));
     assert_eq!(frame_size((200, 100), 0.1, Limits::SOFTWARE), (160, 90));
+}
+
+#[test]
+fn a_path_with_more_delay_of_its_own_becomes_the_new_base() {
+    let start = Instant::now();
+    let mut controller = Controller::new(Profile::Text, Limits::SOFTWARE, start);
+    let sample = |rtt: u64| Sample {
+        estimate: Some(4_000_000),
+        rtt: Some(Duration::from_millis(rtt)),
+        loss: Some(0.0),
+        jitter: Some(Duration::from_millis(2)),
+        queued_frames: 0,
+    };
+    let mut at = start;
+    for _ in 0..20 {
+        at += Duration::from_millis(500);
+        controller.update(at, sample(40));
+    }
+    assert!(!controller.network().degraded);
+    // The path changes to one with 300 ms of its own: degraded at first, as queueing would be.
+    at += Duration::from_millis(500);
+    controller.update(at, sample(300));
+    for _ in 0..6 {
+        at += Duration::from_millis(500);
+        controller.update(at, sample(300));
+    }
+    assert!(controller.network().degraded);
+    // Once the short base is out of the window, the long round trip is the base.
+    for _ in 0..24 {
+        at += Duration::from_millis(500);
+        controller.update(at, sample(300));
+    }
+    assert!(
+        !controller.network().degraded,
+        "steady delay is not congestion"
+    );
+    let bitrate = controller.current().bitrate;
+    for _ in 0..20 {
+        at += Duration::from_millis(500);
+        controller.update(at, sample(300));
+    }
+    assert!(
+        controller.current().bitrate >= bitrate,
+        "the quality comes back up"
+    );
+}
+
+#[test]
+fn a_short_jitter_jump_does_not_cut() {
+    let start = Instant::now();
+    let mut control = Controller::new(Profile::Text, Limits::SOFTWARE, start);
+    run(
+        &mut control,
+        start,
+        std::iter::repeat_n(good(5_000_000), 40),
+    );
+    let before = control.current().bitrate;
+    let jump = Sample {
+        jitter: Some(Duration::from_millis(400)),
+        ..good(5_000_000)
+    };
+    run(
+        &mut control,
+        start + TICK * 40,
+        std::iter::repeat_n(jump, 2),
+    );
+    assert!(control.current().bitrate >= before);
+    assert!(!control.network().degraded);
+}
+
+#[test]
+fn probes_come_often_after_congestion_and_rarely_on_a_steady_link() {
+    let start = Instant::now();
+    let mut control = Controller::new(Profile::Text, Limits::SOFTWARE, start);
+    run(
+        &mut control,
+        start,
+        std::iter::repeat_n(good(1_000_000), 20),
+    );
+    let now = start + TICK * 20;
+    assert_eq!(control.probe_every(now), Some(PROBE_STEADY));
+
+    let lossy = Sample {
+        loss: Some(0.3),
+        ..good(1_000_000)
+    };
+    run(&mut control, now, std::iter::repeat_n(lossy, 6));
+    let now = now + TICK * 6;
+    assert_eq!(control.probe_every(now), None, "never while congested");
+
+    let current = control.current().bitrate;
+    run(&mut control, now, std::iter::repeat_n(good(current), 14));
+    let now = now + TICK * 14;
+    assert_eq!(control.probe_every(now), Some(PROBE_CATCH_UP));
 }

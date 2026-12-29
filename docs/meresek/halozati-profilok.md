@@ -1,0 +1,119 @@
+# Hálózati profilok és távsegítési mátrix / Network profiles and remote-support matrix
+
+[English](#english)
+
+## Magyar
+
+2026. december 29. · MIDAS-058 · REMOTE-03, REMOTE-07 · Mérési jegyzőkönyv
+
+### Cél és módszer
+
+A mérés azt vizsgálja, hogyan követi az adaptív vezérlő a hálózat változását. Az agent valódi WebRTC-kapcsolatot és vezérlőt futtat; a böngészőt egy str0m-fél, a kódolót a beállított bitrátájú, szintetikus képkockákat adó küldő helyettesíti. A két fél külön szálon, helyi UDP-n kapcsolódik. A hálózatot a böngésző oldalán egy réteg rontja: késleltetés, ingadozás, csomagvesztés és 150 ms-os pufferrel határolt sávszélesség. A véletlen rögzített magból indul.
+
+Futtatás (a három profil párhuzamosan, nagyjából egy perc):
+
+```text
+cargo test -p midas-agent-core --features webrtc --lib -- --ignored --nocapture network_profile
+```
+
+A CI ugyanezt futtatja Windowson és Linuxon.
+
+### Eredmények
+
+Windows 11-es fejlesztői gép, debug build. A tartományok hét futás eredményei; a 20%-os veszteségé három, a 12%-osé négy futásé.
+
+| Profil | Mért érték | Tesztben elfogadott határ |
+| --- | --- | --- |
+| 600 kb/s-os korlát | a célbitráta 2,2–6,6 s alatt a korlát közelébe vagy alá megy | 10 s |
+| Korlátozott szakasz vége | legnagyobb célbitráta 364–629 kb/s, irányváltás nélkül | 690 kb/s, 2 irányváltás |
+| Korlát megszűnése | a célbitráta 13–23 s alatt eléri a korlát kétszeresét | 30 s |
+| 20% veszteség | 3,0–4,3 s alatt romlott jelzés; megszűnése után legfeljebb 1,0 s-ig marad | 12 s, illetve 9 s |
+| 150 ms ± 20 ms útvonal irányonként | mért RTT 285–324 ms; a romlott jelzés 11–12 s után megszűnik, a minőség emelkedik | 240–500 ms, 16 s |
+| Képkockák | az elküldöttek legalább 91%-a megérkezik, nem gyűlnek sorba | 85% |
+
+### Megállapítások
+
+- **Pontatlan időzítés Windowson (javítva).** A csatlakozó időtúllépése Windowson 15 ms-ra kerekedett, 1–10 ms-os kérésnél is. A sávszélességet kereső szondák ezért a szándékoltnál jóval lassabban mentek ki, és szabad kapcsolaton is lejjebb vitték a becslést: a minőség 30 s alatt sem tért vissza. Az agent most pontosan vár; ezzel 13–23 s a visszatérés.
+- A 12%-os veszteséget az újraküldés nagyrészt elrejti: a mért veszteség az 5%-os küszöb körül mozog, így a romlott jelzés 4–10 s után jelent meg, egy futásban pedig egyáltalán nem. A kép ilyenkor is átjutott.
+- Új, állandóan lassabb útvonal 10–12 s-ig torlódásnak látszik, utána ez lesz az alap.
+
+### Amit ez nem igazol
+
+A mérés nem valódi böngészővel, kódolóval és hálózattal készült, nem tartalmaz TURN-relét, képminőséget, olvashatóságot és bemenet–látható válasz időt. Ezeket az alábbi mátrix kézi próbája adja. **A mátrix egyetlen sora sincs még kitöltve; támogatási állítás csak mért sorra épülhet.**
+
+### Kézi mátrix
+
+Minden sornál rögzítendő: commit, Windows-kiadás, böngésző és verzió, kódoló, útvonal (közvetlen vagy TURN), RTT, felbontás és képkockaszám, a bemenet és a látható válasz közti idő (legalább 10 mérés mediánja és maximuma, például 240 kép/s-os telefonos felvételről), a szöveg olvashatósága, eredmény.
+
+| # | Munkamenet | Mód | Helyzet | Kódoló | Útvonal | Eredmény |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Konzol | normál | asztal, szövegszerkesztés | hardveres | közvetlen | – |
+| 2 | Konzol | normál | asztal, szövegszerkesztés | szoftveres | közvetlen | – |
+| 3 | Konzol | normál | asztal | bármelyik | TURN | – |
+| 4 | Konzol | rendszergazdai | emelt ablak kezelése | bármelyik | közvetlen | – |
+| 5 | Konzol | normál, UAC-joggal | UAC-kérdés jelszóval, normál fiókkal | bármelyik | közvetlen | – |
+| 6 | Konzol | normál, UAC-joggal | UAC-kérdés rendszergazdai fiókkal | bármelyik | TURN | – |
+| 7 | Konzol | normál, majd UAC-joggal | zárolás és feloldás | bármelyik | közvetlen | – |
+| 8 | RDP | normál | asztal, leválasztás és visszatérés | bármelyik | közvetlen | – |
+| 9 | RDP | rendszergazdai | asztal, UAC-kérdés | bármelyik | TURN | – |
+| 10 | Konzol | normál | hálózat szűkítése 600 kb/s-ra, majd felengedése | hardveres és szoftveres | közvetlen és TURN | – |
+| 11 | Konzol | normál | váltás Wi-Firől mobilhálózatra | bármelyik | közvetlenről TURN-re | – |
+| 12 | Konzol | normál | Chrome, Edge, Firefox és Safari | bármelyik | közvetlen | – |
+
+## English
+
+December 29, 2026 · MIDAS-058 · REMOTE-03, REMOTE-07 · Measurement record
+
+### Goal and method
+
+The measurement shows how the adaptive controller follows a changing network. The agent runs its real WebRTC connection and controller; a str0m peer stands in for the browser, and a sender of synthetic frames at the set bitrate stands in for the encoder. The two sides run on separate threads over loopback UDP. A layer on the browser side impairs the network: delay, jitter, packet loss and a bandwidth limit behind a 150 ms buffer. Randomness starts from a fixed seed.
+
+To run it (three profiles in parallel, about a minute):
+
+```text
+cargo test -p midas-agent-core --features webrtc --lib -- --ignored --nocapture network_profile
+```
+
+CI runs the same on Windows and Linux.
+
+### Results
+
+Windows 11 development machine, debug build. Ranges cover seven runs; three for 20% loss and four for 12% loss.
+
+| Profile | Measured | Limit accepted by the test |
+| --- | --- | --- |
+| 600 kb/s limit | the target bitrate drops close to or below the limit in 2.2–6.6 s | 10 s |
+| End of the limited phase | highest target bitrate 364–629 kb/s, no direction changes | 690 kb/s, 2 direction changes |
+| Limit removed | the target bitrate reaches twice the limit in 13–23 s | 30 s |
+| 20% loss | shown as degraded in 3.0–4.3 s; clears within 1.0 s after it ends | 12 s and 9 s |
+| 150 ms ± 20 ms path each way | measured RTT 285–324 ms; the degraded state clears after 11–12 s and quality rises | 240–500 ms, 16 s |
+| Frames | at least 91% of the sent ones arrive, no queue builds up | 85% |
+
+### Findings
+
+- **Coarse timing on Windows (fixed).** Windows rounded the socket timeout up to 15 ms, even for requests of 1–10 ms. The probes that look for bandwidth therefore went out much slower than intended and lowered the estimate even on a free link: quality did not come back within 30 s. The agent now waits precisely, and recovery takes 13–23 s.
+- Retransmission hides most of a 12% loss: the measured loss stays around the 5% threshold, so the degraded state appeared after 4–10 s, and in one run not at all. The picture still got through.
+- A new path that is permanently slower looks congested for 10–12 s, then becomes the baseline.
+
+### What this does not prove
+
+The measurement uses no real browser, encoder or network, and covers no TURN relay, picture quality, readability or input-to-visible-response time. The manual trial of the matrix below provides those. **No row of the matrix has been filled in yet; support claims may rest only on measured rows.**
+
+### Manual matrix
+
+Record for every row: commit, Windows edition, browser and version, encoder, path (direct or TURN), RTT, resolution and frame rate, the time from input to visible response (median and maximum of at least 10 measurements, for example from a 240 fps phone recording), text readability, result.
+
+| # | Session | Mode | Situation | Encoder | Path | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Console | normal | desktop, text editing | hardware | direct | – |
+| 2 | Console | normal | desktop, text editing | software | direct | – |
+| 3 | Console | normal | desktop | any | TURN | – |
+| 4 | Console | administrative | using an elevated window | any | direct | – |
+| 5 | Console | normal with UAC rights | UAC prompt asking for credentials, standard account | any | direct | – |
+| 6 | Console | normal with UAC rights | UAC prompt, administrator account | any | TURN | – |
+| 7 | Console | normal, then with UAC rights | locking and unlocking | any | direct | – |
+| 8 | RDP | normal | desktop, disconnecting and returning | any | direct | – |
+| 9 | RDP | administrative | desktop, UAC prompt | any | TURN | – |
+| 10 | Console | normal | network limited to 600 kb/s, then released | hardware and software | direct and TURN | – |
+| 11 | Console | normal | switching from Wi-Fi to a mobile network | any | direct to TURN | – |
+| 12 | Console | normal | Chrome, Edge, Firefox and Safari | any | direct | – |

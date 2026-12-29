@@ -65,6 +65,7 @@ pub struct Transport {
     ledger: Ledger,
     /// The encoder the current source reports, which also sets the limits.
     encoder: Option<EncoderReport>,
+    last_probe: Instant,
 }
 
 impl Transport {
@@ -91,6 +92,7 @@ impl Transport {
             transfer: Rights::NONE,
             ledger: Ledger::default(),
             encoder: None,
+            last_probe: now,
         };
         transport.settings();
         transport
@@ -293,11 +295,13 @@ impl Transport {
             "width": width,
             "height": height,
             "target_bitrate": current.bitrate,
+            "estimate_bitrate": self.controller.estimate(),
             "target_fps": current.fps,
             "sent_bitrate": (self.bytes as f64 * 8.0 / elapsed.max(0.001)).round(),
             "sent_fps": (f64::from(self.frames) / elapsed.max(0.001) * 10.0).round() / 10.0,
             "rtt_ms": network.rtt.map(|rtt| rtt.as_millis().min(60_000) as u64),
             "loss": network.loss.map(|loss| (loss * 1000.0).round() / 1000.0),
+            "jitter_ms": network.jitter.map(|jitter| jitter.as_millis().min(60_000) as u64),
             "network": if network.degraded { "degraded" } else { "good" },
             "path": match self.peer.take_path() {
                 Some(super::peer::Path::Relay) => Some("relay"),
@@ -354,6 +358,14 @@ impl Transport {
             if self.controller.update(now, sample).is_some() {
                 self.settings();
             }
+            if self
+                .controller
+                .probe_every(now)
+                .is_some_and(|every| now.saturating_duration_since(self.last_probe) >= every)
+            {
+                self.last_probe = now;
+                self.peer.probe();
+            }
         }
         if now.saturating_duration_since(self.last_stats) >= STATS_EVERY {
             self.report(now);
@@ -376,5 +388,7 @@ impl Transport {
     }
 }
 
+#[cfg(test)]
+mod profiles;
 #[cfg(test)]
 mod tests;

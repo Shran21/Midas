@@ -82,6 +82,10 @@ pub struct Peer {
     /// Clipboard and files, apart from input so bulk data never holds it up.
     transfer: Option<ChannelId>,
     sample: Sample,
+    /// The last estimate str0m reported; it reports only changes.
+    estimate: Option<u64>,
+    /// The desired rate is lowered for a probe and still has to go back up.
+    probing: bool,
     started: Instant,
     events: VecDeque<PeerEvent>,
     buffer: Vec<u8>,
@@ -98,6 +102,40 @@ pub struct Peer {
 pub enum Path {
     Direct,
     Relay,
+}
+
+/// Waits up to `wait` for a datagram. A Windows socket timeout rounds up to the 15.6 ms system
+/// tick, far too coarse for pacing packets and bandwidth probes a few milliseconds apart; a
+/// short sleep is precise there, so the non-blocking socket is polled between such sleeps.
+#[cfg(windows)]
+pub(super) fn receive_within(
+    socket: &UdpSocket,
+    buffer: &mut [u8],
+    wait: Duration,
+) -> io::Result<(usize, SocketAddr)> {
+    const SLICE: Duration = Duration::from_millis(1);
+    let until = Instant::now() + wait;
+    loop {
+        let result = socket.recv_from(buffer);
+        let left = until.saturating_duration_since(Instant::now());
+        match &result {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock && !left.is_zero() => {
+                std::thread::sleep(left.min(SLICE));
+            }
+            _ => return result,
+        }
+    }
+}
+
+/// Waits up to `wait` for a datagram.
+#[cfg(not(windows))]
+pub(super) fn receive_within(
+    socket: &UdpSocket,
+    buffer: &mut [u8],
+    wait: Duration,
+) -> io::Result<(usize, SocketAddr)> {
+    socket.set_read_timeout(Some(wait))?;
+    socket.recv_from(buffer)
 }
 
 /// Answers `offer` on `socket`, advertising one host candidate per address in `hosts`, and with
@@ -147,7 +185,7 @@ pub fn answer(
         .sdp_api()
         .accept_offer(offer)
         .map_err(|_| PeerError::Offer)?;
-    socket.set_nonblocking(false)?;
+    socket.set_nonblocking(cfg!(windows))?;
     let mut peer = Peer {
         rtc,
         socket,
@@ -158,6 +196,8 @@ pub fn answer(
         channel: None,
         transfer: None,
         sample: Sample::default(),
+        estimate: None,
+        probing: false,
         started: now,
         events: VecDeque::new(),
         buffer: vec![0; DATAGRAM],
@@ -183,6 +223,27 @@ impl Peer {
         self.choice.as_ref()
     }
 
+    /// Asks the estimator to look for more bandwidth than it has seen. str0m probes when the
+    /// desired rate rises, and reads it only when its timer runs: lowered now, the rate goes
+    /// back up with the next sample, or the two changes would cancel out unseen.
+    pub fn probe(&mut self) {
+        let Some(limits) = self.limits() else {
+            return;
+        };
+        let lowered = self
+            .estimate
+            .unwrap_or(limits.min_bitrate)
+            .clamp(limits.min_bitrate, limits.max_bitrate);
+        self.desire(limits.min_bitrate, lowered);
+        self.probing = true;
+    }
+
+    fn desire(&mut self, minimum: u64, desired: u64) {
+        self.rtc
+            .bwe()
+            .set_bitrate(Bitrate::bps(minimum), Bitrate::bps(desired));
+    }
+
     /// The limits of the encoder the negotiation chose.
     pub fn limits(&self) -> Option<super::adapt::Limits> {
         self.choice
@@ -190,9 +251,21 @@ impl Peer {
             .map(|choice| self.encoders[choice.encoder].limits)
     }
 
-    /// The latest transport measurements, taken out so each report counts once.
+    /// Measurements since the last call. An unchanged estimate is reported again while the
+    /// browser's feedback still arrives; without feedback the estimate is missing, which is what
+    /// makes it stale for the controller.
     pub fn take_sample(&mut self) -> Sample {
-        std::mem::take(&mut self.sample)
+        if std::mem::take(&mut self.probing)
+            && let Some(limits) = self.limits()
+        {
+            self.desire(limits.min_bitrate, limits.max_bitrate);
+        }
+        let mut sample = std::mem::take(&mut self.sample);
+        let feedback = sample.rtt.is_some() || sample.loss.is_some();
+        if sample.estimate.is_none() && feedback {
+            sample.estimate = self.estimate;
+        }
+        sample
     }
 
     pub fn next_event(&mut self) -> Option<PeerEvent> {
@@ -257,7 +330,8 @@ impl Peer {
             Event::ChannelData(data) => self.events.push_back(PeerEvent::Data(data.data)),
             Event::KeyframeRequest(_) => self.events.push_back(PeerEvent::Keyframe),
             Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
-                self.sample.estimate = Some(estimate.as_u64());
+                self.estimate = Some(estimate.as_u64());
+                self.sample.estimate = self.estimate;
             }
             Event::PeerStats(stats) => {
                 if let Some(loss) = stats.egress_loss_fraction {
@@ -334,8 +408,7 @@ impl Peer {
             let input = if wait.is_zero() {
                 Input::Timeout(Instant::now())
             } else {
-                self.socket.set_read_timeout(Some(wait))?;
-                match self.socket.recv_from(&mut self.buffer) {
+                match receive_within(&self.socket, &mut self.buffer, wait) {
                     Ok((length, source))
                         if self
                             .relay
