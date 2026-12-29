@@ -26,6 +26,7 @@ import { type Copy, type Language, translations } from "./i18n";
 import { permissionNames } from "./permissions";
 import { type Preferences, remember, stored } from "./preferences";
 import { errorText, PreferenceControls } from "./SignIn";
+import { ScriptJobs } from "./scripts/ScriptJobs";
 import { ScriptLibrary } from "./scripts/ScriptLibrary";
 import { freshPasskey } from "./unattended/model";
 import { UnattendedPolicy } from "./unattended/UnattendedPolicy";
@@ -546,16 +547,30 @@ export function Shell({
     )
   ) {
     content = (
-      <ScriptLibrary
-        key={tenantId}
-        tenant={tenantId}
-        manage={context.value.tenant_wide.includes("script.manage")}
-        t={t}
-        language={language}
-        changes={changes}
-        fail={fail}
-        confirmIdentity={confirmIdentity}
-      />
+      <div className="scripts-page">
+        <ScriptLibrary
+          key={tenantId}
+          tenant={tenantId}
+          manage={context.value.tenant_wide.includes("script.manage")}
+          t={t}
+          language={language}
+          changes={changes}
+          fail={fail}
+          confirmIdentity={confirmIdentity}
+        />
+        {context.value.tenant_wide.includes("script.execute") && (
+          <ScriptJobs
+            key={`jobs-${tenantId}`}
+            tenant={tenantId}
+            t={t}
+            language={language}
+            csrf={signedIn.csrf_token}
+            changes={changes}
+            fail={fail}
+            confirmIdentity={confirmIdentity}
+          />
+        )}
+      </div>
     );
   } else {
     content = (

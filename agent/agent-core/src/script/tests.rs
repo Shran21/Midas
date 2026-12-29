@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use midas_protocol::script::{Parameter, pieces};
+use midas_protocol::script::{Parameter, Phase, State as RunState, pieces};
 use midas_remote_auth::SigningKey;
 use prost::Message;
 
@@ -56,6 +56,7 @@ struct Server {
     key: SigningKey,
     connection: Connection,
     fake: Arc<Fake>,
+    journal: Arc<Journal>,
     engine: Engine,
     body: String,
     parameters: Vec<(String, String)>,
@@ -70,11 +71,15 @@ impl Server {
             id: Uuid::new_v4(),
         };
         let fake = Arc::new(fake);
-        let engine = Engine::new(fake.clone(), connection, key.public_key()).unwrap();
+        let directory = std::env::temp_dir().join(format!("midas-runs-{}", Uuid::new_v4()));
+        let journal = Arc::new(Journal::open(directory).unwrap());
+        let engine =
+            Engine::new(fake.clone(), journal.clone(), connection, key.public_key()).unwrap();
         Self {
             key,
             connection,
             fake,
+            journal,
             engine,
             body: "Get-Date".into(),
             parameters: vec![("Days".into(), "7".into())],
@@ -149,6 +154,28 @@ impl Server {
                 Body::ScriptEnded(ended) => return (output, ended),
                 other => panic!("{other:?}"),
             }
+        }
+    }
+
+    /// The same device on a new connection.
+    fn reconnect(&mut self) {
+        self.connection.id = Uuid::new_v4();
+        self.engine = Engine::new(
+            self.fake.clone(),
+            self.journal.clone(),
+            self.connection,
+            self.key.public_key(),
+        )
+        .unwrap();
+    }
+
+    fn state(&mut self, run: Uuid, now: Instant) -> RunState {
+        let query = Query {
+            run: run.as_bytes().to_vec(),
+        };
+        match self.engine.receive(Body::ScriptQuery(query), now) {
+            Some(Body::ScriptState(state)) => state,
+            other => panic!("{other:?}"),
         }
     }
 
@@ -292,4 +319,70 @@ async fn one_script_runs_at_a_time_and_ends_on_request_or_with_the_connection() 
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("the script outlived its connection");
+}
+
+#[tokio::test]
+async fn a_repeated_delivery_reports_the_run_instead_of_starting_it_again() {
+    let mut server = Server::new(Fake::default());
+    let (run, now) = (Uuid::new_v4(), Instant::now());
+    assert_eq!(server.state(run, now).phase(), Phase::Unknown);
+    let challenge = server.challenge(run, now);
+    let claims = server.claims(run, challenge);
+    assert_eq!(server.send(&claims, now), None);
+    server.finish().await;
+    server.reconnect();
+    let prepare = Body::ScriptPrepare(Prepare {
+        run: run.as_bytes().to_vec(),
+    });
+    let Some(Body::ScriptState(state)) = server.engine.receive(prepare, now) else {
+        panic!("a state, not a challenge");
+    };
+    assert_eq!(
+        (state.phase(), state.ending(), state.exit_code),
+        (Phase::Ended, Ending::Exited, Some(3))
+    );
+    assert_eq!(server.runs(), 1);
+}
+
+#[tokio::test]
+async fn a_run_cut_off_by_the_connection_is_known_afterwards() {
+    let mut server = Server::new(Fake {
+        endless: true,
+        ..Fake::default()
+    });
+    let (run, now) = (Uuid::new_v4(), Instant::now());
+    let challenge = server.challenge(run, now);
+    let claims = server.claims(run, challenge);
+    assert_eq!(server.send(&claims, now), None);
+    while server.runs() == 0 {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_eq!(server.state(run, now).phase(), Phase::Running);
+    server.reconnect();
+    for _ in 0..500 {
+        let state = server.state(run, now);
+        if state.phase() == Phase::Ended {
+            assert_eq!(state.ending(), Ending::Cancelled);
+            // The device is free for another run again.
+            server.challenge(Uuid::new_v4(), now);
+            return;
+        }
+        assert_eq!(state.phase(), Phase::Running);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the cut run never ended");
+}
+
+#[tokio::test]
+async fn nothing_starts_without_a_journal() {
+    let mut server = Server::new(Fake::default());
+    let (run, now) = (Uuid::new_v4(), Instant::now());
+    let challenge = server.challenge(run, now);
+    server.journal.remove_for_test();
+    let claims = server.claims(run, challenge);
+    assert_eq!(server.send(&claims, now), None);
+    let Some(Body::ScriptStarted(answer)) = server.engine.next().await else {
+        panic!("an answer");
+    };
+    assert_eq!((answer.refusal(), server.runs()), (Refusal::Failed, 0));
 }

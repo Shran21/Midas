@@ -142,7 +142,13 @@ async fn serve(
                 .iter()
                 .any(|c| c == midas_protocol::script::CAPABILITY) =>
         {
-            match identities.script_agents.register(admission) {
+            match identities.script_agents.register(
+                admission,
+                hello
+                    .capabilities
+                    .iter()
+                    .any(|c| c == midas_protocol::script::STATE_CAPABILITY),
+            ) {
                 Ok(registration) => Some(registration),
                 Err(_) => return,
             }
@@ -311,7 +317,8 @@ async fn serve(
                 message @ (Body::ScriptChallenge(_)
                 | Body::ScriptStarted(_)
                 | Body::ScriptOutput(_)
-                | Body::ScriptEnded(_)),
+                | Body::ScriptEnded(_)
+                | Body::ScriptState(_)),
             )) => {
                 if let Some(scripts) = &mut scripts {
                     scripts.receive(message);

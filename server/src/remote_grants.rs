@@ -313,6 +313,15 @@ impl Registry {
         })
     }
 
+    /// Whether a remote-support session holds the device.
+    pub fn busy(&self, identity: AgentIdentity) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|entry| entry.identity == identity && entry.slot.available_permits() == 0)
+    }
+
     fn acquire(
         &self,
         identity: AgentIdentity,

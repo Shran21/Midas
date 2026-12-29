@@ -4,9 +4,9 @@
 
 ## Magyar
 
-2026. december 29. · MIDAS-061 · SEC-03, SEC-01, SERVER-01
+2026. december 29. · MIDAS-061, MIDAS-062 · SEC-03, SEC-01, SERVER-01, UI-05, PERF-03
 
-A kezelő a könyvtárban tárolt szkriptet egy online gépen azonnal lefuttathatja, és visszakapja a kimenetet meg a kilépési kódot. Az ütemezés, a csoportos és az offline gépre várakozó futtatás a MIDAS-062 része.
+A kezelő a könyvtárban tárolt szkriptet egy online gépen azonnal lefuttathatja, és visszakapja a kimenetet meg a kilépési kódot. Ütemezve több gépre, ismétlődve és offline gépre várakozva is futtathat. A karbantartási ablakok a MIDAS-063 részei.
 
 ### Könyvtár
 
@@ -47,11 +47,35 @@ Módosított szkript vagy paraméter, lejárt vagy ismételt engedély, más üg
 - A paraméterek környezeti változóként érkeznek: a `Mappa` paraméter neve `MIDAS_PARAM_Mappa`. Nem kerülnek parancssorba, és a parancsértelmező nem értékeli ki őket.
 - Az időkorlát lejártakor, leállításkor és a kapcsolat megszakadásakor a szkript minden általa indított programmal együtt leáll. A háttérben hagyott program a szkript végén is leáll.
 - A két kimeneti csatorna együtt legfeljebb 1 MiB; a többit az agent eldobja, és ezt jelzi.
-- Ha a kapcsolat megszakad vagy a szerver újraindul, a futás állapota „az eredmény nem ismert”. Az állapot egyeztetése a MIDAS-062 része.
+- Ha a kapcsolat megszakad vagy a szerver újraindul, az eredményt a gép visszatérésekor a két fél egyezteti.
+
+### Egyszeri indítás és egyeztetés
+
+Az agent minden futást még a szkript indítása előtt tartósan feljegyez, és a feljegyzett futást soha többé nem indítja el. A feljegyzés a futás azonosítóját és a végét tartalmazza, paramétert, szkriptet és kimenetet nem; 60 napig marad meg. Ha a feljegyzés nem írható, a szkript nem indul el.
+
+Ha a szerver nem hallotta egy futás végét, 30 napon belül megkérdezi a visszatérő agentet:
+
+| Az agent szerint | Eredmény |
+| --- | --- |
+| lefutott, leállt vagy túllépte az időkorlátot | a valódi vég és kilépési kód kerül be |
+| el sem indult | az ütemezett futás a lejáratáig újra várakozik, az azonnali „Nem indult” |
+| elindult, de a vége nem ismert, például áramszünet miatt | „Elindult, de megszakadt”; magától nem ismétlődik |
+| még leáll | a szerver később újra kérdez |
+
+Az elveszett kimenet nem pótolható, csak a megszakadásig megérkezett része látható.
+
+### Ütemezés
+
+- Az **Automatizálás** nézetben egy szkriptverzió legfeljebb 200 gépre ütemezhető, azonnal vagy legfeljebb egy évre előre, egyszer, naponta vagy hetente. Az ismétlés a helyi időt tartja, óraátállításkor is. A később készült verzió vagy a géplista változása nem módosítja a meglévő ütemezést.
+- Gépenként és alkalmanként egy futás készül. Várakozik, amíg a gép elérhető és szabad, legfeljebb a megadott ideig: 5 perc és 7 nap között, napi ismétlésnél legfeljebb 1 napig. Utána lejár. A szerver leállása alatt kimaradt alkalmak közül csak a legkorábbi készül el, a többi kimarad.
+- Aktív távsegítés alatt ütemezett szkript nem indul a gépen.
+- Létrehozásához minden kiválasztott gépre `script.execute` jog és friss passkey kell. A szerver minden futás előtt újra ellenőrzi a készítő aktuális jogát; letiltott kezelő vagy megvont jog esetén a futás elutasított. Az archivált szkript sem indul el.
+- Titkos érték nem ütemezhető, mert a rendszer nem tárolja.
+- A várakozó futás az eszközoldalon visszavonható. Az ütemezés leállítása a várakozó futásait is visszavonja, a már futó szkriptet nem állítja le.
 
 ### Audit
 
-Rögzített: a szkript létrehozása, új verziója, átnevezése és archiválása, a futás kérése vagy elutasítása, az engedély kiadása és a futás vége. A futásnál szerepel a szkript, a verzió, a kivonat, a paraméterek, az engedélynél a futtató fiók is. Titkos paraméter értéke, a szkript szövege és a kimenet nem kerül az auditba. Titkos érték az adatbázisba sem kerül, de a szkript kiírhatja a kimenetére; ezt a szkript írójának kell elkerülnie.
+Rögzített: a szkript létrehozása, új verziója, átnevezése és archiválása, az ütemezés létrehozása és leállítása, a futás kérése vagy elutasítása, az engedély kiadása és a futás vége. Az utólag egyeztetett vég külön bejegyzést kap. A futásnál szerepel a szkript, a verzió, a kivonat, a paraméterek, az engedélynél a futtató fiók is. Titkos paraméter értéke, a szkript szövege és a kimenet nem kerül az auditba. Titkos érték az adatbázisba sem kerül, de a szkript kiírhatja a kimenetére; ezt a szkript írójának kell elkerülnie.
 
 ### API
 
@@ -63,17 +87,19 @@ Rögzített: a szkript létrehozása, új verziója, átnevezése és archivál�
 | `GET …/scripts/{szkript}/versions/{n}` | egy verzió teljes tartalma |
 | `GET …/devices/{gép}/scripts` | a gépen futtatható szkriptek |
 | `GET`, `POST …/devices/{gép}/script-runs` | korábbi futások, indítás |
-| `GET`, `DELETE …/script-runs/{futás}` | állapot és kimenet, leállítás |
+| `GET`, `DELETE …/script-runs/{futás}` | állapot és kimenet, leállítás vagy visszavonás |
+| `GET`, `POST /api/tenants/{id}/script-jobs` | ütemezések, új ütemezés |
+| `DELETE …/script-jobs/{ütemezés}` | ütemezés leállítása |
 
 ### Ellenőrzés
 
-Az agent motorjának tesztjei a módosított, lejárt, ismételt és idegen feladat elutasítását, a kimenethatárt, az egyidejűséget és a leállítást vizsgálják. A Windows- és a Linux-futtató tesztje valódi szkriptet indít. Az adatbázisos teszt a panel API-jától a valódi agentkapcsolaton át követi a futást, a jogvesztést, a titkok kizárását és az auditot. A PowerShell 7 tesztje ott fut, ahol telepítve van, így a CI mindkét rendszerén. A telepített agenten végzett próba a [végső ellenőrzés](vegso-ellenorzes.md) része.
+Az agent motorjának tesztjei a módosított, lejárt, ismételt és idegen feladat elutasítását, a kimenethatárt, az egyidejűséget és a leállítást vizsgálják. A Windows- és a Linux-futtató tesztje valódi szkriptet indít. Az adatbázisos teszt a panel API-jától a valódi agentkapcsolaton át követi a futást, a jogvesztést, a titkok kizárását és az auditot, az ütemezett futásoknál pedig a várakozást, a lejáratot, a megszakított kapcsolatot és az ismételt kézbesítést. A PowerShell 7 tesztje ott fut, ahol telepítve van, így a CI mindkét rendszerén. A telepített agenten végzett próba a [végső ellenőrzés](vegso-ellenorzes.md) része.
 
 ## English
 
-December 29, 2026 · MIDAS-061 · SEC-03, SEC-01, SERVER-01
+December 29, 2026 · MIDAS-061, MIDAS-062 · SEC-03, SEC-01, SERVER-01, UI-05, PERF-03
 
-An operator can run a script from the library on one online device at once, and gets back its output and exit code. Schedules, groups and runs that wait for an offline device belong to MIDAS-062.
+An operator can run a script from the library on one online device at once, and gets back its output and exit code. Scheduled scripts can also run on several devices, repeatedly, and wait for an offline device. Maintenance windows belong to MIDAS-063.
 
 ### Library
 
@@ -114,11 +140,35 @@ A changed script or parameter, an expired or repeated grant, and a job for anoth
 - Parameters arrive as environment variables: the parameter `Folder` is `MIDAS_PARAM_Folder`. They never enter a command line, and the shell does not evaluate them.
 - At the time limit, on a stop request and when the connection breaks, the script ends with every program it started. A program left in the background also ends with the script.
 - The two output streams together are at most 1 MiB; the agent drops the rest and says so.
-- When the connection breaks or the server restarts, the run shows "the result is unknown". Reconciling the state belongs to MIDAS-062.
+- When the connection breaks or the server restarts, both sides reconcile the result once the device returns.
+
+### Starting once, and reconciliation
+
+The agent writes every run down durably before its script starts, and never starts a run it has written down again. The record holds the run's identifier and its ending, never a parameter, the script or the output; it is kept for 60 days. If the record cannot be written, the script does not start.
+
+When the server did not hear the end of a run, it asks the returning agent within 30 days:
+
+| The agent says | Result |
+| --- | --- |
+| it ended, was stopped or exceeded the time limit | the real ending and exit code are stored |
+| it never started | a scheduled run waits again until it expires, an immediate one "Did not start" |
+| it started, but its end is unknown, for example after a power cut | "Started but was interrupted"; it is not repeated by itself |
+| it is still stopping | the server asks again later |
+
+Lost output cannot be recovered; only what arrived before the interruption is shown.
+
+### Scheduling
+
+- In the **Automation** view one script version can be scheduled for at most 200 devices, at once or up to a year ahead, once, daily or weekly. Repetition keeps the local time, also when the clocks change. A later version or a change in the list of devices does not alter an existing schedule.
+- Each device gets one run per occurrence. It waits until the device is reachable and free, at most for the given time: between 5 minutes and 7 days, for daily repetition at most 1 day. Then it expires. Of the occurrences missed while the server was down only the earliest is created; the others are skipped.
+- No scheduled script starts on a device during active remote support.
+- Creating a schedule needs `script.execute` on every chosen device and a fresh passkey. Before every run the server checks the creator's current right again; a disabled operator or a withdrawn right means that the run is refused. An archived script does not start either.
+- A secret value cannot be scheduled, because it is not stored.
+- A waiting run can be withdrawn on the device page. Stopping a schedule also withdraws its waiting runs; it does not stop a script that is already running.
 
 ### Audit
 
-Recorded: creating, versioning, renaming and archiving a script, the request for a run or its refusal, issuing the grant, and the end of the run. A run's entry names the script, version, digest and parameters, and the grant's entry also the account. The value of a secret parameter, the script's text and the output never enter the audit. A secret value does not reach the database either, but the script itself may print it; its author has to avoid that.
+Recorded: creating, versioning, renaming and archiving a script, creating and stopping a schedule, the request for a run or its refusal, issuing the grant, and the end of the run. An ending reconciled later gets an entry of its own. A run's entry names the script, version, digest and parameters, and the grant's entry also the account. The value of a secret parameter, the script's text and the output never enter the audit. A secret value does not reach the database either, but the script itself may print it; its author has to avoid that.
 
 ### API
 
@@ -130,8 +180,10 @@ Recorded: creating, versioning, renaming and archiving a script, the request for
 | `GET …/scripts/{script}/versions/{n}` | the full content of one version |
 | `GET …/devices/{device}/scripts` | the scripts that can run on the device |
 | `GET`, `POST …/devices/{device}/script-runs` | earlier runs, start |
-| `GET`, `DELETE …/script-runs/{run}` | state and output, stop |
+| `GET`, `DELETE …/script-runs/{run}` | state and output, stop or withdraw |
+| `GET`, `POST /api/tenants/{id}/script-jobs` | schedules, new schedule |
+| `DELETE …/script-jobs/{job}` | stop a schedule |
 
 ### Verification
 
-The tests of the agent's engine cover refusing changed, expired, repeated and foreign jobs, the output limit, concurrency and stopping. The Windows and Linux runner tests start real scripts. The database test follows a run from the panel API over a real agent connection, including a lost permission, the exclusion of secrets and the audit. The PowerShell 7 test runs where it is installed, which includes CI on both systems. The trial on an installed agent is part of the [final verification](vegso-ellenorzes.md#english).
+The tests of the agent's engine cover refusing changed, expired, repeated and foreign jobs, the output limit, concurrency and stopping. The Windows and Linux runner tests start real scripts. The database test follows a run from the panel API over a real agent connection, including a lost permission, the exclusion of secrets and the audit, and for scheduled runs the waiting, the expiry, a broken connection and a repeated delivery. The PowerShell 7 test runs where it is installed, which includes CI on both systems. The trial on an installed agent is part of the [final verification](vegso-ellenorzes.md#english).

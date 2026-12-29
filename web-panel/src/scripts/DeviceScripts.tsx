@@ -36,6 +36,7 @@ type Props = {
 /** Seconds a passkey confirmation must still hold when the server signs the run. */
 const RUN_MARGIN = 60;
 const POLL = 1000;
+const WAITING_POLL = 15_000;
 
 /** Runs a library script on this device and shows what earlier ones did. */
 export function DeviceScripts(props: Props) {
@@ -285,12 +286,14 @@ function Run({
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let followed = false;
+    let waiting = false;
     const poll = async () => {
       try {
         const next = await api.scriptRun(tenant, device.id, run);
         if (!active) return;
         setView(next);
         setError(null);
+        waiting = next.status === "waiting";
         if (!open(next.status)) {
           if (followed) latest.current.onSettled();
           return;
@@ -300,7 +303,7 @@ function Run({
         if (!active || latest.current.fail(failure)) return;
         setError(failure);
       }
-      timer = setTimeout(() => void poll(), POLL);
+      timer = setTimeout(() => void poll(), waiting ? WAITING_POLL : POLL);
     };
     void poll();
     return () => {
@@ -342,6 +345,18 @@ function Run({
               <dt>{c.started}</dt>
               <dd>{moment(view.created_at, language)}</dd>
             </div>
+            {view.due_at !== null && (
+              <div>
+                <dt>{c.due}</dt>
+                <dd>{moment(view.due_at, language)}</dd>
+              </div>
+            )}
+            {view.status === "waiting" && (
+              <div>
+                <dt>{c.expires}</dt>
+                <dd>{moment(view.expires_at, language)}</dd>
+              </div>
+            )}
             {view.operator && (
               <div>
                 <dt>{c.startedBy}</dt>
@@ -393,7 +408,11 @@ function Run({
             disabled={stopping}
             onClick={() => void stop()}
           >
-            {stopping ? c.stopping : c.stop}
+            {stopping
+              ? c.stopping
+              : view.status === "waiting"
+                ? c.withdraw
+                : c.stop}
           </button>
         )}
         <button type="button" className="button" onClick={onClose}>

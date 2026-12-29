@@ -71,6 +71,8 @@ names!(Action {
     ScriptVersionAdd => "script.version_add",
     ScriptChange => "script.change",
     ScriptArchive => "script.archive",
+    ScriptJobCreate => "script.job_create",
+    ScriptJobCancel => "script.job_cancel",
     ScriptRunRequest => "script.run_request",
     ScriptRunGranted => "script.run_granted",
     ScriptRunEnd => "script.run_end",

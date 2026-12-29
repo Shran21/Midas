@@ -84,8 +84,57 @@ const hu = {
   started: "Indítás",
   hidden: "titkos",
   close: "Bezárás",
+  jobs: "Ütemezett szkriptek",
+  jobsHint:
+    "A futás megvárja, amíg a gép elérhető és szabad. Ha a megadott ideig nem az, lejár.",
+  newJob: "Új ütemezés",
+  noJobs: "Nincs ütemezett szkript.",
+  jobSaved: "Az ütemezés elkészült.",
+  jobCancelled: "Az ütemezés leállítva. A már futó szkript tovább fut.",
+  jobStopped: "Leállítva",
+  jobDone: "Befejeződött",
+  jobOpen: "Folyamatban",
+  cancelJob: "Ütemezés leállítása",
+  next: "Következő",
+  notDue: "még nem esedékes",
+  repeat: { once: "Egyszer", day: "Naponta", week: "Hetente" },
+  repeats: "Ismétlés",
+  startsAt: "Kezdés",
+  startHint:
+    "Kezdés nélkül azonnal esedékes. Az ismétlés a helyi időt tartja, óraátállításkor is.",
+  waitsFor: "Várakozás a gépre legfeljebb",
+  duration: (seconds: number) =>
+    seconds < 86_400 ? `${seconds / 3600} óra` : `${seconds / 86_400} nap`,
+  devices: (count: number) => `Gépek (${count} kiválasztva)`,
+  noDevices:
+    "Nincs olyan gép, amelyen ez a szkript futhat. A gépen be kell kapcsolni a szkriptfuttatást.",
+  noDevice: "Válassz legalább egy gépet.",
+  past: "A kezdés nem lehet múltbeli.",
+  pickAll: "Mind kiválasztása",
+  pickNone: "Kiválasztás törlése",
+  secretJob:
+    "Ez a szkript titkos paramétert kér. A titkokat nem tároljuk, ezért csak azonnal, a gép oldaláról futtatható.",
+  schedule: "Ütemezés",
+  withdraw: "Visszavonás",
+  due: "Esedékes",
+  expires: "Lejár",
+  jobStatus: {
+    waiting: "várakozik",
+    pending: "előkészítés",
+    running: "fut",
+    exited: "lefutott",
+    timed_out: "túllépte az időkorlátot",
+    cancelled: "leállítva",
+    refused: "nem indult el",
+    lost: "megszakadt",
+    expired: "lejárt",
+  },
   status: (run: Pick<RunSummary, "status" | "reason" | "exit_code">) => {
     switch (run.status) {
+      case "waiting":
+        return "Várakozik a gépre";
+      case "expired":
+        return "Lejárt: a gép nem volt időben elérhető és szabad";
       case "pending":
         return "Előkészítés";
       case "running":
@@ -97,9 +146,13 @@ const hu = {
       case "timed_out":
         return "Túllépte az időkorlátot, leállítva";
       case "cancelled":
-        return "Leállítva";
+        return run.reason === "connection"
+          ? "Leállt, mert megszakadt a kapcsolat"
+          : "Leállítva";
       case "lost":
-        return "Megszakadt a kapcsolat, az eredmény nem ismert";
+        return run.reason === "interrupted"
+          ? "Elindult, de megszakadt; az eredmény nem ismert"
+          : "Megszakadt a kapcsolat; az eredményt a gép visszatérésekor egyeztetjük";
       case "refused":
         return (
           {
@@ -109,6 +162,8 @@ const hu = {
             fresh_passkey_required: "Nem indult: elavult a passkey-megerősítés",
             denied: "Nem indult: megszűnt a jogosultság",
             no_answer: "Nem indult: az agent nem válaszolt",
+            connection: "Nem indult: megszakadt a kapcsolat",
+            archived: "Nem indult: a szkriptet archiválták",
           }[run.reason ?? ""] ?? "Nem indult el"
         );
     }
@@ -195,8 +250,60 @@ const en: {
   started: "Started",
   hidden: "secret",
   close: "Close",
+  jobs: "Scheduled scripts",
+  jobsHint:
+    "A run waits until the device is reachable and free. If that does not happen in the given time, it expires.",
+  newJob: "New schedule",
+  noJobs: "No scripts are scheduled.",
+  jobSaved: "The script is scheduled.",
+  jobCancelled:
+    "The schedule is stopped. A script that is already running continues.",
+  jobStopped: "Stopped",
+  jobDone: "Finished",
+  jobOpen: "In progress",
+  cancelJob: "Stop schedule",
+  next: "Next",
+  notDue: "not due yet",
+  repeat: { once: "Once", day: "Daily", week: "Weekly" },
+  repeats: "Repeat",
+  startsAt: "Start",
+  startHint:
+    "Without a start it is due at once. Repetition keeps the local time, also when the clocks change.",
+  waitsFor: "Wait for the device at most",
+  duration: (seconds) =>
+    seconds < 86_400
+      ? `${seconds / 3600} ${seconds === 3600 ? "hour" : "hours"}`
+      : `${seconds / 86_400} ${seconds === 86_400 ? "day" : "days"}`,
+  devices: (count) => `Devices (${count} selected)`,
+  noDevices:
+    "No device can run this script. Running scripts has to be turned on for the device.",
+  noDevice: "Select at least one device.",
+  past: "The start cannot be in the past.",
+  pickAll: "Select all",
+  pickNone: "Clear selection",
+  secretJob:
+    "This script needs a secret parameter. Secrets are not stored, so it only runs at once, from the device's page.",
+  schedule: "Schedule",
+  withdraw: "Withdraw",
+  due: "Due",
+  expires: "Expires",
+  jobStatus: {
+    waiting: "waiting",
+    pending: "preparing",
+    running: "running",
+    exited: "finished",
+    timed_out: "exceeded the time limit",
+    cancelled: "stopped",
+    refused: "did not start",
+    lost: "interrupted",
+    expired: "expired",
+  },
   status: (run) => {
     switch (run.status) {
+      case "waiting":
+        return "Waiting for the device";
+      case "expired":
+        return "Expired: the device was not reachable and free in time";
       case "pending":
         return "Preparing";
       case "running":
@@ -208,9 +315,13 @@ const en: {
       case "timed_out":
         return "Exceeded the time limit and was stopped";
       case "cancelled":
-        return "Stopped";
+        return run.reason === "connection"
+          ? "Stopped because the connection broke"
+          : "Stopped";
       case "lost":
-        return "The connection broke; the result is unknown";
+        return run.reason === "interrupted"
+          ? "Started but was interrupted; the result is unknown"
+          : "The connection broke; the result is checked when the device returns";
       case "refused":
         return (
           {
@@ -221,6 +332,8 @@ const en: {
               "Did not start: the passkey confirmation went stale",
             denied: "Did not start: the permission is gone",
             no_answer: "Did not start: the agent did not answer",
+            connection: "Did not start: the connection broke",
+            archived: "Did not start: the script was archived",
           }[run.reason ?? ""] ?? "Did not start"
         );
     }

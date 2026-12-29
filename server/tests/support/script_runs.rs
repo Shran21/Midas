@@ -9,7 +9,7 @@ use std::{
 };
 
 use axum::http::StatusCode;
-use midas_agent_core::script::{Event, Exit, Host, Job, Runner};
+use midas_agent_core::script::{Event, Exit, Host, Job, Runner, journal::Journal};
 use midas_protocol::script::{Ending, Refusal};
 use midas_server::database::driver as sqlx;
 use serde_json::{Value, json};
@@ -18,9 +18,19 @@ use sqlx::PgConnection;
 use super::{administration::call, remote_sessions::Context};
 
 /// Echoes a script's text and values; the text `wait` runs until it is stopped.
-#[derive(Default)]
 pub struct Echo {
     ran: Mutex<Vec<String>>,
+    journal: Arc<Journal>,
+}
+
+impl Default for Echo {
+    fn default() -> Self {
+        let directory = std::env::temp_dir().join(format!("midas-runs-{}", uuid::Uuid::new_v4()));
+        Self {
+            ran: Mutex::default(),
+            journal: Arc::new(Journal::open(directory).unwrap()),
+        }
+    }
 }
 
 impl Runner for Echo {
@@ -68,6 +78,7 @@ impl Echo {
     pub fn host(self: &Arc<Self>, ctx: &Context<'_>) -> Host {
         Host {
             runner: self.clone(),
+            journal: self.journal.clone(),
             tenant: ctx.tenant,
             device: ctx.device,
         }
@@ -282,4 +293,198 @@ pub async fn lost(ctx: &Context<'_>, path: &str) {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("the run of a vanished agent stayed open");
+}
+
+struct Connected {
+    stop: tokio::sync::watch::Sender<bool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+/// The device's agent on a fresh connection, with the record it kept.
+fn connect(ctx: &Context<'_>, echo: &Arc<Echo>) -> Connected {
+    use midas_agent_core::connection::{Settings, Status, run};
+    let mut settings = Settings::new("127.0.0.1".into(), ctx.port, ctx.tls.clone(), "windows");
+    settings.scripts = Some(echo.host(ctx));
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let (status, _) = tokio::sync::watch::channel(Status::Stopped);
+    let task = tokio::spawn(async move {
+        run(settings, status, stopped).await;
+    });
+    Connected { stop, task }
+}
+
+impl Connected {
+    async fn cut(self) {
+        self.stop.send_replace(true);
+        self.task.await.unwrap();
+    }
+}
+
+/// Scheduled runs over interrupted connections: each starts at most once, and its end is known
+/// after the device returns. `endless` was cut off with the former connection.
+pub async fn scheduled(
+    ctx: &Context<'_>,
+    admin: &mut PgConnection,
+    echo: &Arc<Echo>,
+    endless: &str,
+) {
+    let jobs = format!("/api/tenants/{}/script-jobs", ctx.tenant);
+    let device = format!("/api/tenants/{}/devices/{}", ctx.tenant, ctx.device);
+    let send = async |method: &str, path: &str, body: Option<Value>| {
+        let (status, value, _) = call(ctx.app, method, path, Some(ctx.manager), body, &[]).await;
+        (status, value)
+    };
+    let tick = async || ctx.enrollment.script_tick().await.unwrap();
+    let ran = || echo.ran.lock().unwrap().len();
+    let script = async |name: &str| {
+        let (_, offered) = send("GET", &format!("{device}/scripts"), None).await;
+        let offered = offered.as_array().unwrap().clone();
+        offered.iter().find(|s| s["name"] == name).unwrap()["id"].clone()
+    };
+    let (echoing, waiting) = (script("Futás echo").await, script("Futás wait").await);
+    let job = |script: &Value| {
+        json!({
+            "script": script, "version": 1, "parameters": { "Path": "x" },
+            "devices": [ctx.device], "every": "once", "zone": "Europe/Budapest",
+            "window_seconds": 3600,
+        })
+    };
+    // The one run of a job on this device.
+    let run_of = async |job: &Value| {
+        let (_, runs) = send("GET", &format!("{device}/script-runs"), None).await;
+        let mut runs = runs.as_array().unwrap().clone();
+        runs.retain(|run| run["job_id"] == job["id"]);
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        runs.remove(0)
+    };
+    let until = async |path: &str, status: &str| {
+        for _ in 0..200 {
+            let view = send("GET", path, None).await.1;
+            if view["status"] == status {
+                return view;
+            }
+            tick().await;
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let view = send("GET", path, None).await.1;
+        panic!("never became {status}: {view}");
+    };
+    let path = |run: &Value| format!("{device}/script-runs/{}", run["id"].as_str().unwrap());
+
+    for (field, value) in [
+        ("zone", json!("Mars/Olympus")),
+        ("window_seconds", json!(10)),
+        ("devices", json!([])),
+        ("starts_at", json!(1)),
+        ("parameters", json!({ "Path": "x", "Token": "hunter2" })),
+    ] {
+        let mut invalid = job(&echoing);
+        invalid[field] = value;
+        assert_eq!(
+            send("POST", &jobs, Some(invalid)).await.0,
+            StatusCode::BAD_REQUEST,
+            "{field}"
+        );
+    }
+    let mut foreign = job(&echoing);
+    foreign["devices"] = json!([ctx.device, uuid::Uuid::new_v4()]);
+    assert_eq!(
+        send("POST", &jobs, Some(foreign)).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    // The device is away: the run waits, once, however often the scheduler looks.
+    let before = ran();
+    let (status, first) = send("POST", &jobs, Some(job(&echoing))).await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    tick().await;
+    tick().await;
+    let run = run_of(&first).await;
+    assert_eq!(run["status"], "waiting");
+    let (_, second) = send("POST", &jobs, Some(job(&echoing))).await;
+    let (_, third) = send("POST", &jobs, Some(job(&echoing))).await;
+    tick().await;
+    let taken = path(&run_of(&second).await);
+    assert_eq!(send("DELETE", &taken, None).await.0, StatusCode::ACCEPTED);
+    assert_eq!(send("GET", &taken, None).await.1["status"], "cancelled");
+    sqlx::query("UPDATE midas.script_runs SET due_at = due_at - interval '2 hours', expires_at = expires_at - interval '2 hours' WHERE tenant_id = $1 AND status = 'waiting' AND id = $2::uuid")
+        .bind(ctx.tenant).bind(run_of(&third).await["id"].as_str().unwrap()).execute(&mut *admin).await.unwrap();
+    until(&path(&run_of(&third).await), "expired").await;
+
+    // The device returns: the script it was cut off from is accounted for, the waiting one runs.
+    let agent = connect(ctx, echo);
+    let cut = until(endless, "cancelled").await;
+    assert_eq!(cut["reason"], "connection");
+    let done = until(&path(&run), "exited").await;
+    assert_eq!(
+        (done["exit_code"].as_i64(), done["output"].as_str()),
+        (Some(4), Some("Path=x;Days=7;"))
+    );
+    assert_eq!(ran(), before + 1);
+
+    // The server forgot that it ran and delivers it again: the agent answers with its record.
+    sqlx::query("UPDATE midas.script_runs SET status = 'waiting', exit_code = NULL, started_at = NULL WHERE tenant_id = $1 AND id = $2::uuid")
+        .bind(ctx.tenant).bind(run["id"].as_str().unwrap()).execute(&mut *admin).await.unwrap();
+    let again = until(&path(&run), "exited").await;
+    assert_eq!(again["exit_code"], 4);
+    assert_eq!(ran(), before + 1, "delivered twice, run once");
+
+    // The server stopped after claiming a run but before delivering it: that one still runs.
+    sqlx::query("UPDATE midas.script_runs SET status = 'pending', reason = NULL WHERE tenant_id = $1 AND id = $2::uuid")
+        .bind(ctx.tenant).bind(taken.rsplit('/').next().unwrap()).execute(&mut *admin).await.unwrap();
+    until(&taken, "exited").await;
+    assert_eq!(ran(), before + 2);
+
+    // Cut off in the middle: known afterwards, and not started again.
+    let (_, long) = send("POST", &jobs, Some(job(&waiting))).await;
+    tick().await;
+    let long = path(&run_of(&long).await);
+    until(&long, "running").await;
+    agent.cut().await;
+    until(&long, "lost").await;
+    let agent = connect(ctx, echo);
+    assert_eq!(until(&long, "cancelled").await["reason"], "connection");
+    assert_eq!(ran(), before + 3);
+
+    // The right of whoever scheduled it counts when it runs.
+    let (_, denied) = send("POST", &jobs, Some(job(&echoing))).await;
+    sqlx::query("INSERT INTO midas.permission_overrides (tenant_id, id, operator_id, permission, effect) SELECT tenant_id, gen_random_uuid(), operator_id, 'script.execute', 'deny' FROM midas.script_jobs WHERE tenant_id = $1 LIMIT 1")
+        .bind(ctx.tenant).execute(&mut *admin).await.unwrap();
+    let mut result = (String::new(), None);
+    for _ in 0..200 {
+        tick().await;
+        result = sqlx::query_as("SELECT status, reason FROM midas.script_runs WHERE tenant_id = $1 AND job_id = $2::uuid")
+            .bind(ctx.tenant).bind(denied["id"].as_str().unwrap()).fetch_one(&mut *admin).await.unwrap();
+        if result.0 == "refused" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(result, ("refused".to_owned(), Some("denied".to_owned())));
+    sqlx::query("DELETE FROM midas.permission_overrides WHERE tenant_id = $1 AND permission = 'script.execute'")
+        .bind(ctx.tenant).execute(&mut *admin).await.unwrap();
+    assert_eq!(ran(), before + 3);
+    agent.cut().await;
+
+    // A daily job keeps its local hour over a clock change and skips what was missed.
+    let mut daily = job(&echoing);
+    daily["every"] = json!("day");
+    let (_, daily) = send("POST", &jobs, Some(daily)).await;
+    sqlx::query("UPDATE midas.script_jobs SET starts_at = '2026-10-20 02:30 Europe/Budapest', next_at = '2026-10-20 02:30 Europe/Budapest' WHERE tenant_id = $1 AND id = $2::uuid")
+        .bind(ctx.tenant).bind(daily["id"].as_str().unwrap()).execute(&mut *admin).await.unwrap();
+    tick().await;
+    let (hour, ahead): (String, bool) = sqlx::query_as("SELECT to_char(next_at AT TIME ZONE zone, 'HH24:MI'), next_at > now() AND next_at <= now() + interval '25 hours' FROM midas.script_jobs WHERE tenant_id = $1 AND id = $2::uuid")
+        .bind(ctx.tenant).bind(daily["id"].as_str().unwrap()).fetch_one(&mut *admin).await.unwrap();
+    assert_eq!((hour.as_str(), ahead), ("02:30", true));
+    let one = format!("{jobs}/{}", daily["id"].as_str().unwrap());
+    assert_eq!(send("DELETE", &one, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(send("DELETE", &one, None).await.0, StatusCode::CONFLICT);
+    let (_, listed) = send("GET", &jobs, None).await;
+    let listed = listed.as_array().unwrap();
+    let shown = listed.iter().find(|job| job["id"] == daily["id"]).unwrap();
+    assert_eq!(
+        (&shown["cancelled"], &shown["next_at"]),
+        (&json!(true), &Value::Null)
+    );
+    assert_eq!(shown["devices"][0]["status"], "expired");
 }

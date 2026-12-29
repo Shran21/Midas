@@ -49,13 +49,15 @@ export type Runnable = {
   timeout_seconds: number;
 };
 export type RunStatus =
+  | "waiting"
   | "pending"
   | "running"
   | "exited"
   | "timed_out"
   | "cancelled"
   | "refused"
-  | "lost";
+  | "lost"
+  | "expired";
 export type RunSummary = {
   id: string;
   script_id: string;
@@ -69,6 +71,9 @@ export type RunSummary = {
   created_at: number;
   started_at: number | null;
   finished_at: number | null;
+  job_id: string | null;
+  due_at: number | null;
+  expires_at: number | null;
 };
 export type RunView = RunSummary & {
   parameters: { name: string; value?: string; secret: boolean }[];
@@ -177,7 +182,63 @@ export function runValues(
 }
 
 export function open(status: RunStatus) {
-  return status === "pending" || status === "running";
+  return status === "waiting" || status === "pending" || status === "running";
+}
+
+export const EVERY = ["once", "day", "week"] as const;
+export type Every = (typeof EVERY)[number];
+export type JobView = {
+  id: string;
+  script_id: string;
+  name: string;
+  version: number;
+  operator: string;
+  parameters: { name: string; value?: string; secret: boolean }[];
+  every: Every;
+  zone: string;
+  window_seconds: number;
+  starts_at: number;
+  next_at: number | null;
+  cancelled: boolean;
+  devices: { id: string; name: string; status: RunStatus | null }[];
+};
+export type NewJob = {
+  script: string;
+  version: number;
+  parameters: Record<string, string>;
+  devices: string[];
+  starts_at?: number;
+  every: Every;
+  zone: string;
+  window_seconds: number;
+};
+
+/** How long a run may wait for its device, in seconds. */
+export const WINDOWS = [3_600, 14_400, 43_200, 86_400, 259_200, 604_800];
+
+/** A daily run is gone before the next one is due. */
+export function windowsFor(every: Every) {
+  return every === "day"
+    ? WINDOWS.filter((seconds) => seconds <= 86_400)
+    : WINDOWS;
+}
+
+/** The devices a script can be scheduled for; an offline one may be chosen too. */
+export function jobDevices<
+  Device extends {
+    platform: "windows" | "linux";
+    enrollment: string;
+    capabilities: string[];
+    permissions: string[];
+  },
+>(devices: Device[], language: ScriptLanguage) {
+  return devices.filter(
+    (device) =>
+      device.enrollment === "active" &&
+      device.permissions.includes("script.execute") &&
+      device.capabilities.includes("scripts.state") &&
+      runsOn(language, device.platform),
+  );
 }
 
 /** Whether a finished run did what it should. */

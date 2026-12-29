@@ -198,7 +198,7 @@ fn description_valid(text: &str) -> bool {
 
 impl Enrollment {
     /// Reading the library: whoever writes scripts or may run them across the customer.
-    async fn script_reader(
+    pub(crate) async fn script_reader(
         &self,
         sessions: &Sessions,
         token: &SessionToken,

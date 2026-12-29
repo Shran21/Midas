@@ -49,7 +49,7 @@ impl VersionRange {
 pub struct Envelope {
     #[prost(
         oneof = "Body",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40"
     )]
     pub body: Option<Body>,
 }
@@ -137,6 +137,11 @@ pub enum Body {
     ScriptEnded(script::Ended),
     #[prost(message, tag = "38")]
     ScriptCancel(script::Cancel),
+    /// Asks what the agent knows of an earlier run; answered by its state.
+    #[prost(message, tag = "39")]
+    ScriptQuery(script::Query),
+    #[prost(message, tag = "40")]
+    ScriptState(script::State),
 }
 
 /// First message from the agent.
@@ -536,7 +541,7 @@ mod tests {
     struct NewerEnvelope {
         #[prost(message, optional, tag = "1")]
         hello: Option<NewerHello>,
-        #[prost(message, optional, tag = "40")]
+        #[prost(message, optional, tag = "1000")]
         notice: Option<Ping>,
     }
 

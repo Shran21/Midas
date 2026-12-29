@@ -5,10 +5,13 @@ import {
   draftFor,
   draftProblem,
   emptyDraft,
+  jobDevices,
+  open,
   runsOn,
   runValues,
   succeeded,
   versionSpec,
+  windowsFor,
 } from "../src/scripts/model.ts";
 
 const parameter = (changes = {}) => ({
@@ -108,4 +111,33 @@ test("only a zero exit code counts as success, and languages fit the platform", 
   assert.equal(runsOn("bash", "windows"), false);
   assert.equal(runsOn("cmd", "linux"), false);
   assert.equal(runsOn("powershell7", "linux"), true);
+});
+
+test("a job offers devices that can run it later, online or not", () => {
+  const device = (id: string, changes = {}) => ({
+    id,
+    platform: "windows" as const,
+    enrollment: "active",
+    capabilities: ["scripts.run", "scripts.state"],
+    permissions: ["script.execute"],
+    ...changes,
+  });
+  const offered = jobDevices(
+    [
+      device("yes"),
+      device("off", { capabilities: [] }),
+      device("denied", { permissions: ["device.read"] }),
+      device("revoked", { enrollment: "revoked" }),
+      device("linux", { platform: "linux" as const }),
+    ],
+    "powershell51",
+  );
+  assert.deepEqual(
+    offered.map((item) => item.id),
+    ["yes"],
+  );
+  assert.equal(Math.max(...windowsFor("day")), 86_400);
+  assert.equal(Math.max(...windowsFor("week")), 604_800);
+  assert.equal(open("waiting"), true);
+  assert.equal(open("expired"), false);
 });

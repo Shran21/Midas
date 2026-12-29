@@ -14,8 +14,8 @@ use std::{
 use midas_protocol::{
     Body, Welcome,
     script::{
-        Cancel, Challenge, Deliver, Ended, Ending, MAX_BODY, MAX_OUTPUT, Output, PIECE, Piece,
-        Prepare, Refusal, Started, parameters_fit,
+        Cancel, Challenge, Deliver, Ended, Ending, MAX_BODY, MAX_OUTPUT, Output, PIECE, Phase,
+        Piece, Prepare, Query, Refusal, Started, parameters_fit,
     },
 };
 use midas_remote_auth::{
@@ -25,7 +25,10 @@ use midas_remote_auth::{
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+pub mod journal;
 pub mod process;
+
+use journal::Journal;
 
 /// Messages waiting for the connection; a script that writes faster waits.
 const QUEUE: usize = 32;
@@ -71,6 +74,7 @@ pub trait Runner: Send + Sync + 'static {
 #[derive(Clone)]
 pub struct Host {
     pub runner: Arc<dyn Runner>,
+    pub journal: Arc<Journal>,
     pub tenant: Uuid,
     pub device: Uuid,
 }
@@ -94,7 +98,7 @@ impl Host {
             .as_slice()
             .try_into()
             .map_err(|_| Error::Invalid)?;
-        Engine::new(self.runner.clone(), connection, key)
+        Engine::new(self.runner.clone(), self.journal.clone(), connection, key)
             .map(Some)
             .ok_or(Error::Invalid)
     }
@@ -126,6 +130,7 @@ enum State {
 /// The script side of one server connection.
 pub struct Engine {
     runner: Arc<dyn Runner>,
+    journal: Arc<Journal>,
     identity: String,
     connection: Connection,
     key: [u8; 32],
@@ -140,7 +145,12 @@ fn id(bytes: &[u8]) -> Option<Uuid> {
 
 impl Engine {
     /// `None` when the account has no usable name; the agent then does not offer scripts.
-    pub fn new(runner: Arc<dyn Runner>, connection: Connection, key: [u8; 32]) -> Option<Self> {
+    pub fn new(
+        runner: Arc<dyn Runner>,
+        journal: Arc<Journal>,
+        connection: Connection,
+        key: [u8; 32],
+    ) -> Option<Self> {
         let identity = runner.identity();
         if !identity_valid(&identity) || !connection.valid() {
             return None;
@@ -148,6 +158,7 @@ impl Engine {
         let (out, waiting) = mpsc::channel(QUEUE);
         Some(Self {
             runner,
+            journal,
             identity,
             connection,
             key,
@@ -168,6 +179,7 @@ impl Engine {
             Body::ScriptPrepare(message) => self.prepare(&message, now),
             Body::ScriptDeliver(message) => self.deliver(message, now),
             Body::ScriptPiece(message) => self.piece(message, now),
+            Body::ScriptQuery(message) => self.query(&message),
             Body::ScriptCancel(message) => {
                 self.cancel(&message);
                 None
@@ -176,7 +188,23 @@ impl Engine {
         }
     }
 
+    /// Silent when the journal cannot be read; the server then asks again later.
+    pub fn query(&self, message: &Query) -> Option<Body> {
+        let run = id(&message.run)?;
+        match self.journal.state(run) {
+            Ok(state) => Some(Body::ScriptState(state)),
+            Err(error) => {
+                tracing::error!(%run, %error, "script journal not readable");
+                None
+            }
+        }
+    }
+
     fn busy(&self, now: Instant) -> bool {
+        // A script of a former connection may still be ending.
+        if self.journal.busy() {
+            return true;
+        }
         match &self.state {
             State::Idle => false,
             State::Prepared { at, .. } | State::Receiving { at, .. } => {
@@ -188,6 +216,12 @@ impl Engine {
 
     pub fn prepare(&mut self, message: &Prepare, now: Instant) -> Option<Body> {
         let run = id(&message.run)?;
+        let known = self.query(&Query {
+            run: message.run.clone(),
+        })?;
+        if !matches!(&known, Body::ScriptState(state) if state.phase() == Phase::Unknown) {
+            return Some(known);
+        }
         let challenge = if self.busy(now) {
             Vec::new()
         } else {
@@ -326,10 +360,10 @@ impl Engine {
             stop: stop.clone(),
             done: done.clone(),
         };
-        let (runner, out) = (self.runner.clone(), self.out.clone());
+        let (runner, journal, out) = (self.runner.clone(), self.journal.clone(), self.out.clone());
         tracing::info!(run = %job.run, language = job.language.as_str(), "script starting");
         std::thread::spawn(move || {
-            let last = execute(&*runner, &job, &stop, &out);
+            let last = execute(&*runner, &journal, &job, &stop, &out);
             done.store(true, Ordering::Release);
             let _ = out.blocking_send(last);
         });
@@ -351,8 +385,24 @@ fn in_time(claims: &Claims, prepared: Instant, now: Instant) -> bool {
 }
 
 /// Runs the job and passes its output on within the limit; returns the closing message.
-fn execute(runner: &dyn Runner, job: &Job, stop: &AtomicBool, out: &mpsc::Sender<Body>) -> Body {
+fn execute(
+    runner: &dyn Runner,
+    journal: &Arc<Journal>,
+    job: &Job,
+    stop: &AtomicBool,
+    out: &mpsc::Sender<Body>,
+) -> Body {
     let run = job.run.as_bytes().to_vec();
+    let entry = match journal.begin(job.run) {
+        Ok(entry) => entry,
+        Err(error) => {
+            tracing::error!(run = %job.run, %error, "script not started: the run could not be written down");
+            return Body::ScriptStarted(Started {
+                run,
+                refusal: Refusal::Failed as i32,
+            });
+        }
+    };
     let sent = std::sync::Mutex::new(0usize);
     let truncated = AtomicBool::new(false);
     let send = |message| {
@@ -387,15 +437,18 @@ fn execute(runner: &dyn Runner, job: &Job, stop: &AtomicBool, out: &mpsc::Sender
     });
     match result {
         Ok(exit) => {
+            let truncated = truncated.into_inner();
+            entry.ended(exit, truncated);
             tracing::info!(run = %job.run, ending = ?exit.ending, code = ?exit.code, "script ended");
             Body::ScriptEnded(Ended {
                 run,
                 ending: exit.ending as i32,
                 exit_code: exit.code,
-                truncated: truncated.into_inner(),
+                truncated,
             })
         }
         Err(refusal) => {
+            entry.refused(refusal);
             tracing::warn!(run = %job.run, ?refusal, "script did not start");
             Body::ScriptStarted(Started {
                 run,

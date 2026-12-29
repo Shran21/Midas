@@ -92,6 +92,17 @@ async fn main() -> Result<(), TransportError> {
                 }
             }
         });
+        let scheduling = enrollment.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(midas_server::script_jobs::TICK);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                if let Err(error) = scheduling.script_tick().await {
+                    tracing::error!(?error, "script scheduling failed");
+                }
+            }
+        });
         tokio::spawn(async move {
             let keepalive = AgentProtocol::default().keepalive;
             let mut tick = tokio::time::interval(keepalive);

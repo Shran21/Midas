@@ -388,11 +388,14 @@ pub async fn serve(
         });
     let scripts = probes.scripts.filter(|_| config.scripts).and_then(|open| {
         let (tenant, device) = crate::enrollment::device_identity(&certificate)?;
-        match open(paths.root.join("scripts")) {
-            Ok(runner) => {
+        let opened = crate::script::journal::Journal::open(paths.root.join("script-runs"))
+            .and_then(|journal| Ok((open(paths.root.join("scripts"))?, journal)));
+        match opened {
+            Ok((runner, journal)) => {
                 tracing::info!(identity = %runner.identity(), "scripts are on");
                 Some(crate::script::Host {
                     runner,
+                    journal: Arc::new(journal),
                     tenant,
                     device,
                 })

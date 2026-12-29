@@ -283,6 +283,14 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             get(script_run).delete(cancel_script_run),
         )
         .route(
+            "/api/tenants/{id}/script-jobs",
+            get(script_jobs).post(create_script_job),
+        )
+        .route(
+            "/api/tenants/{id}/script-jobs/{job}",
+            axum::routing::delete(cancel_script_job),
+        )
+        .route(
             "/api/tenants/{id}/scripts",
             get(scripts)
                 .post(create_script)
@@ -1368,6 +1376,41 @@ async fn cancel_script_run(
         .cancel_script_run(&state.sessions, &context.token, tenant, device, run)
         .await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+async fn script_jobs(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<crate::script_jobs::JobView>>> {
+    Ok(Json(
+        enrollment(&state)?
+            .script_jobs(&state.sessions, &context.token, id)
+            .await?,
+    ))
+}
+
+async fn create_script_job(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<crate::script_jobs::NewJob>,
+) -> Result<(StatusCode, Json<crate::script_jobs::JobView>)> {
+    let view = enrollment(&state)?
+        .create_script_job(&state.sessions, &context.token, id, &body)
+        .await?;
+    Ok((StatusCode::CREATED, Json(view)))
+}
+
+async fn cancel_script_job(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, job)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .cancel_script_job(&state.sessions, &context.token, id, job)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// A full-size script still fits when JSON escapes most of its characters.

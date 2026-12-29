@@ -7,6 +7,8 @@ use prost::Message;
 /// Offered only by an agent whose configuration turns scripts on.
 pub const CAPABILITY: &str = "scripts.run";
 /// Script text per message, well below the message limit.
+/// The agent keeps every run across restarts, never starts one twice and answers queries.
+pub const STATE_CAPABILITY: &str = "scripts.state";
 pub const PIECE: usize = 32 * 1024;
 pub const MAX_BODY: usize = 64 * 1024;
 pub const MAX_PARAMETERS: usize = 32;
@@ -158,6 +160,45 @@ pub fn parameters_fit(parameters: &[Parameter]) -> bool {
             <= MAX_PARAMETER_BYTES
 }
 
+/// Server to agent: what became of this run?
+#[derive(Clone, PartialEq, Message)]
+pub struct Query {
+    #[prost(bytes = "vec", tag = "1")]
+    pub run: Vec<u8>,
+}
+
+/// Agent to server: the answer to a query, or to the announcement of a run it already knows.
+#[derive(Clone, PartialEq, Message)]
+pub struct State {
+    #[prost(bytes = "vec", tag = "1")]
+    pub run: Vec<u8>,
+    #[prost(enumeration = "Phase", tag = "2")]
+    pub phase: i32,
+    /// With `Ended`.
+    #[prost(enumeration = "Ending", tag = "3")]
+    pub ending: i32,
+    #[prost(int32, optional, tag = "4")]
+    pub exit_code: Option<i32>,
+    #[prost(bool, tag = "5")]
+    pub truncated: bool,
+    /// With `Refused`.
+    #[prost(enumeration = "Refusal", tag = "6")]
+    pub refusal: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
+#[repr(i32)]
+pub enum Phase {
+    /// The agent never started this run.
+    Unknown = 0,
+    Running = 1,
+    Ended = 2,
+    /// It started, and its end is not known; it must not be repeated by itself.
+    Interrupted = 3,
+    /// It was accepted but the script did not start.
+    Refused = 4,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,7 +245,16 @@ mod tests {
                 exit_code: Some(-1),
                 truncated: true,
             }),
-            Body::ScriptCancel(Cancel { run }),
+            Body::ScriptCancel(Cancel { run: run.clone() }),
+            Body::ScriptQuery(Query { run: run.clone() }),
+            Body::ScriptState(State {
+                run,
+                phase: Phase::Ended as i32,
+                ending: Ending::TimedOut as i32,
+                exit_code: Some(1),
+                truncated: true,
+                refusal: Refusal::None as i32,
+            }),
         ];
         messages.extend(pieces.into_iter().map(Body::ScriptPiece));
         for message in messages {

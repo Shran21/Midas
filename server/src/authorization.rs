@@ -447,6 +447,37 @@ impl Authorizer {
         self.evaluate(identity, target, &[permission], true).await
     }
 
+    /// The right an operator holds now, for work they scheduled earlier with a fresh passkey.
+    pub(crate) async fn authorize_operator(
+        &self,
+        operator: Uuid,
+        target: Target,
+        permission: Permission,
+    ) -> Result<()> {
+        let device = target.device.ok_or(AccessError::InvalidInput)?;
+        let mut tx = self.tenant_transaction(target.tenant, true).await?;
+        let member: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM midas.tenant_memberships m JOIN midas.operators o ON o.id = m.operator_id WHERE m.tenant_id = $1 AND m.operator_id = $2 AND m.enabled AND o.enabled)")
+            .bind(target.tenant).bind(operator).fetch_one(&mut *tx).await?;
+        let traits = device_traits(&mut tx, target.tenant, Some(device)).await?;
+        let granted = device_grants(
+            &mut tx,
+            target.tenant,
+            operator,
+            &[permission.as_str()],
+            Some(device),
+        )
+        .await?;
+        tx.commit().await?;
+        let eligible = traits
+            .first()
+            .is_some_and(|(_, traits)| traits.eligible(permission));
+        if member && eligible && !granted.is_empty() {
+            Ok(())
+        } else {
+            Err(AccessError::Denied)
+        }
+    }
+
     /// Permissions the operator holds for the whole tenant, ignoring passkey freshness.
     pub(crate) async fn held(
         &self,

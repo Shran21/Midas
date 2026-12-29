@@ -165,6 +165,7 @@ async fn session(
     }
     if settings.scripts.is_some() {
         capabilities.push(midas_protocol::script::CAPABILITY.into());
+        capabilities.push(midas_protocol::script::STATE_CAPABILITY.into());
     }
     let hello = Body::Hello(Hello {
         min_version: settings.supported.min,
@@ -357,7 +358,8 @@ async fn session(
                     message @ (Body::ScriptPrepare(_)
                     | Body::ScriptDeliver(_)
                     | Body::ScriptPiece(_)
-                    | Body::ScriptCancel(_)),
+                    | Body::ScriptCancel(_)
+                    | Body::ScriptQuery(_)),
                 ) => {
                     if let Some(scripts) = &mut scripts
                         && let Some(answer) = scripts.receive(message, Instant::now())

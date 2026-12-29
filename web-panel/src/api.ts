@@ -1,5 +1,7 @@
 import type { Transfer } from "./remote/model";
 import type {
+  JobView,
+  NewJob,
   Runnable,
   RunSummary,
   RunView,
@@ -497,6 +499,19 @@ export const api = {
     request<ScriptView>(`/api/tenants/${tenant}/scripts/${script}/versions`, {
       method: "POST",
       body,
+      csrf,
+    }),
+  scriptJobs: (tenant: string) =>
+    request<JobView[]>(`/api/tenants/${tenant}/script-jobs`),
+  createScriptJob: (tenant: string, body: NewJob, csrf: string) =>
+    request<JobView>(`/api/tenants/${tenant}/script-jobs`, {
+      method: "POST",
+      body,
+      csrf,
+    }),
+  cancelScriptJob: (tenant: string, job: string, csrf: string) =>
+    request<void>(`/api/tenants/${tenant}/script-jobs/${job}`, {
+      method: "DELETE",
       csrf,
     }),
   runnableScripts: (tenant: string, device: string) =>

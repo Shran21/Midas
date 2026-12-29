@@ -11,8 +11,8 @@ use std::{
 use midas_protocol::{
     Body,
     script::{
-        Cancel, Challenge, Deliver, Ending, MAX_OUTPUT, Parameter as Value, Prepare, Refusal,
-        parameters_fit, pieces,
+        Cancel, Challenge, Deliver, Ending, MAX_OUTPUT, Parameter as Value, Prepare, Query,
+        Refusal, parameters_fit, pieces,
     },
 };
 use midas_remote_auth::{
@@ -38,7 +38,7 @@ use crate::{
 type Result<T> = std::result::Result<T, AccessError>;
 
 /// The agent answers an announcement, and later the delivery, within this.
-const ANSWER: Duration = Duration::from_secs(15);
+pub(crate) const ANSWER: Duration = Duration::from_secs(15);
 /// The agent ends a script at its limit by itself; the server gives up this much later.
 const GRACE: Duration = Duration::from_secs(30);
 const FLUSH: Duration = Duration::from_secs(1);
@@ -54,6 +54,7 @@ struct Entry {
     authority: Arc<GrantAuthority>,
     orders: mpsc::Sender<Order>,
     slot: Arc<Semaphore>,
+    tracks: bool,
 }
 
 /// What a run asks of its agent connection.
@@ -63,6 +64,11 @@ pub(crate) enum Order {
         inbound: mpsc::UnboundedSender<Body>,
     },
     Send(Body),
+    /// What became of an earlier run.
+    Ask {
+        run: Uuid,
+        inbound: mpsc::UnboundedSender<Body>,
+    },
 }
 
 /// The script side of one agent connection; dropping it ends the run that uses it.
@@ -81,15 +87,17 @@ struct Current {
     messages: usize,
 }
 
-struct Reserved {
+pub(crate) struct Reserved {
     authority: Arc<GrantAuthority>,
     connection: Uuid,
-    orders: mpsc::Sender<Order>,
+    /// The agent keeps a record of its runs and answers for them later.
+    pub tracks: bool,
+    pub orders: mpsc::Sender<Order>,
     _slot: OwnedSemaphorePermit,
 }
 
 impl Registry {
-    pub fn register(&self, admission: &Admission) -> Result<Registration> {
+    pub fn register(&self, admission: &Admission, tracks: bool) -> Result<Registration> {
         let authority = Arc::new(GrantAuthority::for_agent(admission)?);
         let (orders, waiting) = mpsc::channel(16);
         let connection = admission.connection_id();
@@ -100,6 +108,7 @@ impl Registry {
                 authority: authority.clone(),
                 orders,
                 slot: Arc::new(Semaphore::new(1)),
+                tracks,
             },
         );
         Ok(Registration {
@@ -112,7 +121,7 @@ impl Registry {
     }
 
     /// The device's only connection, for one run at a time.
-    fn reserve(&self, identity: AgentIdentity) -> Result<Reserved> {
+    pub fn reserve(&self, identity: AgentIdentity) -> Result<Reserved> {
         let entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut matching = entries
             .iter()
@@ -124,6 +133,7 @@ impl Registry {
         Ok(Reserved {
             authority: entry.authority.clone(),
             connection: *connection,
+            tracks: entry.tracks,
             orders: entry.orders.clone(),
             _slot: entry
                 .slot
@@ -143,17 +153,27 @@ impl Registration {
         }
     }
 
+    fn attend(&mut self, run: Uuid, inbound: mpsc::UnboundedSender<Body>) {
+        self.current = Some(Current {
+            run: run.as_bytes().to_vec(),
+            inbound,
+            bytes: 0,
+            messages: 0,
+        });
+    }
+
     /// The next message for the agent.
     pub fn order(&mut self, order: Order) -> Option<Body> {
         match order {
             Order::Start { run, inbound } => {
-                self.current = Some(Current {
-                    run: run.as_bytes().to_vec(),
-                    inbound,
-                    bytes: 0,
-                    messages: 0,
-                });
+                self.attend(run, inbound);
                 Some(Body::ScriptPrepare(Prepare {
+                    run: run.as_bytes().to_vec(),
+                }))
+            }
+            Order::Ask { run, inbound } => {
+                self.attend(run, inbound);
+                Some(Body::ScriptQuery(Query {
                     run: run.as_bytes().to_vec(),
                 }))
             }
@@ -172,6 +192,7 @@ impl Registration {
             Body::ScriptStarted(m) => (&m.run, 0),
             Body::ScriptOutput(m) => (&m.run, m.data.len()),
             Body::ScriptEnded(m) => (&m.run, 0),
+            Body::ScriptState(m) => (&m.run, 0),
             _ => return,
         };
         if *run != current.run {
@@ -207,7 +228,7 @@ pub(crate) async fn next(registration: &mut Option<Registration>) -> Option<Orde
 pub(crate) struct Live(Arc<Mutex<HashMap<Uuid, watch::Sender<bool>>>>);
 
 impl Live {
-    fn add(&self, run: Uuid) -> watch::Receiver<bool> {
+    pub fn add(&self, run: Uuid) -> watch::Receiver<bool> {
         let (cancel, cancelled) = watch::channel(false);
         self.0
             .lock()
@@ -228,7 +249,7 @@ impl Live {
             .get(&run)
             .is_some_and(|cancel| cancel.send(true).is_ok())
     }
-    fn remove(&self, run: Uuid) {
+    pub fn remove(&self, run: Uuid) {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -255,6 +276,16 @@ pub struct GivenParameter {
     pub secret: bool,
 }
 
+impl From<&(String, String, bool)> for GivenParameter {
+    fn from((name, value, secret): &(String, String, bool)) -> Self {
+        Self {
+            name: name.clone(),
+            value: (!secret).then(|| value.clone()),
+            secret: *secret,
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct RunSummary {
     pub id: Uuid,
@@ -269,6 +300,10 @@ pub struct RunSummary {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+    /// Set for a scheduled run: its job, when it was due and until when it may wait.
+    pub job_id: Option<Uuid>,
+    pub due_at: Option<i64>,
+    pub expires_at: Option<i64>,
 }
 crate::database::postgres_row!(RunSummary {
     id,
@@ -282,7 +317,10 @@ crate::database::postgres_row!(RunSummary {
     exit_code,
     created_at,
     started_at,
-    finished_at
+    finished_at,
+    job_id,
+    due_at,
+    expires_at
 });
 
 #[derive(Debug, Serialize)]
@@ -310,7 +348,7 @@ pub struct Runnable {
 macro_rules! run_sql {
     ($tail:literal) => {
         concat!(
-            "SELECT r.id, r.script_id, s.name, r.version, o.display_name AS operator, r.identity, r.status, r.reason, r.exit_code, extract(epoch FROM r.created_at)::bigint AS created_at, extract(epoch FROM r.started_at)::bigint AS started_at, extract(epoch FROM r.finished_at)::bigint AS finished_at FROM midas.script_runs r JOIN midas.scripts s ON s.tenant_id = r.tenant_id AND s.id = r.script_id LEFT JOIN midas.operators o ON o.id = r.operator_id ",
+            "SELECT r.id, r.script_id, s.name, r.version, o.display_name AS operator, r.identity, r.status, r.reason, r.exit_code, extract(epoch FROM r.created_at)::bigint AS created_at, extract(epoch FROM r.started_at)::bigint AS started_at, extract(epoch FROM r.finished_at)::bigint AS finished_at, r.job_id, extract(epoch FROM r.due_at)::bigint AS due_at, extract(epoch FROM r.expires_at)::bigint AS expires_at FROM midas.script_runs r JOIN midas.scripts s ON s.tenant_id = r.tenant_id AND s.id = r.script_id LEFT JOIN midas.operators o ON o.id = r.operator_id ",
             $tail
         )
     };
@@ -318,7 +356,7 @@ macro_rules! run_sql {
 
 /// The values of a run: every declared parameter in its order, defaults filled in. Unknown names
 /// and missing required values are refused.
-fn values(
+pub(crate) fn values(
     declared: &[Parameter],
     given: &BTreeMap<String, String>,
 ) -> Result<Vec<(String, String, bool)>> {
@@ -345,18 +383,44 @@ fn values(
 }
 
 /// Everything a run's task needs.
-struct Run {
-    id: Uuid,
-    target: Target,
-    device: Uuid,
-    identity: SessionInfo,
-    language: Language,
-    body: String,
-    values: Vec<(String, String, bool)>,
-    timeout_seconds: u32,
-    script: Uuid,
-    name: String,
-    version: i32,
+pub(crate) struct Run {
+    pub id: Uuid,
+    pub target: Target,
+    pub device: Uuid,
+    pub by: By,
+    pub language: Language,
+    pub body: String,
+    pub values: Vec<(String, String, bool)>,
+    pub timeout_seconds: u32,
+    pub script: Uuid,
+    pub name: String,
+    pub version: i32,
+}
+
+/// Whose right a run rests on.
+pub(crate) enum By {
+    Session(SessionInfo),
+    /// The operator who scheduled it; they need not be signed in any more.
+    Job(Uuid),
+}
+
+impl By {
+    fn operator(&self) -> Uuid {
+        match self {
+            Self::Session(info) => info.operator_id,
+            Self::Job(operator) => *operator,
+        }
+    }
+
+    fn actor(&self) -> Actor {
+        match self {
+            Self::Session(info) => Actor::session(info),
+            Self::Job(operator) => Actor {
+                operator: Some(*operator),
+                session: None,
+            },
+        }
+    }
 }
 
 /// How a run ended, as stored and audited.
@@ -478,7 +542,7 @@ impl Enrollment {
                     id: Uuid::new_v4(),
                     target,
                     device,
-                    identity: identity.clone(),
+                    by: By::Session(identity.clone()),
                     language: Language::parse(&language).ok_or(AccessError::Unavailable)?,
                     body,
                     values,
@@ -499,34 +563,39 @@ impl Enrollment {
                 return Err(error);
             }
         };
-        let kept: Vec<GivenParameter> = run
-            .values
-            .iter()
-            .map(|(name, value, secret)| GivenParameter {
-                name: name.clone(),
-                value: (!secret).then(|| value.clone()),
-                secret: *secret,
-            })
-            .collect();
+        let kept: Vec<GivenParameter> = run.values.iter().map(GivenParameter::from).collect();
         let kept = serde_json::to_string(&kept).map_err(|_| AccessError::InvalidInput)?;
         let mut tx = self.tenant_tx(tenant).await?;
         sqlx::query("INSERT INTO midas.script_runs (tenant_id, id, device_id, script_id, version, operator_id, parameters) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)")
             .bind(tenant).bind(run.id).bind(device).bind(run.script).bind(run.version)
-            .bind(run.identity.operator_id).bind(kept).execute(&mut *tx).await?;
+            .bind(run.by.operator()).bind(kept).execute(&mut *tx).await?;
         audit::append_tenant(
             &mut tx,
             &run.event(Action::ScriptRunRequest, Outcome::Success, "requested"),
         )
         .await?;
         let view = run_view(&mut tx, device, run.id).await?;
-        tx.commit().await?;
-        let mut cancelled = self.script_live.add(run.id);
+        // Known as followed before others can see it.
+        let live = self.script_live.add(run.id);
+        if let Err(error) = tx.commit().await {
+            self.script_live.remove(run.id);
+            return Err(error.into());
+        }
+        self.follow_script(run, reserved, live);
+        Ok(view)
+    }
+
+    pub(crate) fn follow_script(
+        self: &Arc<Self>,
+        run: Run,
+        reserved: Reserved,
+        mut cancelled: watch::Receiver<bool>,
+    ) {
         let enrollment = self.clone();
         tokio::spawn(async move {
             enrollment.follow_run(&run, reserved, &mut cancelled).await;
             enrollment.script_live.remove(run.id);
         });
-        Ok(view)
     }
 
     async fn record_run_refusal(
@@ -567,7 +636,9 @@ impl Enrollment {
         let finish = self
             .execute_run(run, &reserved, cancelled, &mut collected)
             .await;
-        let stored = self.finish_run(run, &collected, &finish).await;
+        let stored = self
+            .finish_run(run, &collected, &finish, reserved.tracks)
+            .await;
         if let Err(error) = stored {
             tracing::error!(run = %run.id, ?error, "script run result not stored");
         }
@@ -593,7 +664,9 @@ impl Enrollment {
             answer = tokio::time::timeout(ANSWER, messages.recv()) => match answer {
                 Ok(Some(Body::ScriptChallenge(challenge))) => challenge,
                 Ok(None) => return lost(),
-                _ => return Finish::new("refused", Some("no_answer")),
+                // It knows this run already; its record settles it.
+                Ok(Some(Body::ScriptState(_))) => return Finish::new("lost", Some("repeated")),
+                _ => return Finish::new("lost", Some("no_answer")),
             },
             () = asked(cancelled) => {
                 self.tell(run, reserved).await;
@@ -601,14 +674,23 @@ impl Enrollment {
             }
         };
         if challenge.challenge.is_empty() {
-            return Finish::new("refused", Some("busy"));
+            // A scheduled run waits again once the agent confirms that it never started.
+            let status = match run.by {
+                By::Session(_) => "refused",
+                By::Job(_) => "lost",
+            };
+            return Finish::new(status, Some("busy"));
         }
         let grant = match self.grant_run(run, reserved, &challenge).await {
             Ok(grant) => grant,
             Err(error) => {
                 self.tell(run, reserved).await;
+                let status = match (&run.by, error) {
+                    (By::Job(_), AccessError::Offline | AccessError::Unavailable) => "lost",
+                    _ => "refused",
+                };
                 return Finish::new(
-                    "refused",
+                    status,
                     Some(match error {
                         AccessError::FreshPasskeyRequired => "fresh_passkey_required",
                         AccessError::Offline => "connection",
@@ -650,12 +732,7 @@ impl Enrollment {
                             }
                         }
                         refusal => {
-                            return Finish::new("refused", Some(match refusal {
-                                Refusal::Expired => "expired",
-                                Refusal::Interpreter => "interpreter",
-                                Refusal::Failed => "not_started",
-                                _ => "grant",
-                            }));
+                            return Finish::new("refused", Some(refusal_reason(refusal)));
                         }
                     },
                     Some(Body::ScriptOutput(part)) if started => {
@@ -695,11 +772,7 @@ impl Enrollment {
                 }
                 () = tokio::time::sleep_until(limit.into()) => {
                     self.tell(run, reserved).await;
-                    return if started {
-                        Finish::new("lost", Some("no_answer"))
-                    } else {
-                        Finish::new("refused", Some("no_answer"))
-                    };
+                    return Finish::new("lost", Some("no_answer"));
                 }
             }
         }
@@ -720,9 +793,18 @@ impl Enrollment {
         reserved: &Reserved,
         challenge: &Challenge,
     ) -> Result<Vec<u8>> {
-        self.authorizer
-            .authorize_identity(&run.identity, run.target, Permission::ScriptExecute)
-            .await?;
+        match &run.by {
+            By::Session(identity) => {
+                self.authorizer
+                    .authorize_identity(identity, run.target, Permission::ScriptExecute)
+                    .await?;
+            }
+            By::Job(operator) => {
+                self.authorizer
+                    .authorize_operator(*operator, run.target, Permission::ScriptExecute)
+                    .await?;
+            }
+        }
         if !identity_valid(&challenge.identity) {
             return Err(AccessError::InvalidInput);
         }
@@ -742,7 +824,7 @@ impl Enrollment {
             id: Uuid::new_v4(),
             challenge: nonce,
             run: run.id,
-            operator: run.identity.operator_id,
+            operator: run.by.operator(),
             connection: Connection {
                 tenant: run.target.tenant,
                 device: run.device,
@@ -792,11 +874,19 @@ impl Enrollment {
         Ok(())
     }
 
-    async fn finish_run(&self, run: &Run, collected: &Collected, finish: &Finish) -> Result<()> {
+    /// `tracks`: the agent can still tell how a lost run ended.
+    async fn finish_run(
+        &self,
+        run: &Run,
+        collected: &Collected,
+        finish: &Finish,
+        tracks: bool,
+    ) -> Result<()> {
         let mut tx = self.tenant_tx(run.target.tenant).await?;
-        sqlx::query("UPDATE midas.script_runs SET status = $2, reason = $3, exit_code = $4, truncated = $5, output = $6, errors = $7, finished_at = clock_timestamp() WHERE id = $1")
+        sqlx::query("UPDATE midas.script_runs SET status = $2, reason = $3, exit_code = $4, truncated = $5, output = $6, errors = $7, settled = $8, finished_at = clock_timestamp() WHERE id = $1")
             .bind(run.id).bind(finish.status).bind(finish.reason).bind(finish.code)
             .bind(finish.truncated).bind(text(&collected.output)).bind(text(&collected.errors))
+            .bind(finish.status != "lost" || !tracks)
             .execute(&mut *tx).await?;
         let outcome = match (finish.status, finish.code) {
             ("exited", Some(0)) | ("cancelled", _) => Outcome::Success,
@@ -816,7 +906,7 @@ impl Enrollment {
     }
 
     /// A run this server no longer follows, for example after a restart, counts as lost.
-    async fn settle_runs(&self, tenant: Uuid, device: Uuid) -> Result<()> {
+    pub(crate) async fn settle_runs(&self, tenant: Uuid, device: Uuid) -> Result<()> {
         let mut tx = self.tenant_tx(tenant).await?;
         let open: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM midas.script_runs WHERE device_id = $1 AND status IN ('pending', 'running')")
             .bind(device).fetch_all(&mut *tx).await?;
@@ -824,7 +914,7 @@ impl Enrollment {
             .into_iter()
             .filter(|id| !self.script_live.contains(*id))
         {
-            sqlx::query("UPDATE midas.script_runs SET status = 'lost', reason = 'server', finished_at = clock_timestamp() WHERE id = $1 AND status IN ('pending', 'running')")
+            sqlx::query("UPDATE midas.script_runs SET status = 'lost', reason = 'server', settled = false, finished_at = clock_timestamp() WHERE id = $1 AND status IN ('pending', 'running')")
                 .bind(id).execute(&mut *tx).await?;
         }
         tx.commit().await?;
@@ -881,7 +971,7 @@ impl Enrollment {
         let mut tx = self.tenant_tx(tenant).await?;
         run_view(&mut tx, device, run).await?;
         tx.commit().await?;
-        if !self.script_live.cancel(run) {
+        if !self.cancel_waiting(tenant, run).await? && !self.script_live.cancel(run) {
             return Err(AccessError::Conflict);
         }
         Ok(())
@@ -894,7 +984,16 @@ async fn asked(cancelled: &mut watch::Receiver<bool>) {
     }
 }
 
-fn wire(values: &[(String, String, bool)]) -> Vec<Value> {
+pub(crate) fn refusal_reason(refusal: Refusal) -> &'static str {
+    match refusal {
+        Refusal::Expired => "expired",
+        Refusal::Interpreter => "interpreter",
+        Refusal::Failed => "not_started",
+        Refusal::Grant | Refusal::None => "grant",
+    }
+}
+
+pub(crate) fn wire(values: &[(String, String, bool)]) -> Vec<Value> {
     values
         .iter()
         .map(|(name, value, _)| Value {
@@ -906,7 +1005,7 @@ fn wire(values: &[(String, String, bool)]) -> Vec<Value> {
 
 impl Run {
     /// Names what runs and with which parameters; a secret value and the output are left out.
-    fn event(&self, action: Action, outcome: Outcome, result: &str) -> Event {
+    pub(crate) fn event(&self, action: Action, outcome: Outcome, result: &str) -> Event {
         let parameters: serde_json::Map<String, serde_json::Value> = self
             .values
             .iter()
@@ -919,7 +1018,7 @@ impl Run {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
-        let mut event = Event::new(action, outcome, Actor::session(&self.identity))
+        let mut event = Event::new(action, outcome, self.by.actor())
             .detail("run_id", self.id.to_string())
             .detail("script_id", self.script.to_string())
             .detail("name", self.name.as_str())

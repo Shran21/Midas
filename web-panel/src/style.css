@@ -3558,6 +3558,26 @@ h1[tabindex="-1"]:focus {
 .remote-viewer-profile .button[aria-pressed="true"] {
   border-color: var(--accent);
 }
+.scripts-page {
+  display: grid;
+  gap: 18px;
+}
+.scripts-list .count-badge {
+  justify-self: start;
+}
+.scripts-devices {
+  padding-left: 18px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.scripts-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+  max-height: 16rem;
+  overflow: auto;
+}
 .scripts-panel {
   display: grid;
   gap: 16px;
@@ -3643,6 +3663,12 @@ h1[tabindex="-1"]:focus {
   gap: 6px;
   align-items: center;
 }
+.scripts-body,
+.scripts-output {
+  width: 100%;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.85rem;
+}
 .scripts-editor .scripts-body {
   padding: 10px;
   border: 1px solid var(--border);
@@ -3650,12 +3676,6 @@ h1[tabindex="-1"]:focus {
   background: transparent;
   color: inherit;
   resize: vertical;
-}
-.scripts-body,
-.scripts-output {
-  width: 100%;
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 0.85rem;
 }
 .scripts-output {
   max-height: 24rem;

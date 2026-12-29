@@ -23,6 +23,7 @@ pub mod policy;
 pub mod remote_grants;
 pub mod remote_requests;
 pub mod remote_sessions;
+pub mod script_jobs;
 pub mod script_runs;
 pub mod scripts;
 pub mod transport;
