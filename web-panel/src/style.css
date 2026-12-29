@@ -3558,6 +3558,9 @@ h1[tabindex="-1"]:focus {
 .remote-viewer-profile .button[aria-pressed="true"] {
   border-color: var(--accent);
 }
+.maintenance-form {
+  flex-basis: 100%;
+}
 .scripts-page {
   display: grid;
   gap: 18px;

@@ -23,6 +23,7 @@ import { DevicesView } from "./devices/DevicesView";
 import { DiscoveryView } from "./devices/DiscoveryView";
 import { Icon, type IconName } from "./Icon";
 import { type Copy, type Language, translations } from "./i18n";
+import { MaintenanceWindows } from "./maintenance/MaintenanceWindows";
 import { permissionNames } from "./permissions";
 import { type Preferences, remember, stored } from "./preferences";
 import { errorText, PreferenceControls } from "./SignIn";
@@ -49,7 +50,12 @@ const requirements: Record<Section, string[]> = {
   devices: ["device.read"],
   discovery: ["device.enroll", "directory.discover"],
   alerts: ["monitor.read"],
-  automation: ["script.execute", "script.manage", "updates.manage"],
+  automation: [
+    "script.execute",
+    "script.manage",
+    "updates.manage",
+    "policy.manage",
+  ],
   access: ["access.manage"],
   audit: ["audit.read"],
   customers: [],
@@ -542,22 +548,26 @@ export function Shell({
     section === "automation" &&
     tenantId &&
     context.state === "ready" &&
-    ["script.manage", "script.execute"].some((permission) =>
+    ["script.manage", "script.execute", "policy.manage"].some((permission) =>
       context.value.tenant_wide.includes(permission),
     )
   ) {
     content = (
       <div className="scripts-page">
-        <ScriptLibrary
-          key={tenantId}
-          tenant={tenantId}
-          manage={context.value.tenant_wide.includes("script.manage")}
-          t={t}
-          language={language}
-          changes={changes}
-          fail={fail}
-          confirmIdentity={confirmIdentity}
-        />
+        {["script.manage", "script.execute"].some((permission) =>
+          context.value.tenant_wide.includes(permission),
+        ) && (
+          <ScriptLibrary
+            key={tenantId}
+            tenant={tenantId}
+            manage={context.value.tenant_wide.includes("script.manage")}
+            t={t}
+            language={language}
+            changes={changes}
+            fail={fail}
+            confirmIdentity={confirmIdentity}
+          />
+        )}
         {context.value.tenant_wide.includes("script.execute") && (
           <ScriptJobs
             key={`jobs-${tenantId}`}
@@ -565,6 +575,17 @@ export function Shell({
             t={t}
             language={language}
             csrf={signedIn.csrf_token}
+            changes={changes}
+            fail={fail}
+            confirmIdentity={confirmIdentity}
+          />
+        )}
+        {context.value.tenant_wide.includes("policy.manage") && (
+          <MaintenanceWindows
+            key={`maintenance-${tenantId}`}
+            tenant={tenantId}
+            t={t}
+            language={language}
             changes={changes}
             fail={fail}
             confirmIdentity={confirmIdentity}

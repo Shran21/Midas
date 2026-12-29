@@ -1,3 +1,9 @@
+import type {
+  DeviceMaintenance,
+  Level,
+  WindowScope,
+  WindowSpec,
+} from "./maintenance/model";
 import type { Transfer } from "./remote/model";
 import type {
   JobView,
@@ -501,6 +507,31 @@ export const api = {
       body,
       csrf,
     }),
+  maintenanceWindows: (tenant: string) =>
+    request<WindowScope[]>(`/api/tenants/${tenant}/maintenance-windows`),
+  setMaintenanceWindow: (
+    tenant: string,
+    level: Level,
+    scope: string,
+    body: WindowSpec,
+    csrf: string,
+  ) =>
+    request<void>(
+      `/api/tenants/${tenant}/maintenance-windows/${level}/${scope}`,
+      { method: "PUT", body, csrf },
+    ),
+  clearMaintenanceWindow: (
+    tenant: string,
+    level: Level,
+    scope: string,
+    csrf: string,
+  ) =>
+    request<void>(
+      `/api/tenants/${tenant}/maintenance-windows/${level}/${scope}`,
+      { method: "DELETE", csrf },
+    ),
+  deviceMaintenance: (tenant: string, device: string) =>
+    request<DeviceMaintenance>(`${devicePath(tenant, device)}/maintenance`),
   scriptJobs: (tenant: string) =>
     request<JobView[]>(`/api/tenants/${tenant}/script-jobs`),
   createScriptJob: (tenant: string, body: NewJob, csrf: string) =>

@@ -6,7 +6,7 @@
 
 2026. december 29. · MIDAS-061, MIDAS-062 · SEC-03, SEC-01, SERVER-01, UI-05, PERF-03
 
-A kezelő a könyvtárban tárolt szkriptet egy online gépen azonnal lefuttathatja, és visszakapja a kimenetet meg a kilépési kódot. Ütemezve több gépre, ismétlődve és offline gépre várakozva is futtathat. A karbantartási ablakok a MIDAS-063 részei.
+A kezelő a könyvtárban tárolt szkriptet egy online gépen azonnal lefuttathatja, és visszakapja a kimenetet meg a kilépési kódot. Ütemezve több gépre, ismétlődve és offline gépre várakozva is futtathat. Az ütemezett futás betartja a gép [karbantartási ablakát](karbantartas.md).
 
 ### Könyvtár
 
@@ -99,7 +99,7 @@ Az agent motorjának tesztjei a módosított, lejárt, ismételt és idegen fela
 
 December 29, 2026 · MIDAS-061, MIDAS-062 · SEC-03, SEC-01, SERVER-01, UI-05, PERF-03
 
-An operator can run a script from the library on one online device at once, and gets back its output and exit code. Scheduled scripts can also run on several devices, repeatedly, and wait for an offline device. Maintenance windows belong to MIDAS-063.
+An operator can run a script from the library on one online device at once, and gets back its output and exit code. Scheduled scripts can also run on several devices, repeatedly, and wait for an offline device. Scheduled runs obey the device's [maintenance window](karbantartas.md#english).
 
 ### Library
 

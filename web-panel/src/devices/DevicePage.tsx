@@ -16,6 +16,7 @@ import {
 } from "../api";
 import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
+import { DeviceWindow } from "../maintenance/DeviceWindow";
 import { SessionPicker } from "../remote/SessionPicker";
 import { errorText } from "../SignIn";
 import { DeviceScripts } from "../scripts/DeviceScripts";
@@ -273,7 +274,12 @@ export function DevicePage(props: Props) {
             unavailable={!!live.error}
           />
         )}
-        {tab === "scripts" && <DeviceScripts {...props} device={device} />}
+        {tab === "scripts" && (
+          <div className="scripts-page">
+            <DeviceScripts {...props} device={device} />
+            <DeviceWindow {...props} device={device.id} />
+          </div>
+        )}
       </div>
       {menu && (
         <DeviceMenu

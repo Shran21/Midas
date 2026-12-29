@@ -84,6 +84,14 @@ const hu = {
   started: "Indítás",
   hidden: "titkos",
   close: "Bezárás",
+  waits: {
+    offline: "a gép nem érhető el",
+    busy: "a gépen másik szkript fut",
+    support: "távsegítés zajlik a gépen",
+    window: "a karbantartási ablakra",
+    window_short: "a szkript időkorlátja hosszabb a karbantartási ablaknál",
+    no_window: "a szervernek nincs karbantartási ablaka",
+  } as Record<string, string>,
   jobs: "Ütemezett szkriptek",
   jobsHint:
     "A futás megvárja, amíg a gép elérhető és szabad. Ha a megadott ideig nem az, lejár.",
@@ -129,12 +137,14 @@ const hu = {
     lost: "megszakadt",
     expired: "lejárt",
   },
-  status: (run: Pick<RunSummary, "status" | "reason" | "exit_code">) => {
+  status: (
+    run: Pick<RunSummary, "status" | "reason" | "exit_code">,
+  ): string => {
     switch (run.status) {
       case "waiting":
-        return "Várakozik a gépre";
+        return `Várakozik: ${hu.waits[run.reason ?? ""] ?? "a gépre"}`;
       case "expired":
-        return "Lejárt: a gép nem volt időben elérhető és szabad";
+        return `Lejárt, mert várakozott: ${hu.waits[run.reason ?? ""] ?? "a gépre"}`;
       case "pending":
         return "Előkészítés";
       case "running":
@@ -250,6 +260,15 @@ const en: {
   started: "Started",
   hidden: "secret",
   close: "Close",
+  waits: {
+    offline: "the device is not reachable",
+    busy: "another script runs on the device",
+    support: "remote support is in progress on the device",
+    window: "for the maintenance window",
+    window_short:
+      "the script's time limit is longer than the maintenance window",
+    no_window: "the server has no maintenance window",
+  },
   jobs: "Scheduled scripts",
   jobsHint:
     "A run waits until the device is reachable and free. If that does not happen in the given time, it expires.",
@@ -301,9 +320,9 @@ const en: {
   status: (run) => {
     switch (run.status) {
       case "waiting":
-        return "Waiting for the device";
+        return `Waiting: ${en.waits[run.reason ?? ""] ?? "for the device"}`;
       case "expired":
-        return "Expired: the device was not reachable and free in time";
+        return `Expired while waiting: ${en.waits[run.reason ?? ""] ?? "for the device"}`;
       case "pending":
         return "Preparing";
       case "running":

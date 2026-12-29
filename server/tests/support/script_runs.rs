@@ -393,6 +393,8 @@ pub async fn scheduled(
         StatusCode::NOT_FOUND
     );
 
+    maintenance(ctx, admin, &job(&echoing), &tick).await;
+
     // The device is away: the run waits, once, however often the scheduler looks.
     let before = ran();
     let (status, first) = send("POST", &jobs, Some(job(&echoing))).await;
@@ -400,7 +402,10 @@ pub async fn scheduled(
     tick().await;
     tick().await;
     let run = run_of(&first).await;
-    assert_eq!(run["status"], "waiting");
+    assert_eq!(
+        (&run["status"], &run["reason"]),
+        (&json!("waiting"), &json!("offline"))
+    );
     let (_, second) = send("POST", &jobs, Some(job(&echoing))).await;
     let (_, third) = send("POST", &jobs, Some(job(&echoing))).await;
     tick().await;
@@ -487,4 +492,147 @@ pub async fn scheduled(
         (&json!(true), &Value::Null)
     );
     assert_eq!(shown["devices"][0]["status"], "expired");
+}
+
+/// Scheduled work keeps to the device's window; a server without one waits. Leaves the customer
+/// with a window that is always open.
+async fn maintenance(
+    ctx: &Context<'_>,
+    admin: &mut PgConnection,
+    job: &Value,
+    tick: &impl AsyncFn(),
+) {
+    let base = format!("/api/tenants/{}", ctx.tenant);
+    let windows = format!("{base}/maintenance-windows");
+    let device = format!("{base}/devices/{}", ctx.device);
+    let tenant = format!("{windows}/tenant/{}", ctx.tenant);
+    let send = async |method: &str, path: &str, body: Option<Value>| {
+        let (status, value, _) = call(ctx.app, method, path, Some(ctx.manager), body, &[]).await;
+        (status, value)
+    };
+    let kind: String = sqlx::query_scalar("SELECT kind FROM midas.devices WHERE id = $1")
+        .bind(ctx.device)
+        .fetch_one(&mut *admin)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE midas.devices SET kind = 'server' WHERE id = $1")
+        .bind(ctx.device)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    let (_, created) = send("POST", &format!("{base}/script-jobs"), Some(job.clone())).await;
+    let reason = async || {
+        tick().await;
+        let (_, runs) = send("GET", &format!("{device}/script-runs"), None).await;
+        let run = runs
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|run| run["job_id"] == created["id"])
+            .unwrap()
+            .clone();
+        assert_eq!(run["status"], "waiting");
+        run["reason"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(reason().await, "no_window");
+    let (_, view) = send("GET", &format!("{device}/maintenance"), None).await;
+    assert_eq!(view, json!({ "required": true, "window": null }));
+
+    // Closed now: it opens two days from today.
+    let today: i32 = sqlx::query_scalar(
+        "SELECT extract(isodow FROM clock_timestamp() AT TIME ZONE 'UTC')::integer - 1",
+    )
+    .fetch_one(&mut *admin)
+    .await
+    .unwrap();
+    let spec = |days: i32, start: i32, minutes: i32| {
+        json!({
+            "days": days, "start_minute": start, "duration_minutes": minutes, "zone": "UTC",
+        })
+    };
+    for invalid in [spec(0, 0, 60), spec(1, 1440, 60), spec(1, 0, 10)] {
+        assert_eq!(
+            send("PUT", &tenant, Some(invalid)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let foreign = format!("{windows}/group/{}", uuid::Uuid::new_v4());
+    assert_eq!(
+        send("PUT", &foreign, Some(spec(1, 0, 60))).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let closed = spec(1 << ((today + 2) % 7), 720, 60);
+    assert_eq!(
+        send("PUT", &tenant, Some(closed)).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(reason().await, "window");
+    let (_, view) = send("GET", &format!("{device}/maintenance"), None).await;
+    let window = &view["window"];
+    assert_eq!(
+        (&window["level"], &window["open"]),
+        (&json!("tenant"), &json!(false))
+    );
+    assert_eq!(
+        window["closes_at"].as_i64().unwrap() - window["opens_at"].as_i64().unwrap(),
+        3600
+    );
+
+    // A group's window replaces the customer's as a whole; without it the customer's returns.
+    let group = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO midas.device_groups (tenant_id, id, name) VALUES ($1, $2, 'Ablak')")
+        .bind(ctx.tenant)
+        .bind(group)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO midas.device_group_members (tenant_id, group_id, device_id) VALUES ($1, $2, $3)")
+        .bind(ctx.tenant).bind(group).bind(ctx.device).execute(&mut *admin).await.unwrap();
+    let grouped = format!("{windows}/group/{group}");
+    assert_eq!(
+        send("PUT", &grouped, Some(spec(127, 0, 1440))).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(reason().await, "offline", "open, but the device is away");
+    let (_, scopes) = send("GET", &windows, None).await;
+    assert!(
+        scopes
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|scope| scope["name"] == "Ablak" && scope["duration_minutes"] == 1440)
+    );
+    assert_eq!(
+        send("DELETE", &grouped, None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send("DELETE", &grouped, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(reason().await, "window");
+    for sql in [
+        "DELETE FROM midas.device_group_members WHERE tenant_id = $1 AND group_id = $2",
+        "DELETE FROM midas.device_groups WHERE tenant_id = $1 AND id = $2",
+    ] {
+        sqlx::query(sql)
+            .bind(ctx.tenant)
+            .bind(group)
+            .execute(&mut *admin)
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(
+        send("PUT", &tenant, Some(spec(127, 0, 1440))).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let one = format!("{base}/script-jobs/{}", created["id"].as_str().unwrap());
+    assert_eq!(send("DELETE", &one, None).await.0, StatusCode::NO_CONTENT);
+    sqlx::query("UPDATE midas.devices SET kind = $2 WHERE id = $1")
+        .bind(ctx.device)
+        .bind(kind)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
 }

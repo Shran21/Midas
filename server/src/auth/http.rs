@@ -258,6 +258,18 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             "/api/tenants/{id}/devices/{device}/policy",
             get(device_policy),
         )
+        .route(
+            "/api/tenants/{id}/devices/{device}/maintenance",
+            get(device_maintenance),
+        )
+        .route(
+            "/api/tenants/{id}/maintenance-windows",
+            get(maintenance_windows),
+        )
+        .route(
+            "/api/tenants/{id}/maintenance-windows/{level}/{scope}",
+            axum::routing::put(set_maintenance_window).delete(clear_maintenance_window),
+        )
         .route("/api/tenants/{id}/policies", get(policies))
         .route(
             "/api/tenants/{id}/policies/{level}/{scope}/{key}",
@@ -1185,6 +1197,56 @@ async fn device_policy(
             .device_policy(&state.sessions, &context.token, id, device)
             .await?,
     ))
+}
+
+async fn device_maintenance(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, device)): Path<(Uuid, Uuid)>,
+) -> Result<Json<crate::maintenance::DeviceMaintenance>> {
+    Ok(Json(
+        enrollment(&state)?
+            .device_maintenance(&state.sessions, &context.token, id, device)
+            .await?,
+    ))
+}
+
+async fn maintenance_windows(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<crate::maintenance::Scope>>> {
+    Ok(Json(
+        enrollment(&state)?
+            .maintenance_windows(&state.sessions, &context.token, id)
+            .await?,
+    ))
+}
+
+async fn set_maintenance_window(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, level, scope)): Path<(Uuid, crate::policy::Level, Uuid)>,
+    Json(body): Json<crate::maintenance::WindowSpec>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .set_maintenance_window(&state.sessions, &context.token, id, (level, scope), &body)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn clear_maintenance_window(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, level, scope)): Path<(Uuid, crate::policy::Level, Uuid)>,
+) -> Result<StatusCode> {
+    if !enrollment(&state)?
+        .clear_maintenance_window(&state.sessions, &context.token, id, (level, scope))
+        .await?
+    {
+        return Err(Failure(StatusCode::NOT_FOUND, "not_found"));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn policies(

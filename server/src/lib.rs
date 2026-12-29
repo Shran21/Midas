@@ -18,6 +18,7 @@ pub mod discovery;
 pub mod enrollment;
 pub mod health;
 pub mod inventory;
+pub mod maintenance;
 pub mod metrics;
 pub mod policy;
 pub mod remote_grants;

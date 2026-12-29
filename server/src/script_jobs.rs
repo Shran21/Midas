@@ -3,7 +3,11 @@
 //! A run whose end was not heard is settled with the agent's own record: it waits again only when
 //! the agent says that it never started.
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use midas_protocol::{
     Body,
@@ -20,6 +24,7 @@ use crate::{
     authorization::{AccessError, Permission, Target},
     database::driver as sqlx,
     enrollment::{AgentIdentity, Enrollment},
+    maintenance,
     script_runs::{ANSWER, By, GivenParameter, Order, Reserved, Run, refusal_reason, values, wire},
     scripts::Parameter,
 };
@@ -32,6 +37,17 @@ const MAX_DEVICES: usize = 200;
 /// Active jobs of one customer.
 const MAX_JOBS: i64 = 200;
 const LISTED: i64 = 100;
+/// Waiting runs one round looks at; the oldest come first.
+const ROUND: i64 = 1000;
+/// Why a run still waits, as its `reason`.
+const WAITS: [&str; 6] = [
+    "offline",
+    "busy",
+    "support",
+    "window",
+    "window_short",
+    "no_window",
+];
 /// A job starts within a year.
 const HORIZON: i64 = 366 * 86_400;
 
@@ -159,20 +175,31 @@ struct RunName {
     script: Uuid,
     version: i32,
     operator: Option<Uuid>,
+    reason: Option<String>,
+}
+
+impl RunName {
+    /// What kept an expired run from starting.
+    fn waited_for(&self) -> Option<&'static str> {
+        WAITS
+            .into_iter()
+            .find(|reason| Some(*reason) == self.reason.as_deref())
+    }
 }
 crate::database::postgres_row!(RunName {
     id,
     device,
     script,
     version,
-    operator
+    operator,
+    reason
 });
 
 macro_rules! returning {
     ($update:literal) => {
         concat!(
             $update,
-            " RETURNING id, device_id AS device, script_id AS script, version, operator_id AS operator"
+            " RETURNING id, device_id AS device, script_id AS script, version, operator_id AS operator, reason"
         )
     };
 }
@@ -290,8 +317,11 @@ impl Enrollment {
         }
         let kept: Vec<GivenParameter> = values.iter().map(GivenParameter::from).collect();
         let kept = serde_json::to_string(&kept).map_err(|_| AccessError::InvalidInput)?;
-        let (zone, now): (bool, i64) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1), floor(extract(epoch FROM clock_timestamp()))::bigint")
-            .bind(&new.zone).fetch_one(&mut *tx).await?;
+        let zone = maintenance::zone_known(&mut tx, &new.zone).await?;
+        let now: i64 =
+            sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
+                .fetch_one(&mut *tx)
+                .await?;
         let starts = new.starts_at.unwrap_or(now);
         if !zone || !(now - 300..=now + HORIZON).contains(&starts) {
             return Err(AccessError::InvalidInput);
@@ -388,7 +418,7 @@ impl Enrollment {
         if changed == 0 {
             return Err(AccessError::Conflict);
         }
-        let waiting: Vec<RunName> = sqlx::query_as(returning!("UPDATE midas.script_runs SET status = 'cancelled', finished_at = clock_timestamp() WHERE job_id = $1 AND status = 'waiting'"))
+        let waiting: Vec<RunName> = sqlx::query_as(returning!("UPDATE midas.script_runs SET status = 'cancelled', reason = NULL, finished_at = clock_timestamp() WHERE job_id = $1 AND status = 'waiting'"))
             .bind(job).fetch_all(&mut *tx).await?;
         for run in &waiting {
             record_end(&mut tx, tenant, run, &Settled::new("cancelled", None)).await?;
@@ -432,7 +462,13 @@ impl Enrollment {
         let expired: Vec<RunName> = sqlx::query_as(returning!("UPDATE midas.script_runs SET status = 'expired', finished_at = clock_timestamp() WHERE status = 'waiting' AND expires_at <= clock_timestamp()"))
             .fetch_all(&mut *tx).await?;
         for run in &expired {
-            record_end(&mut tx, tenant, run, &Settled::new("expired", None)).await?;
+            record_end(
+                &mut tx,
+                tenant,
+                run,
+                &Settled::new("expired", run.waited_for()),
+            )
+            .await?;
         }
         let open: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT device_id FROM midas.script_runs WHERE status IN ('pending', 'running')")
             .fetch_all(&mut *tx).await?;
@@ -444,8 +480,8 @@ impl Enrollment {
         // The agent's record is asked only while it surely still has it.
         let lost: Vec<(Uuid, Uuid)> = sqlx::query_as("SELECT DISTINCT ON (device_id) device_id, id FROM midas.script_runs WHERE status = 'lost' AND NOT settled AND created_at > clock_timestamp() - interval '30 days' ORDER BY device_id, created_at")
             .fetch_all(&mut *tx).await?;
-        let waiting: Vec<WaitingRow> = sqlx::query_as("SELECT DISTINCT ON (r.device_id) r.id, r.device_id AS device, r.script_id AS script, r.version, j.operator_id AS operator, s.name, s.archived, v.language, v.body, v.timeout_seconds AS timeout, r.parameters::text AS parameters FROM midas.script_runs r JOIN midas.script_jobs j ON j.tenant_id = r.tenant_id AND j.id = r.job_id JOIN midas.scripts s ON s.tenant_id = r.tenant_id AND s.id = r.script_id JOIN midas.script_versions v ON v.tenant_id = r.tenant_id AND v.script_id = r.script_id AND v.version = r.version WHERE r.status = 'waiting' ORDER BY r.device_id, r.due_at, r.created_at")
-            .fetch_all(&mut *tx).await?;
+        let waiting: Vec<WaitingRow> = sqlx::query_as("SELECT r.id, r.device_id AS device, r.script_id AS script, r.version, j.operator_id AS operator, s.name, s.archived, v.language, v.body, v.timeout_seconds AS timeout, r.parameters::text AS parameters FROM midas.script_runs r JOIN midas.script_jobs j ON j.tenant_id = r.tenant_id AND j.id = r.job_id JOIN midas.scripts s ON s.tenant_id = r.tenant_id AND s.id = r.script_id JOIN midas.script_versions v ON v.tenant_id = r.tenant_id AND v.script_id = r.script_id AND v.version = r.version WHERE r.status = 'waiting' ORDER BY r.due_at, r.created_at, r.id LIMIT $1")
+            .bind(ROUND).fetch_all(&mut *tx).await?;
         tx.commit().await?;
         for (device, run) in &lost {
             let identity = AgentIdentity {
@@ -462,20 +498,60 @@ impl Enrollment {
                 });
             }
         }
+        let mut started = HashSet::new();
         for row in waiting {
-            let identity = AgentIdentity {
-                tenant,
-                device: row.device,
-            };
-            // Background work leaves the device alone during remote support.
-            if self.remote_grants.busy(identity) {
+            if started.contains(&row.device) {
                 continue;
             }
-            if let Some(reserved) = self.reserve_tracking(identity) {
-                self.launch(tenant, row, reserved).await?;
+            let (run, device) = (row.id, row.device);
+            match self.may_launch(tenant, &row).await? {
+                Ok(reserved) => {
+                    started.insert(device);
+                    self.launch(tenant, row, reserved).await?;
+                }
+                // The operator sees what the run waits for.
+                Err(reason) => {
+                    let mut tx = self.tenant_tx(tenant).await?;
+                    sqlx::query("UPDATE midas.script_runs SET reason = $2 WHERE id = $1 AND status = 'waiting' AND reason IS DISTINCT FROM $2")
+                        .bind(run).bind(reason).execute(&mut *tx).await?;
+                    tx.commit().await?;
+                }
             }
         }
         Ok(())
+    }
+
+    /// The device's connection when the run may start on it now, else what it waits for.
+    async fn may_launch(
+        &self,
+        tenant: Uuid,
+        row: &WaitingRow,
+    ) -> Result<std::result::Result<Reserved, &'static str>> {
+        let mut tx = self.tenant_tx(tenant).await?;
+        let maintenance = maintenance::of_device(&mut tx, row.device)
+            .await?
+            .ok_or(AccessError::Unavailable)?;
+        let now: i64 =
+            sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
+                .fetch_one(&mut *tx)
+                .await?;
+        tx.commit().await?;
+        if let Some(reason) = maintenance.blocks(row.timeout.into(), now) {
+            return Ok(Err(reason));
+        }
+        let identity = AgentIdentity {
+            tenant,
+            device: row.device,
+        };
+        // Background work leaves the device alone during remote support.
+        if self.remote_grants.busy(identity) {
+            return Ok(Err("support"));
+        }
+        Ok(match self.script_agents.reserve(identity) {
+            Ok(reserved) if reserved.tracks => Ok(reserved),
+            Err(AccessError::Conflict) => Err("busy"),
+            _ => Err("offline"),
+        })
     }
 
     /// The device's connection when it is free and its agent keeps a record of its runs.
@@ -533,7 +609,7 @@ impl Enrollment {
             return Ok(());
         }
         // Only one claim succeeds, and none after a cancellation or the expiry.
-        let claimed = sqlx::query("UPDATE midas.script_runs SET status = 'pending' WHERE id = $1 AND status = 'waiting' AND expires_at > clock_timestamp()")
+        let claimed = sqlx::query("UPDATE midas.script_runs SET status = 'pending', reason = NULL WHERE id = $1 AND status = 'waiting' AND expires_at > clock_timestamp()")
             .bind(run.id).execute(&mut *tx).await?.rows_affected();
         if claimed == 0 {
             return Ok(());
@@ -592,7 +668,7 @@ impl Enrollment {
     /// Takes back a run that still waits for its device.
     pub(crate) async fn cancel_waiting(&self, tenant: Uuid, run: Uuid) -> Result<bool> {
         let mut tx = self.tenant_tx(tenant).await?;
-        let cancelled: Vec<RunName> = sqlx::query_as(returning!("UPDATE midas.script_runs SET status = 'cancelled', finished_at = clock_timestamp() WHERE id = $1 AND status = 'waiting'"))
+        let cancelled: Vec<RunName> = sqlx::query_as(returning!("UPDATE midas.script_runs SET status = 'cancelled', reason = NULL, finished_at = clock_timestamp() WHERE id = $1 AND status = 'waiting'"))
             .bind(run).fetch_all(&mut *tx).await?;
         for run in &cancelled {
             record_end(&mut tx, tenant, run, &Settled::new("cancelled", None)).await?;

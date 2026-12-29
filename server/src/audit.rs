@@ -58,6 +58,8 @@ names!(Action {
     DirectoryConnectorSet => "directory.connector_set",
     PolicySet => "policy.set",
     PolicyClear => "policy.clear",
+    MaintenanceWindowSet => "maintenance.window_set",
+    MaintenanceWindowClear => "maintenance.window_clear",
     GroupCreate => "inventory.group_create",
     GroupMemberAdd => "inventory.group_member_add",
     GroupMemberRemove => "inventory.group_member_remove",

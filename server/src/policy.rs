@@ -24,7 +24,7 @@ pub enum Level {
 }
 
 impl Level {
-    const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Tenant => "tenant",
             Self::Site => "site",
@@ -302,7 +302,7 @@ impl Enrollment {
     }
 
     /// The scope must belong to the tenant; otherwise it is reported as not found.
-    async fn scope_exists(
+    pub(crate) async fn scope_exists(
         tx: &mut PgConnection,
         tenant: Uuid,
         level: Level,
