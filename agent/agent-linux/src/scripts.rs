@@ -126,38 +126,41 @@ mod tests {
     use super::*;
 
     fn run(body: &str, timeout: Duration, stop: &AtomicBool) -> (Exit, String, String) {
+        run_in(Language::Bash, body, timeout, stop).unwrap()
+    }
+
+    fn run_in(
+        language: Language,
+        body: &str,
+        timeout: Duration,
+        stop: &AtomicBool,
+    ) -> Result<(Exit, String, String), Refusal> {
         let root = std::env::temp_dir().join(format!("midas-scripts-{}", uuid::Uuid::new_v4()));
         let scripts = Scripts::new(root.clone());
         assert!(!scripts.identity().is_empty());
         let job = Job {
             run: uuid::Uuid::new_v4(),
-            language: Language::Bash,
+            language,
             body: body.into(),
             parameters: vec![("Name".into(), "árvíz $(id) \"x\"".into())],
             timeout,
         };
         let seen = Mutex::new((Vec::new(), Vec::new()));
-        let exit = scripts
-            .run(&job, stop, &|event| {
-                if let Event::Output { error, data } = event {
-                    let mut seen = seen.lock().unwrap();
-                    let part = if error { &mut seen.1 } else { &mut seen.0 };
-                    part.extend_from_slice(data);
-                }
-            })
-            .unwrap();
-        assert_eq!(
-            std::fs::read_dir(&root).unwrap().count(),
-            0,
-            "nothing stays"
-        );
+        let exit = scripts.run(&job, stop, &|event| {
+            if let Event::Output { error, data } = event {
+                let mut seen = seen.lock().unwrap();
+                let part = if error { &mut seen.1 } else { &mut seen.0 };
+                part.extend_from_slice(data);
+            }
+        })?;
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0, "nothing stays");
         std::fs::remove_dir_all(&root).unwrap();
         let (output, errors) = seen.into_inner().unwrap();
-        (
+        Ok((
             exit,
             String::from_utf8(output).unwrap(),
             String::from_utf8(errors).unwrap(),
-        )
+        ))
     }
 
     #[test]
@@ -171,6 +174,25 @@ mod tests {
         // The value arrives as it is, never evaluated by the shell.
         assert_eq!(output, "árvíz $(id) \"x\"");
         assert_eq!(errors, "gond\n");
+    }
+
+    #[test]
+    fn powershell_7_runs_where_it_is_installed() {
+        let (exit, output, errors) = match run_in(
+            Language::Powershell7,
+            "Write-Output $env:MIDAS_PARAM_Name; exit 7",
+            Duration::from_secs(60),
+            &AtomicBool::new(false),
+        ) {
+            Ok(outcome) => outcome,
+            Err(refusal) => {
+                assert_eq!(refusal, Refusal::Interpreter);
+                println!("skipped: PowerShell 7 is not installed");
+                return;
+            }
+        };
+        assert_eq!(exit.code, Some(7), "{errors}");
+        assert_eq!(output.trim_end(), "árvíz $(id) \"x\"");
     }
 
     #[test]

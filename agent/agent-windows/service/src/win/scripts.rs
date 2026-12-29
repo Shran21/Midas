@@ -325,6 +325,26 @@ mod tests {
     }
 
     #[test]
+    fn powershell_7_runs_where_it_is_installed() {
+        let outcome = match run(
+            Language::Powershell7,
+            "Write-Output $env:MIDAS_PARAM_Name\nWrite-Output $PSVersionTable.PSVersion.Major\nexit 7",
+            LONG,
+            &AtomicBool::new(false),
+        ) {
+            Ok(outcome) => outcome,
+            Err(refusal) => {
+                assert_eq!(refusal, Refusal::Interpreter);
+                println!("skipped: PowerShell 7 is not installed");
+                return;
+            }
+        };
+        assert_eq!(outcome.exit.code, Some(7), "{}", outcome.errors);
+        let output = outcome.output.trim_start_matches('\u{feff}');
+        assert_eq!(output.lines().collect::<Vec<_>>(), [VALUE, "7"]);
+    }
+
+    #[test]
     fn a_failing_powershell_script_does_not_look_successful() {
         let outcome = run(
             Language::Powershell51,
