@@ -117,7 +117,7 @@ impl Scripts {
     }
 }
 
-fn windows() -> io::Result<PathBuf> {
+pub(super) fn windows() -> io::Result<PathBuf> {
     let mut path = vec![0u16; 1024];
     // SAFETY: the buffer has the stated writable capacity.
     let length = unsafe { GetSystemWindowsDirectoryW(path.as_mut_ptr(), path.len() as u32) };

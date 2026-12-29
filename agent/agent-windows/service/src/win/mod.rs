@@ -1,6 +1,7 @@
 #![allow(unsafe_code)]
 //! Reviewed Win32 calls. Each unsafe block states why its pointers and handles are valid.
 
+pub mod applications;
 pub mod capture;
 pub mod consent;
 pub mod encode;
@@ -17,6 +18,7 @@ pub mod service;
 pub mod stream;
 pub mod transfer;
 pub mod tray;
+pub mod user_run;
 
 use std::{ffi::c_void, io, os::windows::io::RawHandle, path::PathBuf, ptr};
 

@@ -50,7 +50,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 /// Sessions with a user at a connected desktop.
-fn active() -> Vec<u32> {
+pub(super) fn active() -> Vec<u32> {
     let mut sessions: *mut WTS_SESSION_INFOW = ptr::null_mut();
     let mut count = 0;
     // SAFETY: both out parameters are valid; the returned array is freed below.
