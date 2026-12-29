@@ -271,6 +271,24 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             post(acknowledge_alert),
         )
         .route(
+            "/api/tenants/{id}/scripts",
+            get(scripts)
+                .post(create_script)
+                .layer(DefaultBodyLimit::max(SCRIPT_BODY_LIMIT)),
+        )
+        .route(
+            "/api/tenants/{id}/scripts/{script}",
+            get(script).put(change_script),
+        )
+        .route(
+            "/api/tenants/{id}/scripts/{script}/versions",
+            post(add_script_version).layer(DefaultBodyLimit::max(SCRIPT_BODY_LIMIT)),
+        )
+        .route(
+            "/api/tenants/{id}/scripts/{script}/versions/{version}",
+            get(script_version),
+        )
+        .route(
             "/api/tenants/{id}/alert-channels",
             get(alert_channels).post(add_alert_channel),
         )
@@ -1275,6 +1293,82 @@ async fn acknowledge_alert(
         .acknowledge(&state.sessions, &context.token, id, alert)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A full-size script still fits when JSON escapes most of its characters.
+const SCRIPT_BODY_LIMIT: usize = 4 * crate::scripts::MAX_BODY;
+
+async fn scripts(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<crate::scripts::ScriptSummary>>> {
+    Ok(Json(
+        enrollment(&state)?
+            .scripts(&state.sessions, &context.token, id)
+            .await?,
+    ))
+}
+
+async fn create_script(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<crate::scripts::NewScript>,
+) -> Result<(StatusCode, Json<crate::scripts::ScriptView>)> {
+    let view = enrollment(&state)?
+        .create_script(&state.sessions, &context.token, id, &body)
+        .await?;
+    Ok((StatusCode::CREATED, Json(view)))
+}
+
+async fn script(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, script)): Path<(Uuid, Uuid)>,
+) -> Result<Json<crate::scripts::ScriptView>> {
+    Ok(Json(
+        enrollment(&state)?
+            .script(&state.sessions, &context.token, id, script)
+            .await?,
+    ))
+}
+
+async fn change_script(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, script)): Path<(Uuid, Uuid)>,
+    Json(body): Json<crate::scripts::ScriptChange>,
+) -> Result<Json<crate::scripts::ScriptView>> {
+    Ok(Json(
+        enrollment(&state)?
+            .change_script(&state.sessions, &context.token, id, script, &body)
+            .await?,
+    ))
+}
+
+async fn add_script_version(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, script)): Path<(Uuid, Uuid)>,
+    Json(body): Json<crate::scripts::NewVersion>,
+) -> Result<(StatusCode, Json<crate::scripts::ScriptView>)> {
+    let view = enrollment(&state)?
+        .add_script_version(&state.sessions, &context.token, id, script, &body)
+        .await?;
+    Ok((StatusCode::CREATED, Json(view)))
+}
+
+async fn script_version(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, script, version)): Path<(Uuid, Uuid, i32)>,
+) -> Result<Json<crate::scripts::VersionView>> {
+    Ok(Json(
+        enrollment(&state)?
+            .script_version(&state.sessions, &context.token, id, script, version)
+            .await?,
+    ))
 }
 
 async fn alert_channels(

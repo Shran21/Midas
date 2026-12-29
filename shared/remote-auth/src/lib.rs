@@ -5,6 +5,8 @@ use ring::{
 };
 use uuid::Uuid;
 
+pub mod script;
+
 pub const MAX_LIFETIME_SECONDS: u64 = 30;
 pub const MAX_PAYLOAD_BYTES: usize = 512;
 pub const MAX_GRANT_BYTES: usize = MAX_PAYLOAD_BYTES + 80;
@@ -213,8 +215,8 @@ impl From<&Claims> for Wire {
 fn uuid(bytes: &[u8]) -> Result<Uuid, Error> {
     Uuid::from_slice(bytes).map_err(|_| Error::Invalid)
 }
-fn message(payload: &[u8]) -> Vec<u8> {
-    [DOMAIN, payload].concat()
+fn message(domain: &[u8], payload: &[u8]) -> Vec<u8> {
+    [domain, payload].concat()
 }
 
 pub struct SigningKey(Ed25519KeyPair);
@@ -236,8 +238,15 @@ impl SigningKey {
     pub fn sign(&self, claims: &Claims) -> Result<SignedGrant, Error> {
         claims.lifetime_seconds()?;
         let payload = Wire::from(claims).encode_to_vec();
+        self.sign_payload(DOMAIN, payload)
+    }
+
+    fn sign_payload(&self, domain: &[u8], payload: Vec<u8>) -> Result<SignedGrant, Error> {
+        if payload.is_empty() || payload.len() > MAX_PAYLOAD_BYTES {
+            return Err(Error::Invalid);
+        }
         Ok(SignedGrant {
-            signature: self.0.sign(&message(&payload)).as_ref().to_vec(),
+            signature: self.0.sign(&message(domain, &payload)).as_ref().to_vec(),
             payload,
         })
     }
@@ -253,7 +262,7 @@ impl VerifiedGrant {
     }
 }
 
-pub fn verify(key: &[u8; 32], grant: &SignedGrant) -> Result<VerifiedGrant, Error> {
+fn verify_payload(key: &[u8; 32], domain: &[u8], grant: &SignedGrant) -> Result<(), Error> {
     if grant.payload.is_empty()
         || grant.payload.len() > MAX_PAYLOAD_BYTES
         || grant.signature.len() != 64
@@ -261,8 +270,12 @@ pub fn verify(key: &[u8; 32], grant: &SignedGrant) -> Result<VerifiedGrant, Erro
         return Err(Error::Invalid);
     }
     signature::UnparsedPublicKey::new(&signature::ED25519, key)
-        .verify(&message(&grant.payload), &grant.signature)
-        .map_err(|_| Error::Signature)?;
+        .verify(&message(domain, &grant.payload), &grant.signature)
+        .map_err(|_| Error::Signature)
+}
+
+pub fn verify(key: &[u8; 32], grant: &SignedGrant) -> Result<VerifiedGrant, Error> {
+    verify_payload(key, DOMAIN, grant)?;
     let wire = Wire::decode(grant.payload.as_slice()).map_err(|_| Error::Invalid)?;
     if wire.version != 1 || wire.encode_to_vec() != grant.payload {
         return Err(Error::Invalid);

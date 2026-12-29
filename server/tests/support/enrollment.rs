@@ -2292,6 +2292,8 @@ pub async fn verify(database: &Database, admin: &mut PgConnection) {
         ]
     );
 
+    super::scripts::verify(&app, admin, tenant, &manager, &outsider).await;
+
     let (_, created, _) = create(&manager, tenant, spec.clone()).await;
     sqlx::query("UPDATE midas.enrollment_tokens SET created_at = clock_timestamp() - interval '2 hours', expires_at = clock_timestamp() - interval '1 hour' WHERE id = $1")
         .bind(created["id"].as_str().unwrap().parse::<Uuid>().unwrap())

@@ -88,7 +88,7 @@ fn malformed_noncanonical_and_future_contracts_fail_closed() {
     long.expires_at += 1;
     cases.push(long.encode_to_vec());
     for payload in cases {
-        let signature = key.0.sign(&message(&payload)).as_ref().to_vec();
+        let signature = key.0.sign(&message(DOMAIN, &payload)).as_ref().to_vec();
         assert!(matches!(
             verify(&key.public_key(), &SignedGrant { payload, signature }),
             Err(Error::Invalid)

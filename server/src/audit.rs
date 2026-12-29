@@ -67,6 +67,10 @@ names!(Action {
     AlertChannelAdd => "alert.channel_add",
     AlertChannelRemove => "alert.channel_remove",
     AlertChannelTest => "alert.channel_test",
+    ScriptCreate => "script.create",
+    ScriptVersionAdd => "script.version_add",
+    ScriptChange => "script.change",
+    ScriptArchive => "script.archive",
 });
 names!(Outcome {
     Success => "success",

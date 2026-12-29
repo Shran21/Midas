@@ -88,6 +88,7 @@ A webpanel Hozzáférés nézete a tagokat, szerepeket, szabályokat és telephe
 | `files.read` | Háttér-fájlolvasás | Nem |
 | `files.write` | Háttér-fájlmódosítás | Igen |
 | `script.execute` | Szkriptfuttatás | Igen |
+| `script.manage` | Szkriptek írása és archiválása a könyvtárban | Igen |
 | `updates.manage` | Frissítések kezelése | Igen |
 | `domain.join` | Tartományba léptetés | Igen |
 | `directory.discover` | Címtár-connector kijelölése és felderítés | Igen |
@@ -198,6 +199,7 @@ The web panel's Access view manages members, roles, rules and sites; the platfor
 | `files.read` | Background file reads | No |
 | `files.write` | Background file changes | Yes |
 | `script.execute` | Script execution | Yes |
+| `script.manage` | Writing and archiving scripts in the library | Yes |
 | `updates.manage` | Update management | Yes |
 | `domain.join` | Domain joining | Yes |
 | `directory.discover` | Directory connector designation and discovery | Yes |

@@ -26,6 +26,8 @@ mod remote_grants;
 mod remote_sessions;
 #[path = "support/remote_transport.rs"]
 mod remote_transport;
+#[path = "support/scripts.rs"]
+mod scripts;
 #[path = "support/sessions.rs"]
 mod sessions;
 #[path = "support/setup.rs"]
