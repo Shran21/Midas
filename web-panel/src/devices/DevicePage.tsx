@@ -608,6 +608,7 @@ function capabilityStateText(state: CapabilityState, t: Copy) {
     available: t.capabilityAvailable,
     planned: t.blockedPlanned,
     headless: t.capabilityHeadless,
+    notEnabled: t.capabilityNotEnabled,
     linuxLater: t.capabilityLinuxLater,
     unknown: t.capabilityUnknown,
     notReported: t.capabilityNotReported,

@@ -279,6 +279,7 @@ const hu = {
   blockedPlanned: "Későbbi verzióban",
   blockedRevoked: "Visszavont eszközön nem indítható",
   blockedHeadless: "Nincs grafikus asztal a gépen",
+  blockedNotEnabled: "A távsegítés nincs bekapcsolva a gépen",
   desktopFact: "Asztal",
   desktopGraphical: "Grafikus asztal",
   desktopHeadless: "Nincs grafikus asztal",
@@ -296,6 +297,7 @@ const hu = {
   capabilityAvailable: "Elérhető",
   capabilityHeadless: "Grafikus asztal nélkül nem",
   capabilityLinuxLater: "Linuxon későbbi fejlesztés",
+  capabilityNotEnabled: "Nincs bekapcsolva",
   capabilityUnknown: "Ismeretlen asztal",
   capabilityNotReported: "Az agent nem jelenti",
   cancel: "Mégse",
@@ -338,7 +340,7 @@ const hu = {
   noSite: "Telephely nélkül",
   occurrences: "előfordulás",
   offlineBlocked:
-    "Az agentet igénylő műveletek (állapotfrissítés, később távsegítség, terminál és fájlkezelés) csak online gépen indíthatók.",
+    "Az agentet igénylő műveletek (állapotfrissítés, távsegítség, később terminál és fájlkezelés) csak online gépen indíthatók.",
   offlineTitle: "Az eszköz most nem elérhető",
   offlineWorks:
     "Megtekinthető: a legutóbbi állapot, a leltár, a riasztások és a szabályzat. Ezek a legutóbbi kapcsolat idején érvényes adatok.",
@@ -726,6 +728,7 @@ const en: Record<keyof typeof hu, string> = {
   blockedPlanned: "In a later version",
   blockedRevoked: "Not available on a revoked device",
   blockedHeadless: "The host has no graphical desktop",
+  blockedNotEnabled: "Remote support is not turned on for this device",
   desktopFact: "Desktop",
   desktopGraphical: "Graphical desktop",
   desktopHeadless: "No graphical desktop",
@@ -743,6 +746,7 @@ const en: Record<keyof typeof hu, string> = {
   capabilityAvailable: "Available",
   capabilityHeadless: "Not without a desktop",
   capabilityLinuxLater: "Later on Linux",
+  capabilityNotEnabled: "Not turned on",
   capabilityUnknown: "Desktop unknown",
   capabilityNotReported: "Not reported by the agent",
   cancel: "Cancel",
@@ -784,7 +788,7 @@ const en: Record<keyof typeof hu, string> = {
   noSite: "No site",
   occurrences: "occurrences",
   offlineBlocked:
-    "Actions that need the agent (status refresh, later remote support, terminal and file management) start only on an online device.",
+    "Actions that need the agent (status refresh, remote support, later terminal and file management) start only on an online device.",
   offlineTitle: "The device is offline right now",
   offlineWorks:
     "Available: the latest status, inventory, alerts and policy, as they were at the last connection.",

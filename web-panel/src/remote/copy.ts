@@ -30,8 +30,8 @@ const hu = {
     "Üres munkamenethez is szükséges az ügyfél és a szerver engedélye, a megfelelő jogosultság, karbantartási időablak és friss hitelesítés.",
   workstation:
     "Az üres munkamenet nem jogosít fel felügyelet nélküli munkaállomás-vezérlésre.",
-  connectionPending:
-    "A távoli kép és vezérlés még nem érhető el. A kérés most a helyi jóváhagyásig és a rövid felhatalmazásig jut el.",
+  connectionNote:
+    "A távoli kép és vezérlés ezen a lapon nyílik meg, miután a bejelentkezett felhasználó engedélyezte a kérést. Üres munkamenethez a felügyelet nélküli kapcsolat még nem indítható.",
   expired: "A lista elévült. Új kijelöléshez kérd le ismét a munkameneteket.",
   refreshed: "Lekérve",
   validity:
@@ -80,8 +80,8 @@ const en: Record<keyof typeof hu, string> = {
     "A vacant session still requires customer and server opt-in, the appropriate permissions, a maintenance window and fresh authentication.",
   workstation:
     "A vacant session does not authorize unattended workstation control.",
-  connectionPending:
-    "Remote view and control are not available yet. A request currently goes as far as local consent and a short authorization.",
+  connectionNote:
+    "Remote view and control open on this page once the signed-in user allows the request. Unattended connections to a vacant session cannot be started yet.",
   expired:
     "The list has expired. Fetch sessions again before choosing a target.",
   refreshed: "Fetched",

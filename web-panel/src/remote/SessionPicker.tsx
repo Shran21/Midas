@@ -61,7 +61,7 @@ export function SessionPicker(props: Props) {
         )}
         <p className="remote-pending">
           <Icon name="info" size={16} />
-          {c.connectionPending}
+          {c.connectionNote}
         </p>
       </div>
     </section>

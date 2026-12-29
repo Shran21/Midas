@@ -30,7 +30,7 @@ const hu = {
   waiting: (who: string) => `Várakozás ${who} jóváhagyására.`,
   remaining: (seconds: number) => `A kérés ${seconds} másodperc múlva lejár.`,
   active:
-    "A felhasználó engedélyezte a kérést, a felhatalmazás érvényes. A kép és a vezérlés megjelenítése még nem érhető el.",
+    "A felhasználó engedélyezte a kérést, a kapcsolat él. A távoli kép lent jelenik meg.",
   activeRemaining: (seconds: number) =>
     `A felhatalmazás még ${seconds} másodpercig érvényes.`,
   declined: (who: string) =>
@@ -105,7 +105,7 @@ const en: {
   waiting: (who) => `Waiting for ${who} to answer.`,
   remaining: (seconds) => `The request expires in ${seconds} seconds.`,
   active:
-    "The user allowed the request and the authorization is valid. Remote view and control are not available yet.",
+    "The user allowed the request and the connection is active. The remote picture appears below.",
   activeRemaining: (seconds) =>
     `The authorization remains valid for ${seconds} seconds.`,
   declined: (who) => `${who} declined the request. No connection was made.`,

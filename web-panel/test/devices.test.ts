@@ -33,7 +33,7 @@ const device = (changes: Partial<DeviceSummary> = {}): DeviceSummary => ({
   open_alerts: 0,
   critical_alerts: 0,
   metrics: null,
-  permissions: ["device.read", "monitor.read", "remote.control"],
+  permissions: ["device.read", "monitor.read", "remote.view", "remote.control"],
   ...changes,
 });
 
@@ -50,6 +50,7 @@ test("only permitted actions are offered and the server's scope decides tenant-w
     "monitoring",
     "inventory",
     "policy",
+    "support",
     "remote",
   ]);
   const scopedEnroll = device({
@@ -75,7 +76,7 @@ test("an offline device keeps stored data and blocks what needs the agent", () =
   assert.equal(blocked.inventory, null);
   assert.equal(blocked.monitoring, null);
   assert.equal(blocked.refresh, "offline");
-  assert.equal(blocked.remote, "planned");
+  assert.equal(blocked.remote, "offline");
   const revoked = deviceActions(
     device({ enrollment: "revoked", online: false }),
     { ...access, tenant_wide: ["device.enroll"] },
@@ -94,7 +95,12 @@ test("the host profile separates graphical and background capabilities", () => {
       "host.headless",
       "host.server",
     ],
-    permissions: ["device.read", "remote.control", "terminal.execute"],
+    permissions: [
+      "device.read",
+      "remote.view",
+      "remote.control",
+      "terminal.execute",
+    ],
   });
   assert.equal(desktop(core), false);
   const blocked = Object.fromEntries(
@@ -127,7 +133,8 @@ test("the host profile separates graphical and background capabilities", () => {
   assert.equal(
     deviceActions(desktopServer, access).find((a) => a.id === "remote")
       ?.blocked,
-    "planned",
+    "notEnabled",
+    "the agent has not turned remote support on",
   );
   assert.deepEqual(commonActionIds(desktopServer), [
     "refresh",
@@ -136,10 +143,24 @@ test("the host profile separates graphical and background capabilities", () => {
     "remoteAdmin",
     "revoke",
   ]);
-  assert.ok(
-    hostCapabilities(desktopServer).graphical.every(
-      (item) => item.state === "planned",
-    ),
+  const graphical = (value: DeviceSummary) =>
+    hostCapabilities(value).graphical.map((item) => item.state);
+  assert.deepEqual(graphical(desktopServer), [
+    "notEnabled",
+    "notEnabled",
+    "planned",
+  ]);
+  const enabled = device({
+    capabilities: ["host.desktop", "remote.sessions", "remote.grants"],
+  });
+  assert.deepEqual(graphical(enabled), ["available", "available", "planned"]);
+  const remote = (value: DeviceSummary) =>
+    deviceActions(value, access).find((a) => a.id === "remote");
+  assert.equal(remote(enabled)?.blocked, null);
+  assert.equal(
+    remote({ ...enabled, permissions: ["device.read", "remote.control"] }),
+    undefined,
+    "a request also needs the right to view",
   );
   assert.equal(
     hostCapabilities(desktopServer).background.find(

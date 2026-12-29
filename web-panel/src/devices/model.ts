@@ -25,6 +25,8 @@ type Definition = {
   planned?: boolean;
   /** Needs a graphical desktop on the host; Server Core and other headless hosts lack one. */
   graphical?: boolean;
+  /** Needs remote support turned on in the agent, and the rights to see the request panel. */
+  remote?: boolean;
   destructive?: boolean;
 };
 
@@ -65,16 +67,16 @@ const catalogue: Definition[] = [
     permission: "remote.control",
     scope: "device",
     needsAgent: true,
-    planned: true,
     graphical: true,
+    remote: true,
   },
   {
     id: "remoteAdmin",
     permission: "remote.admin",
     scope: "device",
     needsAgent: true,
-    planned: true,
     graphical: true,
+    remote: true,
   },
   {
     id: "terminal",
@@ -113,7 +115,12 @@ const catalogue: Definition[] = [
   },
 ];
 
-export type Blocked = "offline" | "revoked" | "planned" | "headless";
+export type Blocked =
+  | "offline"
+  | "revoked"
+  | "planned"
+  | "headless"
+  | "notEnabled";
 
 export type Action = {
   id: ActionId;
@@ -141,7 +148,11 @@ export function deviceActions(device: DeviceSummary, access: Access): Action[] {
       (definition) =>
         !(definition.id === "revoke" && device.enrollment === "revoked") &&
         (definition.id !== "support" ||
-          device.permissions.includes("device.read")),
+          device.permissions.includes("device.read")) &&
+        (!definition.remote ||
+          ["device.read", "remote.view", "remote.control"].every((name) =>
+            device.permissions.includes(name),
+          )),
     )
     .map((definition) => ({
       id: definition.id,
@@ -155,7 +166,9 @@ export function deviceActions(device: DeviceSummary, access: Access): Action[] {
               ? "revoked"
               : definition.needsAgent && !device.online
                 ? "offline"
-                : null,
+                : definition.remote && !remoteSupport(device)
+                  ? "notEnabled"
+                  : null,
       fresh: access.fresh_passkey.includes(definition.permission),
       destructive: definition.destructive ?? false,
     }));
@@ -171,6 +184,11 @@ export function desktop(device: DeviceSummary): boolean | null {
   return null;
 }
 
+/** Whether the agent accepts remote-support requests; its setting is off by default. */
+function remoteSupport(device: DeviceSummary) {
+  return device.capabilities.includes("remote.grants");
+}
+
 /** The quick actions of the device page: graphical support, or terminal and files without it. */
 export function commonActionIds(device: DeviceSummary): ActionId[] {
   return desktop(device) === false
@@ -182,6 +200,7 @@ export type CapabilityState =
   | "available"
   | "planned"
   | "headless"
+  | "notEnabled"
   | "linuxLater"
   | "unknown"
   | "notReported";
@@ -223,7 +242,12 @@ export function hostCapabilities(device: DeviceSummary): {
   return {
     graphical: (["remote", "remoteAdmin", "signIn"] as const).map((id) => ({
       id,
-      state: graphicalState,
+      state:
+        graphicalState === "planned" && id !== "signIn"
+          ? remoteSupport(device)
+            ? "available"
+            : "notEnabled"
+          : graphicalState,
     })),
     background: [
       {

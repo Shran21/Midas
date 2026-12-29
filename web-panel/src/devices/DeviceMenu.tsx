@@ -55,6 +55,8 @@ export function blockedText(action: Action, t: Copy) {
       return t.blockedPlanned;
     case "headless":
       return t.blockedHeadless;
+    case "notEnabled":
+      return t.blockedNotEnabled;
     default:
       return action.fresh ? t.needsFreshPasskey : null;
   }
@@ -216,6 +218,10 @@ export function useDeviceActions({
       case "policy":
       case "support":
         return onOpen(device.id, action.id);
+      case "remote":
+      case "remoteAdmin":
+        // The request itself starts there, once the operator has chosen a session.
+        return onOpen(device.id, "support");
       case "revoke":
         return setConfirming(device);
       case "refresh":
