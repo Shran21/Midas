@@ -113,9 +113,11 @@ const CONGESTION_CUT: f64 = 0.7;
 const SMOOTHING: f64 = 0.3;
 const LOSSY: f64 = 0.05;
 const JITTERY: Duration = Duration::from_millis(60);
-/// Jitter counts once this many reports in a row show it: a bandwidth probe resends old packets,
-/// whose timestamps make one or two reports jump on an idle link.
+/// Jitter counts once this many reports in a row show it.
 const JITTER_REPORTS: usize = 3;
+/// A bandwidth probe resends old packets, whose timestamps make the browser report high jitter on
+/// a perfectly calm link; what it reports for this long after a probe says nothing.
+const PROBE_SETTLES: Duration = Duration::from_secs(5);
 const DELAYED: Duration = Duration::from_millis(150);
 const BACKLOG: usize = 2;
 /// A step up the quality ladder needs this much more bitrate than its threshold.
@@ -163,6 +165,7 @@ pub struct Controller {
     jitter: Option<f64>,
     /// The latest raw jitter reports.
     jitters: VecDeque<Duration>,
+    probed: Option<Instant>,
     /// Round trips of the base window, oldest first.
     rtts: VecDeque<(Instant, Duration)>,
     rtt: Option<f64>,
@@ -194,6 +197,7 @@ impl Controller {
             loss: None,
             jitter: None,
             jitters: VecDeque::new(),
+            probed: None,
             rtts: VecDeque::new(),
             rtt: None,
             cutting: None,
@@ -221,6 +225,7 @@ impl Controller {
         self.loss = None;
         self.jitter = None;
         self.jitters.clear();
+        self.probed = None;
         self.rtts.clear();
         self.rtt = None;
         self.cutting = None;
@@ -339,6 +344,12 @@ impl Controller {
         })
     }
 
+    /// A probe goes out now.
+    pub fn probed(&mut self, now: Instant) {
+        self.probed = Some(now);
+        self.jitters.clear();
+    }
+
     fn catching_up(&self, now: Instant) -> bool {
         self.congestion_cut
             .is_some_and(|at| now.saturating_duration_since(at) < CATCH_UP_WINDOW)
@@ -378,7 +389,10 @@ impl Controller {
         if let Some(loss) = sample.loss.filter(|loss| (0.0..=1.0).contains(loss)) {
             self.loss = Some(smooth(self.loss, loss));
         }
-        if let Some(jitter) = sample.jitter {
+        let settling = self
+            .probed
+            .is_some_and(|at| now.saturating_duration_since(at) < PROBE_SETTLES);
+        if let Some(jitter) = sample.jitter.filter(|_| !settling) {
             self.jitter = Some(smooth(self.jitter, jitter.as_secs_f64()));
             if self.jitters.len() == JITTER_REPORTS {
                 self.jitters.pop_front();

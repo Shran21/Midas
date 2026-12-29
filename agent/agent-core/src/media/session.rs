@@ -441,6 +441,7 @@ impl Transport {
             {
                 self.last_probe = now;
                 self.peer.probe();
+                self.controller.probed(now);
             }
         }
         if now.saturating_duration_since(self.last_stats) >= STATS_EVERY {

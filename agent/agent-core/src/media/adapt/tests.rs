@@ -437,3 +437,32 @@ fn probes_come_often_after_congestion_and_rarely_on_a_steady_link() {
     let now = now + TICK * 14;
     assert_eq!(control.probe_every(now), Some(PROBE_CATCH_UP));
 }
+
+#[test]
+fn jitter_from_a_probe_does_not_cut_but_lasting_jitter_does() {
+    let start = Instant::now();
+    let mut control = Controller::new(Profile::Text, Limits::SOFTWARE, start);
+    run(
+        &mut control,
+        start,
+        std::iter::repeat_n(good(5_000_000), 40),
+    );
+    let before = control.current().bitrate;
+    let jumpy = Sample {
+        jitter: Some(Duration::from_millis(400)),
+        ..good(5_000_000)
+    };
+    let probe = start + TICK * 40;
+    control.probed(probe);
+    run(&mut control, probe, std::iter::repeat_n(jumpy, 9));
+    assert!(control.current().bitrate >= before);
+    assert!(!control.network().degraded);
+    // Still there once the probe has settled: this is the link's own.
+    run(
+        &mut control,
+        probe + TICK * 9,
+        std::iter::repeat_n(jumpy, 6),
+    );
+    assert!(control.network().degraded);
+    assert!(control.current().bitrate < before);
+}

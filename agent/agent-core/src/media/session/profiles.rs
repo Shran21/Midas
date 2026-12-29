@@ -66,7 +66,7 @@ impl Remote {
     }
 }
 
-/// The transport's view, once a second.
+/// The controller's state, once a second.
 #[derive(Clone, Debug)]
 struct Report {
     at: Duration,
@@ -88,6 +88,11 @@ struct Run {
     sequence: u32,
     keyframe: bool,
     reports: Vec<Report>,
+    sampled: Duration,
+    bytes: u64,
+    /// When the browser last got statistics, and the longest time without any.
+    heard: Duration,
+    quiet: Duration,
     /// Frames sent and received, to see that nothing piles up.
     frames: (u64, u64),
 }
@@ -105,6 +110,10 @@ impl Run {
             sequence: 0,
             keyframe: true,
             reports: Vec::new(),
+            sampled: Duration::ZERO,
+            bytes: 0,
+            heard: Duration::ZERO,
+            quiet: Duration::ZERO,
             frames: (0, 0),
         }
     }
@@ -126,6 +135,7 @@ impl Run {
             vec![0, 0, 0, 1, 0x41, 0x9a]
         };
         data.resize(size.max(data.len()), 0x55);
+        self.bytes += data.len() as u64;
         let (width, height) = self.transport.frame_size();
         let encoded = Encoded {
             sequence: self.sequence,
@@ -169,25 +179,38 @@ impl Run {
                 self.browser.dropped = update.dropped;
                 messages.extend(update.messages);
             }
+            let now = self.elapsed();
             for message in messages {
-                let Ok(stats) = serde_json::from_slice::<Value>(&message) else {
-                    continue;
-                };
-                if stats["type"] == "stats" {
-                    let at = self.elapsed();
-                    self.reports.push(Report {
-                        at,
-                        target: stats["target_bitrate"].as_u64().unwrap_or(0),
-                        sent: stats["sent_bitrate"].as_f64().unwrap_or(0.0) as u64,
-                        rtt: stats["rtt_ms"].as_u64(),
-                        degraded: stats["network"] == "degraded",
-                        estimate: stats["estimate_bitrate"].as_u64(),
-                        jitter: stats["jitter_ms"].as_u64(),
-                        loss: stats["loss"].as_f64(),
-                    });
+                if serde_json::from_slice::<Value>(&message).is_ok_and(|m| m["type"] == "stats") {
+                    self.quiet = self.quiet.max(now - self.heard);
+                    self.heard = now;
                 }
             }
+            self.sample(now);
         }
+    }
+
+    /// Reads the controller itself: on a congested link the statistics the browser gets can
+    /// arrive seconds late, and the profiles measure when the adaptation reacted.
+    fn sample(&mut self, now: Duration) {
+        let since = now - self.sampled;
+        if since < Duration::from_secs(1) {
+            return;
+        }
+        let network = self.transport.controller.network();
+        let millis = |time: Duration| time.as_millis() as u64;
+        self.reports.push(Report {
+            at: now,
+            target: self.transport.controller.current().bitrate,
+            sent: (self.bytes as f64 * 8.0 / since.as_secs_f64()) as u64,
+            rtt: network.rtt.map(millis),
+            degraded: network.degraded,
+            estimate: self.transport.controller.estimate(),
+            jitter: network.jitter.map(millis),
+            loss: network.loss.map(|loss| (loss * 1000.0).round() / 1000.0),
+        });
+        self.sampled = now;
+        self.bytes = 0;
     }
 
     fn since(&self, from: Duration) -> impl Iterator<Item = &Report> {
@@ -235,8 +258,10 @@ fn office() -> Impairment {
 fn finish(run: &Run, summary: &str) {
     let (sent, received) = run.frames;
     println!(
-        "{summary}; frames sent {sent}, received {received}; packets dropped {:?}",
-        run.browser.dropped
+        "{summary}; frames sent {sent}, received {received}; packets dropped {:?}; browser \
+         without statistics for at most {:.1} s",
+        run.browser.dropped,
+        run.quiet.as_secs_f64()
     );
     for report in &run.reports {
         println!(

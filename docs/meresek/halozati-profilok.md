@@ -20,20 +20,22 @@ A CI ugyanezt futtatja Windowson és Linuxon.
 
 ### Eredmények
 
-Windows 11-es fejlesztői gép, debug build. A tartományok hét futás eredményei; a 20%-os veszteségé három, a 12%-osé négy futásé.
+Windows 11-es fejlesztői gép, debug build. A tartományok a szondajavítás utáni öt futás eredményei, közvetlenül a vezérlőnél mérve; a 12%-os veszteségé négy korábbi futásé.
 
 | Profil | Mért érték | Tesztben elfogadott határ |
 | --- | --- | --- |
-| 600 kb/s-os korlát | a célbitráta 2,2–6,6 s alatt a korlát közelébe vagy alá megy | 10 s |
-| Korlátozott szakasz vége | legnagyobb célbitráta 364–629 kb/s, irányváltás nélkül | 690 kb/s, 2 irányváltás |
-| Korlát megszűnése | a célbitráta 13–23 s alatt eléri a korlát kétszeresét | 30 s |
-| 20% veszteség | 3,0–4,3 s alatt romlott jelzés; megszűnése után legfeljebb 1,0 s-ig marad | 12 s, illetve 9 s |
-| 150 ms ± 20 ms útvonal irányonként | mért RTT 285–324 ms; a romlott jelzés 11–12 s után megszűnik, a minőség emelkedik | 240–500 ms, 16 s |
+| 600 kb/s-os korlát | a célbitráta 2,0–4,0 s alatt a korlát közelébe vagy alá megy | 10 s |
+| Korlátozott szakasz vége | legnagyobb célbitráta 361–532 kb/s, irányváltás nélkül | 690 kb/s, 2 irányváltás |
+| Korlát megszűnése | a célbitráta 15–17 s alatt eléri a korlát kétszeresét | 30 s |
+| 20% veszteség | 3,0–4,0 s alatt romlott jelzés; megszűnése után legfeljebb 1,0 s-ig marad | 12 s, illetve 9 s |
+| 150 ms ± 20 ms útvonal irányonként | mért RTT 282–326 ms; a romlott jelzés 11–12 s után megszűnik, a minőség emelkedik | 240–500 ms, 16 s |
 | Képkockák | az elküldöttek legalább 91%-a megérkezik, nem gyűlnek sorba | 85% |
 
 ### Megállapítások
 
-- **Pontatlan időzítés Windowson (javítva).** A csatlakozó időtúllépése Windowson 15 ms-ra kerekedett, 1–10 ms-os kérésnél is. A sávszélességet kereső szondák ezért a szándékoltnál jóval lassabban mentek ki, és szabad kapcsolaton is lejjebb vitték a becslést: a minőség 30 s alatt sem tért vissza. Az agent most pontosan vár; ezzel 13–23 s a visszatérés.
+- **Pontatlan időzítés Windowson (javítva).** A csatlakozó időtúllépése Windowson 15 ms-ra kerekedett, 1–10 ms-os kérésnél is. A sávszélességet kereső szondák ezért a szándékoltnál jóval lassabban mentek ki, és szabad kapcsolaton is lejjebb vitték a becslést: a minőség 30 s alatt sem tért vissza. Az agent most pontosan vár.
+- **Hamis torlódás a saját szonda után (javítva).** A szonda régi csomagokat küld újra, ezért a böngésző néhány másodpercig nagy jittert jelent. A vezérlő ezt torlódásnak vette, és nyugodt kapcsolaton is csökkentette a minőséget. Most a szonda utáni 5 másodperc jitterértékeit kihagyja; a veszteséget és az RTT-t közben is figyeli.
+- **Késő statisztika.** Túlterhelt vagy veszteséges kapcsolaton a böngésző 2–8 másodpercig nem kapott új mérést, mert az adatcsatorna újraküldésre várt. A vezérlő ettől még időben reagál. A néző ilyenkor azt írja ki, hogy nincs friss mérés.
 - A 12%-os veszteséget az újraküldés nagyrészt elrejti: a mért veszteség az 5%-os küszöb körül mozog, így a romlott jelzés 4–10 s után jelent meg, egy futásban pedig egyáltalán nem. A kép ilyenkor is átjutott.
 - Új, állandóan lassabb útvonal 10–12 s-ig torlódásnak látszik, utána ez lesz az alap.
 
@@ -78,20 +80,22 @@ CI runs the same on Windows and Linux.
 
 ### Results
 
-Windows 11 development machine, debug build. Ranges cover seven runs; three for 20% loss and four for 12% loss.
+Windows 11 development machine, debug build. Ranges cover five runs after the probe fix, measured at the controller itself; the 12% loss comes from four earlier runs.
 
 | Profile | Measured | Limit accepted by the test |
 | --- | --- | --- |
-| 600 kb/s limit | the target bitrate drops close to or below the limit in 2.2–6.6 s | 10 s |
-| End of the limited phase | highest target bitrate 364–629 kb/s, no direction changes | 690 kb/s, 2 direction changes |
-| Limit removed | the target bitrate reaches twice the limit in 13–23 s | 30 s |
-| 20% loss | shown as degraded in 3.0–4.3 s; clears within 1.0 s after it ends | 12 s and 9 s |
-| 150 ms ± 20 ms path each way | measured RTT 285–324 ms; the degraded state clears after 11–12 s and quality rises | 240–500 ms, 16 s |
+| 600 kb/s limit | the target bitrate drops close to or below the limit in 2.0–4.0 s | 10 s |
+| End of the limited phase | highest target bitrate 361–532 kb/s, no direction changes | 690 kb/s, 2 direction changes |
+| Limit removed | the target bitrate reaches twice the limit in 15–17 s | 30 s |
+| 20% loss | shown as degraded in 3.0–4.0 s; clears within 1.0 s after it ends | 12 s and 9 s |
+| 150 ms ± 20 ms path each way | measured RTT 282–326 ms; the degraded state clears after 11–12 s and quality rises | 240–500 ms, 16 s |
 | Frames | at least 91% of the sent ones arrive, no queue builds up | 85% |
 
 ### Findings
 
-- **Coarse timing on Windows (fixed).** Windows rounded the socket timeout up to 15 ms, even for requests of 1–10 ms. The probes that look for bandwidth therefore went out much slower than intended and lowered the estimate even on a free link: quality did not come back within 30 s. The agent now waits precisely, and recovery takes 13–23 s.
+- **Coarse timing on Windows (fixed).** Windows rounded the socket timeout up to 15 ms, even for requests of 1–10 ms. The probes that look for bandwidth therefore went out much slower than intended and lowered the estimate even on a free link: quality did not come back within 30 s. The agent now waits precisely.
+- **False congestion after our own probe (fixed).** A probe resends old packets, so the browser reports high jitter for a few seconds. The controller took this for congestion and lowered quality on a calm link. It now skips the jitter values of the 5 seconds after a probe, and keeps watching loss and RTT meanwhile.
+- **Late statistics.** On a congested or lossy link the browser got no new measurement for 2–8 seconds, because the data channel was waiting for retransmissions. The controller still reacts in time. The viewer says then that there is no fresh measurement.
 - Retransmission hides most of a 12% loss: the measured loss stays around the 5% threshold, so the degraded state appeared after 4–10 s, and in one run not at all. The picture still got through.
 - A new path that is permanently slower looks congested for 10–12 s, then becomes the baseline.
 
