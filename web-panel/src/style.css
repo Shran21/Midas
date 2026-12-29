@@ -3562,6 +3562,22 @@ h1[tabindex="-1"]:focus {
   display: grid;
   gap: 16px;
   align-content: start;
+  padding: 0 18px 18px;
+}
+.scripts-panel > .panel-heading {
+  padding-inline: 0;
+  padding-bottom: 0;
+}
+.scripts-panel > .panel-description {
+  margin: 0;
+}
+.scripts-panel h3,
+.scripts-panel h4 {
+  margin: 0;
+  font-size: 13px;
+}
+.scripts-editor .button {
+  justify-self: start;
 }
 .scripts-list {
   display: grid;
@@ -3626,6 +3642,14 @@ h1[tabindex="-1"]:focus {
   display: flex;
   gap: 6px;
   align-items: center;
+}
+.scripts-editor .scripts-body {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  resize: vertical;
 }
 .scripts-body,
 .scripts-output {
