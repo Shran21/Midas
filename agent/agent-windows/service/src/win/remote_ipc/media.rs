@@ -259,19 +259,30 @@ fn capture(
     frames: mpsc::Sender<Vec<Vec<u8>>>,
     view: Arc<Mutex<Option<Rect>>>,
 ) -> io::Result<()> {
+    let mut selection = Selection::Combined;
     let mut settings = loop {
         match commands.recv() {
             Ok(Command::Settings(settings)) => break settings,
+            Ok(Command::Monitor(chosen)) => selection = select(chosen),
             Ok(Command::Stop) | Err(_) => return Ok(()),
             Ok(_) => {}
         }
     };
     loop {
-        match Stream::open(&Selection::Combined, settings) {
-            Ok(mut stream) => {
+        match Stream::open_selected(&mut selection, settings) {
+            Ok((mut stream, monitors)) => {
                 *view.lock().unwrap_or_else(|e| e.into_inner()) = Some(stream.view());
+                if frames.blocking_send(vec![monitors]).is_err() {
+                    return Ok(());
+                }
                 match run(&mut stream, &mut settings, &commands, &frames, &view) {
-                    Ok(()) => return Ok(()),
+                    Ok(Ended::Stopped) => return Ok(()),
+                    Ok(Ended::Selected(chosen)) => {
+                        // Input aimed at the old picture has no target until the new one opens.
+                        *view.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        selection = select(chosen);
+                        continue;
+                    }
                     Err(error) => tracing::debug!(%error, "capture interrupted"),
                 }
             }
@@ -279,40 +290,55 @@ fn capture(
         }
         match commands.recv_timeout(RETRY) {
             Ok(Command::Settings(changed)) => settings = changed,
+            Ok(Command::Monitor(chosen)) => selection = select(chosen),
             Ok(Command::Stop) | Err(blocking::RecvTimeoutError::Disconnected) => return Ok(()),
             Ok(_) | Err(blocking::RecvTimeoutError::Timeout) => {}
         }
     }
 }
 
-/// Streams until the stop (`Ok`) or a capture failure (`Err`).
+fn select(chosen: Option<String>) -> Selection {
+    chosen.map_or(Selection::Combined, Selection::Monitor)
+}
+
+/// Why a stream ended without a failure.
+enum Ended {
+    Stopped,
+    /// Another monitor was chosen; it needs a new stream.
+    Selected(Option<String>),
+}
+
+/// Streams until the stop, another monitor (`Ok`) or a capture failure (`Err`).
 fn run(
     stream: &mut Stream,
     settings: &mut Settings,
     commands: &blocking::Receiver<Command>,
     frames: &mpsc::Sender<Vec<Vec<u8>>>,
     view: &Arc<Mutex<Option<Rect>>>,
-) -> io::Result<()> {
+) -> io::Result<Ended> {
     loop {
         loop {
             match commands.try_recv() {
                 Ok(command) => {
+                    if let Command::Monitor(chosen) = command {
+                        return Ok(Ended::Selected(chosen));
+                    }
                     if let Command::Settings(changed) = command {
                         *settings = changed;
                     }
                     if !stream.command(command)? {
-                        return Ok(());
+                        return Ok(Ended::Stopped);
                     }
                 }
                 Err(blocking::TryRecvError::Empty) => break,
-                Err(blocking::TryRecvError::Disconnected) => return Ok(()),
+                Err(blocking::TryRecvError::Disconnected) => return Ok(Ended::Stopped),
             }
         }
         if let Some(messages) = stream.next_frame()? {
             *view.lock().unwrap_or_else(|e| e.into_inner()) = Some(stream.view());
             match frames.try_send(messages) {
                 Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => {}
-                Err(mpsc::error::TrySendError::Closed(_)) => return Ok(()),
+                Err(mpsc::error::TrySendError::Closed(_)) => return Ok(Ended::Stopped),
             }
         }
     }
@@ -501,11 +527,14 @@ fn follow(
 ) -> io::Result<()> {
     let view = Arc::new(Mutex::new(None));
     let set_view = |rect: Option<Rect>| *view.lock().unwrap_or_else(|e| e.into_inner()) = rect;
-    let combined = || {
-        crate::win::capture::monitors()
+    // Input for an elevated window follows the monitor the user's worker shows.
+    let area = |selection: &Selection| {
+        let monitors = crate::win::capture::monitors().ok()?;
+        crate::capture::view(&monitors, selection)
+            .or_else(|_| crate::capture::view(&monitors, &Selection::Combined))
             .ok()
-            .and_then(|monitors| crate::capture::view(&monitors, &Selection::Combined).ok())
     };
+    let mut selection = Selection::Combined;
     let mut held = Held::default();
     let mut settings = None;
     let mut attached: Option<InputDesktop> = None;
@@ -536,6 +565,16 @@ fn follow(
                 Command::Release => release(&mut held),
                 // The transport side answers Ctrl+Alt+Del; a worker never acts on it.
                 Command::Sas | Command::Transfer(_) => {}
+                Command::Monitor(chosen) => {
+                    selection = select(chosen);
+                    stream = None;
+                    retry = Instant::now();
+                    set_view(if reported == Some(Desktop::Secure) {
+                        None
+                    } else {
+                        area(&selection)
+                    });
+                }
                 Command::Settings(changed) => {
                     settings = Some(changed);
                     if let Some(active) = &mut stream
@@ -582,7 +621,7 @@ fn follow(
                     reported = Some(state);
                     if state != Desktop::Secure {
                         stream = None;
-                        set_view(combined());
+                        set_view(area(&selection));
                     }
                 }
             }
@@ -594,9 +633,12 @@ fn follow(
             && let Some(settings) = settings
             && Instant::now() >= retry
         {
-            match Stream::open(&Selection::Combined, settings) {
-                Ok(opened) => {
+            match Stream::open_selected(&mut selection, settings) {
+                Ok((opened, monitors)) => {
                     set_view(Some(opened.view()));
+                    if out.blocking_send(vec![monitors]).is_err() {
+                        break;
+                    }
                     stream = Some(opened);
                 }
                 Err(error) => {
@@ -898,6 +940,10 @@ where
     let mut privileged: Option<Privileged> = None;
     let mut desktop = Desktop::User;
     let mut settings: Option<Command> = None;
+    let mut monitor: Option<Command> = None;
+    // After a switch to or from the secure desktop, input already on its way from the transport
+    // was meant for the old one; it is dropped until the transport marks the switch.
+    let mut switching = false;
     let mut tick = tokio::time::interval(KEEPALIVE);
     let forward = |frames: &Option<blocking::SyncSender<Vec<u8>>>, message: Vec<u8>| {
         if let Some(frames) = frames
@@ -915,6 +961,8 @@ where
                 }
                 if let Some(state) = read_desktop(&message) {
                     if vacant {
+                        switching |= frames.is_some()
+                            && (desktop == Desktop::Secure) != (state == Desktop::Secure);
                         desktop = state;
                         forward(&frames, message);
                     }
@@ -932,6 +980,7 @@ where
                 let Some(message) = message else {
                     privileged = None;
                     if desktop != Desktop::User {
+                        switching |= frames.is_some() && desktop == Desktop::Secure;
                         desktop = Desktop::User;
                         forward(&frames, desktop_message(desktop).to_vec());
                     }
@@ -944,6 +993,8 @@ where
                     let before = route(desktop, true);
                     desktop = state;
                     let after = route(desktop, true);
+                    switching |=
+                        frames.is_some() && before.frames_privileged != after.frames_privileged;
                     // Keys and buttons held through the old route are let go there.
                     if before.input_privileged && !after.input_privileged {
                         send_privileged(&mut privileged, &command_message(&Command::Release)).await;
@@ -968,8 +1019,8 @@ where
                     }
                 };
                 privileged = Some(Privileged { incoming: reader(incoming), writer });
-                if let Some(settings) = &settings {
-                    send_privileged(&mut privileged, &command_message(settings)).await;
+                for known in [&settings, &monitor].into_iter().flatten() {
+                    send_privileged(&mut privileged, &command_message(known)).await;
                 }
             }
             transport = offers.recv(), if running.is_none() => {
@@ -987,6 +1038,13 @@ where
             }
             command = commands.recv() => {
                 let Some(command) = command else { break Ok(()) };
+                if switching {
+                    match command {
+                        Command::Input(_) => continue,
+                        Command::Release => switching = false,
+                        _ => {}
+                    }
+                }
                 let message = command_message(&command);
                 let current = route(desktop, privileged.is_some());
                 let (ordinary, to_privileged) = match &command {
@@ -995,6 +1053,10 @@ where
                     }
                     Command::Settings(_) => {
                         settings = Some(command.clone());
+                        (true, true)
+                    }
+                    Command::Monitor(_) => {
+                        monitor = Some(command.clone());
                         (true, true)
                     }
                     Command::Keyframe | Command::Stop => (true, true),

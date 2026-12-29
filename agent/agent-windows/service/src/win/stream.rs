@@ -10,7 +10,10 @@ use std::{
 use midas_agent_core::media::{
     adapt::{Limits, Settings, frame_size},
     frame::{Bgra, bgra_to_nv12},
-    link::{Command, Encoded, EncoderReport, encoder_message, frame_messages},
+    link::{
+        Command, Encoded, EncoderReport, MonitorInfo, Monitors, encoder_message, frame_messages,
+        monitors_message,
+    },
 };
 
 use super::{
@@ -20,7 +23,7 @@ use super::{
         hardware::{HardwareH264, candidates},
     },
 };
-use crate::capture::{Frame, Selection};
+use crate::capture::{Frame, Monitor, Selection};
 
 /// How often the encoder in use and its latency are reported.
 const REPORT_EVERY: Duration = Duration::from_secs(1);
@@ -134,7 +137,12 @@ impl Encoding {
             Command::Stop => return Ok(false),
             Command::Keyframe => self.keyframe = true,
             // Input is executed beside the stream, not by the encoder.
-            Command::Input(_) | Command::Release | Command::Sas | Command::Transfer(_) => {}
+            Command::Input(_)
+            | Command::Release
+            | Command::Sas
+            | Command::Transfer(_)
+            // A new selection opens a new stream.
+            | Command::Monitor(_) => {}
             Command::Settings(settings) => {
                 let changed = settings.bitrate != self.settings.bitrate;
                 self.settings = settings;
@@ -248,6 +256,33 @@ impl Encoding {
     }
 }
 
+/// A monitor that is no longer attached gives way to the combined view.
+fn keep_attached(selection: &mut Selection, monitors: &[Monitor]) {
+    if let Selection::Monitor(id) = selection
+        && !monitors.iter().any(|monitor| &monitor.id == id)
+    {
+        *selection = Selection::Combined;
+    }
+}
+
+fn report(selection: &Selection, monitors: &[Monitor]) -> Monitors {
+    Monitors {
+        selected: match selection {
+            Selection::Monitor(id) => Some(id.clone()),
+            Selection::Combined => None,
+        },
+        list: monitors
+            .iter()
+            .map(|monitor| MonitorInfo {
+                id: monitor.id.clone(),
+                width: monitor.bounds.width,
+                height: monitor.bounds.height,
+                primary: monitor.primary,
+            })
+            .collect(),
+    }
+}
+
 pub struct Stream {
     duplicator: Duplicator,
     encoding: Encoding,
@@ -266,6 +301,18 @@ impl Stream {
             last: None,
             generation,
         })
+    }
+
+    /// Opens the chosen monitor, or all of them once it is gone, with the report of the
+    /// attached monitors for the technician.
+    pub fn open_selected(
+        selection: &mut Selection,
+        settings: Settings,
+    ) -> io::Result<(Self, Vec<u8>)> {
+        let monitors = super::capture::monitors()?;
+        keep_attached(selection, &monitors);
+        let stream = Self::open(selection, settings)?;
+        Ok((stream, monitors_message(&report(selection, &monitors))))
     }
 
     /// The captured area of the virtual desktop, for mapping input onto it.
@@ -333,6 +380,31 @@ mod tests {
 
     fn reports(messages: &[Vec<u8>]) -> Vec<EncoderReport> {
         messages.iter().filter_map(|m| read_encoder(m)).collect()
+    }
+
+    #[test]
+    fn a_detached_monitor_gives_way_to_the_combined_view() {
+        let monitor = |id: &str, x: i32, primary: bool| Monitor {
+            id: id.into(),
+            bounds: crate::capture::Rect {
+                x,
+                y: 0,
+                width: 1280,
+                height: 1024,
+            },
+            primary,
+            rotation: crate::capture::Rotation::Identity,
+        };
+        let both = [monitor("A", 0, true), monitor("B", -1280, false)];
+        let mut selection = Selection::Monitor("B".into());
+        keep_attached(&mut selection, &both);
+        let shown = report(&selection, &both);
+        assert_eq!(shown.selected.as_deref(), Some("B"));
+        assert_eq!(shown.list.len(), 2);
+        assert!(shown.list[0].primary && !shown.list[1].primary);
+        keep_attached(&mut selection, &both[..1]);
+        assert_eq!(selection, Selection::Combined);
+        assert_eq!(report(&selection, &both[..1]).selected, None);
     }
 
     #[test]

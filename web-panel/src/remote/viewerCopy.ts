@@ -12,6 +12,13 @@ const hu = {
   closed: "A kép kapcsolata lezárult.",
   quality: (auto: boolean, size: string, rate: string, fps: number) =>
     `${auto ? "Automatikus minőség" : "Kézi minőség"} · ${size} · ${rate} · ${fps.toLocaleString("hu-HU")} kép/s`,
+  monitor: "Képernyő",
+  allMonitors: "Összes képernyő",
+  oneMonitor: (
+    number: number,
+    monitor: { width: number; height: number; primary: boolean },
+  ) =>
+    `${number}. képernyő (${monitor.width} × ${monitor.height}${monitor.primary ? ", elsődleges" : ""})`,
   profile: "Képprofil",
   text: "Szöveg",
   motion: "Mozgás",
@@ -80,6 +87,10 @@ const en: {
   closed: "The picture connection has closed.",
   quality: (auto, size, rate, fps) =>
     `${auto ? "Automatic quality" : "Manual quality"} · ${size} · ${rate} · ${fps.toLocaleString("en-GB")} fps`,
+  monitor: "Screen",
+  allMonitors: "All screens",
+  oneMonitor: (number, monitor) =>
+    `Screen ${number} (${monitor.width} × ${monitor.height}${monitor.primary ? ", primary" : ""})`,
   profile: "Picture profile",
   text: "Text",
   motion: "Motion",

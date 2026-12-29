@@ -17,8 +17,10 @@ import {
   COMMON_KEYS,
   combination,
   keyCode,
+  type Monitors,
   modifiers,
   readIceServers,
+  readMonitors,
   readSasResult,
   readStats,
   type Stats,
@@ -75,6 +77,7 @@ export function Viewer({
   const [now, setNow] = useState(() => performance.now());
   const [profile, setProfile] = useState<"text" | "motion">("text");
   const [sas, setSas] = useState<"sent" | "unavailable" | null>(null);
+  const [monitors, setMonitors] = useState<Monitors | null>(null);
   const [typed, setTyped] = useState("");
   const [view, setView] = useState<View>(IDENTITY);
   const surfaceSize = useCallback(() => {
@@ -115,6 +118,8 @@ export function Viewer({
           if (value) setStats({ value, at: performance.now() });
           const sas = readSasResult(text);
           if (sas) setSas(sas);
+          const attached = readMonitors(text);
+          if (attached) setMonitors(attached);
         };
         // Bulk data has its own channel, so it never holds up input.
         if (transfers) setTransferChannel(peer.createDataChannel("transfer"));
@@ -393,6 +398,30 @@ export function Viewer({
               fresh.encoder.latencyMs,
             )}
           </p>
+        )}
+        {monitors && monitors.list.length > 1 && (
+          <div className="remote-viewer-monitor">
+            <label htmlFor={`${id}-monitor`}>{c.monitor}</label>
+            <select
+              id={`${id}-monitor`}
+              value={monitors.selected ?? ""}
+              disabled={phase !== "live"}
+              onChange={(event) => {
+                const chosen = event.target.value || null;
+                // The agent's report confirms the choice, or corrects it.
+                setMonitors({ ...monitors, selected: chosen });
+                setView(IDENTITY);
+                send({ type: "monitor", id: chosen });
+              }}
+            >
+              <option value="">{c.allMonitors}</option>
+              {monitors.list.map((monitor, index) => (
+                <option key={monitor.id} value={monitor.id}>
+                  {c.oneMonitor(index + 1, monitor)}
+                </option>
+              ))}
+            </select>
+          </div>
         )}
         <fieldset className="remote-viewer-profile">
           <legend>{c.profile}</legend>

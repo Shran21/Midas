@@ -1,6 +1,6 @@
 use super::*;
 use crate::media::{
-    link::{desktop_message, frame_messages, sas_result_message},
+    link::{MonitorInfo, desktop_message, frame_messages, monitors_message, sas_result_message},
     testing::{connect, keyframe, software},
 };
 
@@ -29,6 +29,19 @@ fn worker_frames_reach_the_browser_and_commands_flow_back() {
 
     let pointer = br#"{"type":"pointer","x":0.25,"y":0.5,"buttons":1}"#;
     let deadline = Instant::now() + Duration::from_secs(10);
+    // Reported before the browser listens; it still arrives.
+    let monitors = Monitors {
+        selected: None,
+        list: vec![MonitorInfo {
+            id: "DISPLAY2".into(),
+            width: 1920,
+            height: 1080,
+            primary: true,
+        }],
+    };
+    transport
+        .worker_message(&monitors_message(&monitors))
+        .unwrap();
     let mut sequence = 0;
     let mut inputs = Vec::new();
     let mut seen = Vec::new();
@@ -43,6 +56,7 @@ fn worker_frames_reach_the_browser_and_commands_flow_back() {
         || inputs.len() < 2
         || stats(&browser.messages).is_none()
         || find(&browser.messages, "sas").is_none()
+        || find(&browser.messages, "monitors").is_none()
     {
         assert!(
             Instant::now() < deadline,
@@ -60,6 +74,9 @@ fn worker_frames_reach_the_browser_and_commands_flow_back() {
             browser.send(br#"{"type":"profile","profile":"motion"}"#);
             browser.send(br#"{"type":"keyframe"}"#);
             browser.send(br#"{"type":"sas"}"#);
+            browser.send(br#"{"type":"monitor","id":"DISPLAY2"}"#);
+            browser.send(br#"{"type":"monitor","id":null}"#);
+            browser.send(br#"{"type":"monitor","id":"two words"}"#);
             browser.send(r#"{"type":"text","text":"őz"}"#.as_bytes());
             browser.send(br#"{"type":"pointer","x":2.0,"y":0.5,"buttons":1}"#);
             browser.send(br#"{"type":"run","command":"calc"}"#);
@@ -107,6 +124,25 @@ fn worker_frames_reach_the_browser_and_commands_flow_back() {
     assert!(report["target_bitrate"].as_u64().is_some() && report["sent_fps"].as_f64().is_some());
     assert!(seen.contains(&Command::Keyframe));
     assert!(seen.contains(&Command::Sas));
+    let chosen: Vec<_> = seen
+        .iter()
+        .filter_map(|command| match command {
+            Command::Monitor(id) => Some(id.as_deref()),
+            _ => None,
+        })
+        .collect();
+    // The browser repeats its messages until the first input arrives; the malformed name never
+    // gets through.
+    assert!(
+        !chosen.is_empty()
+            && chosen
+                .chunks(2)
+                .all(|pair| pair == [Some("DISPLAY2"), None]),
+        "{chosen:?}"
+    );
+    let attached = find(&browser.messages, "monitors").unwrap();
+    assert_eq!(attached["list"][0]["id"], "DISPLAY2");
+    assert!(attached["selected"].is_null());
     assert!(
         seen.iter()
             .any(|c| matches!(c, Command::Settings(s) if s.scale < 1.0 || s.fps == 30)),
@@ -134,7 +170,10 @@ fn a_change_of_frame_source_drops_the_unfinished_frame_and_asks_for_a_keyframe()
         .worker_message(&desktop_message(Desktop::Secure))
         .unwrap();
     assert_eq!(transport.desktop(), Desktop::Secure);
-    assert_eq!(commands(&mut transport), vec![Command::Keyframe]);
+    assert_eq!(
+        commands(&mut transport),
+        vec![Command::Release, Command::Keyframe]
+    );
     // The rest of the old source's frame arrives late and is not mistaken for a new one.
     for message in &messages[1..] {
         transport.worker_message(message).unwrap();
@@ -145,7 +184,10 @@ fn a_change_of_frame_source_drops_the_unfinished_frame_and_asks_for_a_keyframe()
     transport
         .worker_message(&desktop_message(Desktop::Elevated))
         .unwrap();
-    assert_eq!(commands(&mut transport), vec![Command::Keyframe]);
+    assert_eq!(
+        commands(&mut transport),
+        vec![Command::Release, Command::Keyframe]
+    );
     transport
         .worker_message(&desktop_message(Desktop::User))
         .unwrap();
@@ -297,4 +339,38 @@ fn a_hardware_encoder_report_raises_the_limits_and_a_software_one_lowers_them() 
         .worker_message(&encoder_message(&report(false)))
         .unwrap();
     assert_eq!(pixels(transport.frame_size()), start);
+}
+
+#[test]
+fn input_meant_for_the_old_desktop_never_reaches_the_new_one() {
+    let (mut browser, peer, _) = connect(software());
+    let mut transport = Transport::new(peer, Profile::Text, (1920, 1080), Instant::now());
+    let enter = br#"{"type":"key","code":"Enter","down":true}"#;
+    let mut pass = |transport: &mut Transport, length: Duration, until_input: bool| {
+        let until = Instant::now() + length;
+        let mut passed = 0;
+        while Instant::now() < until && !(until_input && passed > 0) {
+            browser.send(enter);
+            browser.step();
+            transport
+                .drive(Instant::now() + Duration::from_millis(2))
+                .unwrap();
+            passed += std::iter::from_fn(|| transport.next_input()).count();
+        }
+        passed
+    };
+    let long = Duration::from_secs(10);
+    assert!(pass(&mut transport, long, true) > 0, "the ordinary desktop");
+    transport
+        .worker_message(&desktop_message(Desktop::Secure))
+        .unwrap();
+    assert_eq!(
+        pass(&mut transport, Duration::from_millis(300), false),
+        0,
+        "nothing passes until the browser sees the secure desktop"
+    );
+    for message in frame_messages(&encoded(0)).unwrap() {
+        transport.worker_message(&message).unwrap();
+    }
+    assert!(pass(&mut transport, long, true) > 0, "the secure desktop");
 }

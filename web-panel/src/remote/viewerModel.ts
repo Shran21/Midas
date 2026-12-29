@@ -245,6 +245,46 @@ export function readStats(text: string): Stats | null {
   };
 }
 
+export type Monitors = {
+  /** The shown monitor's name, or null while all of them show together. */
+  selected: string | null;
+  list: { id: string; width: number; height: number; primary: boolean }[];
+};
+
+/** The attached monitors as the agent reports them; anything malformed is ignored. */
+export function readMonitors(text: string): Monitors | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null) return null;
+  const { type, selected, list } = value as Record<string, unknown>;
+  if (type !== "monitors" || !Array.isArray(list) || list.length > 16)
+    return null;
+  const monitors: Monitors["list"] = [];
+  for (const entry of list) {
+    if (typeof entry !== "object" || entry === null) return null;
+    const { id, width, height, primary } = entry as Record<string, unknown>;
+    const size = [count(width, 65_535), count(height, 65_535)];
+    if (
+      typeof id !== "string" ||
+      !/^[!-~]{1,32}$/.test(id) ||
+      !size[0] ||
+      !size[1] ||
+      typeof primary !== "boolean"
+    )
+      return null;
+    monitors.push({ id, width: size[0], height: size[1], primary });
+  }
+  if (selected === null) return { selected, list: monitors };
+  return typeof selected === "string" &&
+    monitors.some((monitor) => monitor.id === selected)
+    ? { selected, list: monitors }
+    : null;
+}
+
 /** The relays the server named for this session; anything malformed means none. */
 export function readIceServers(value: unknown): RTCIceServer[] {
   if (typeof value !== "object" || value === null) return [];

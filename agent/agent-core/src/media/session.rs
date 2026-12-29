@@ -15,8 +15,9 @@ use super::transfer::{self, Ledger, Message, Report};
 use super::{
     adapt::{Controller, Limits, Profile, Settings, frame_size},
     link::{
-        Assembler, Command, Desktop, Encoded, EncoderReport, LinkError, read_desktop, read_encoder,
-        read_sas_result, read_transfer_reply,
+        Assembler, Command, Desktop, Encoded, EncoderReport, LinkError, Monitors, is_monitors,
+        monitor_name_valid, read_desktop, read_encoder, read_monitors, read_sas_result,
+        read_transfer_reply,
     },
     peer::{Peer, PeerError, PeerEvent},
 };
@@ -26,6 +27,8 @@ const ADAPT_EVERY: Duration = Duration::from_millis(500);
 const STATS_EVERY: Duration = Duration::from_secs(1);
 /// Input events queued for the worker; more than this means the worker is stuck.
 const INPUT_QUEUE: usize = 256;
+/// Input never waits longer than this for the browser to see a new desktop.
+const ROUND_TRIP_LIMIT: Duration = Duration::from_secs(2);
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -36,6 +39,10 @@ enum Control {
     },
     /// Ctrl+Alt+Del: the transport side decides whether it may be sent.
     Sas,
+    /// Shows one monitor, or all of them without an `id`.
+    Monitor {
+        id: Option<String>,
+    },
 }
 
 /// Browser messages above this size are dropped unread.
@@ -43,6 +50,17 @@ const MESSAGE_LIMIT: usize = 4096;
 /// Commands waiting for the worker; transfer messages beyond this are dropped, which breaks
 /// off a transfer from a browser that ignores its window.
 const COMMAND_QUEUE: usize = 1024;
+
+/// Whether browser input may pass. After a switch to or from the secure desktop, what is still on
+/// its way was meant for the old one, so an Enter typed into a document never answers a UAC prompt.
+#[derive(Clone, Copy, Debug)]
+enum Gate {
+    Open,
+    /// The browser has not been sent a picture of the new desktop yet.
+    Unseen,
+    /// It was sent one; input sent after seeing it arrives a round trip later.
+    Until(Instant),
+}
 
 pub struct Transport {
     peer: Peer,
@@ -52,6 +70,7 @@ pub struct Transport {
     assembler: Assembler,
     commands: VecDeque<Command>,
     inputs: VecDeque<Input>,
+    gate: Gate,
     sent: Option<Settings>,
     last_adapt: Instant,
     last_stats: Instant,
@@ -65,6 +84,8 @@ pub struct Transport {
     ledger: Ledger,
     /// The encoder the current source reports, which also sets the limits.
     encoder: Option<EncoderReport>,
+    /// The last reported monitors, until the browser has them.
+    monitors: Option<Monitors>,
     last_probe: Instant,
 }
 
@@ -81,6 +102,7 @@ impl Transport {
             assembler: Assembler::default(),
             commands: VecDeque::new(),
             inputs: VecDeque::new(),
+            gate: Gate::Open,
             sent: None,
             last_adapt: now,
             last_stats: now,
@@ -92,6 +114,7 @@ impl Transport {
             transfer: Rights::NONE,
             ledger: Ledger::default(),
             encoder: None,
+            monitors: None,
             last_probe: now,
         };
         transport.settings();
@@ -163,6 +186,10 @@ impl Transport {
         self.desktop = desktop;
         if switched {
             self.assembler = Assembler::default();
+            self.inputs.clear();
+            self.gate = Gate::Unseen;
+            // Marks where the old desktop's input ends for whoever routes the commands.
+            self.commands.push_back(Command::Release);
             self.commands.push_back(Command::Keyframe);
         }
     }
@@ -183,6 +210,15 @@ impl Transport {
         }
         if let Some(desktop) = read_desktop(message) {
             self.set_desktop(desktop);
+            return Ok(());
+        }
+        if is_monitors(message) {
+            let Some(monitors) = read_monitors(message) else {
+                self.stop();
+                return Err(LinkError::Invalid);
+            };
+            self.monitors = Some(monitors);
+            self.announce_monitors();
             return Ok(());
         }
         if let Some(report) = read_encoder(message) {
@@ -231,11 +267,35 @@ impl Transport {
         }) = frame
             && self.peer.send_frame(&data, Instant::now()).unwrap_or(false)
         {
+            if matches!(self.gate, Gate::Unseen) {
+                let round_trip = self.controller.network().rtt.unwrap_or_default();
+                self.gate = Gate::Until(Instant::now() + round_trip.min(ROUND_TRIP_LIMIT));
+            }
             self.frame = Some((width, height));
             self.bytes += data.len() as u64;
             self.frames += 1;
         }
         Ok(())
+    }
+
+    /// The worker reports its monitors when capture starts, maybe before the browser listens;
+    /// the report then waits for the next statistics.
+    fn announce_monitors(&mut self) {
+        let Some(monitors) = &self.monitors else {
+            return;
+        };
+        let message = json!({
+            "type": "monitors",
+            "selected": monitors.selected,
+            "list": monitors.list,
+        });
+        if self
+            .peer
+            .send_data(message.to_string().as_bytes())
+            .unwrap_or(false)
+        {
+            self.monitors = None;
+        }
     }
 
     fn transfer_message(&mut self, data: &[u8]) {
@@ -252,12 +312,22 @@ impl Transport {
             .push_back(Command::Transfer(transfer::request_message(&request)));
     }
 
+    fn input_allowed(&mut self, now: Instant) -> bool {
+        match self.gate {
+            Gate::Unseen => return false,
+            Gate::Until(at) if now < at => return false,
+            Gate::Until(_) => self.gate = Gate::Open,
+            Gate::Open => {}
+        }
+        true
+    }
+
     fn browser_message(&mut self, data: &[u8], now: Instant) {
         if data.len() > MESSAGE_LIMIT {
             return;
         }
         if let Ok(input) = serde_json::from_slice::<Input>(data) {
-            if input.valid() && self.inputs.len() < INPUT_QUEUE {
+            if input.valid() && self.input_allowed(now) && self.inputs.len() < INPUT_QUEUE {
                 self.inputs.push_back(input);
             }
             return;
@@ -265,6 +335,11 @@ impl Transport {
         match serde_json::from_slice::<Control>(data) {
             Ok(Control::Keyframe) => self.commands.push_back(Command::Keyframe),
             Ok(Control::Sas) => self.commands.push_back(Command::Sas),
+            Ok(Control::Monitor { id }) => {
+                if id.as_deref().is_none_or(monitor_name_valid) {
+                    self.commands.push_back(Command::Monitor(id));
+                }
+            }
             Ok(Control::Profile { profile }) => {
                 let profile = match profile.as_str() {
                     "text" => Profile::Text,
@@ -323,6 +398,7 @@ impl Transport {
         self.bytes = 0;
         self.frames = 0;
         let _ = self.peer.send_data(stats.to_string().as_bytes());
+        self.announce_monitors();
     }
 
     /// Runs the browser connection until `deadline`; adapts and reports on schedule.

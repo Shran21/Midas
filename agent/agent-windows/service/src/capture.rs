@@ -2,8 +2,6 @@
 //! Platform code fills monitor frames; this module decides what the viewer sees, maps viewer
 //! coordinates back to the desktop and keeps queued input bound to the desktop it was meant for.
 
-use std::collections::VecDeque;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
@@ -178,92 +176,6 @@ pub fn compose(
     Ok(())
 }
 
-/// Maps a pixel of the viewed frame to a desktop coordinate, only where a viewed monitor shows it.
-pub fn to_desktop(
-    view: Rect,
-    monitors: &[Monitor],
-    selection: &Selection,
-    x: u32,
-    y: u32,
-) -> Option<(i32, i32)> {
-    if x >= view.width || y >= view.height {
-        return None;
-    }
-    let (desktop_x, desktop_y) = (
-        i64::from(view.x) + i64::from(x),
-        i64::from(view.y) + i64::from(y),
-    );
-    sources(monitors, selection)
-        .iter()
-        .any(|monitor| monitor.bounds.contains(desktop_x, desktop_y))
-        .then(|| (i32::try_from(desktop_x).ok(), i32::try_from(desktop_y).ok()))
-        .and_then(|(x, y)| x.zip(y))
-}
-
-/// Pending input for the current desktop. A desktop switch, such as the secure desktop of a UAC
-/// prompt, discards everything queued for the previous one, so input never reaches a surface it
-/// was not meant for. The queue is bounded.
-pub struct InputQueue<T> {
-    generation: u64,
-    pending: VecDeque<(u64, T)>,
-    limit: usize,
-}
-
-impl<T> InputQueue<T> {
-    pub fn new(limit: usize) -> Self {
-        Self {
-            generation: 0,
-            pending: VecDeque::new(),
-            limit: limit.max(1),
-        }
-    }
-
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    /// Queues input for the desktop of `generation`; input for another desktop or beyond the
-    /// limit is refused.
-    pub fn push(&mut self, generation: u64, input: T) -> bool {
-        if generation != self.generation || self.pending.len() >= self.limit {
-            return false;
-        }
-        self.pending.push_back((generation, input));
-        true
-    }
-
-    /// Follows the capture's desktop generation. A change, such as losing the duplicated desktop
-    /// to a UAC prompt or getting it back, discards everything queued for the previous desktop and
-    /// returns how many inputs were dropped.
-    pub fn follow(&mut self, generation: u64) -> usize {
-        if generation == self.generation {
-            return 0;
-        }
-        self.generation = generation;
-        let discarded = self.pending.len();
-        self.pending.clear();
-        discarded
-    }
-
-    /// The next input that still belongs to the current desktop.
-    pub fn pop(&mut self) -> Option<T> {
-        while let Some((generation, input)) = self.pending.pop_front() {
-            if generation == self.generation {
-                return Some(input);
-            }
-        }
-        None
-    }
-
-    pub fn len(&self) -> usize {
-        self.pending.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.pending.is_empty()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,55 +304,5 @@ mod tests {
             let mut target = Frame::blank(area.width, area.height);
             assert_eq!(compose(area, &turned, &source, &mut target), Ok(()));
         }
-    }
-
-    #[test]
-    fn viewer_pixels_map_back_only_onto_viewed_monitors() {
-        let monitors = [monitor("a", 0, 0, 4, 3), monitor("b", -2, -1, 2, 2)];
-        let combined = view(&monitors, &Selection::Combined).unwrap();
-        assert_eq!(
-            to_desktop(combined, &monitors, &Selection::Combined, 0, 0),
-            Some((-2, -1))
-        );
-        assert_eq!(
-            to_desktop(combined, &monitors, &Selection::Combined, 2, 1),
-            Some((0, 0))
-        );
-        // The gap below the secondary monitor belongs to no monitor.
-        assert_eq!(
-            to_desktop(combined, &monitors, &Selection::Combined, 0, 3),
-            None
-        );
-        assert_eq!(
-            to_desktop(combined, &monitors, &Selection::Combined, 6, 0),
-            None
-        );
-        let single = Selection::Monitor("a".into());
-        let area = view(&monitors, &single).unwrap();
-        assert_eq!(to_desktop(area, &monitors, &single, 3, 2), Some((3, 2)));
-    }
-
-    #[test]
-    fn a_desktop_switch_discards_input_queued_for_the_old_desktop() {
-        let mut queue = InputQueue::new(3);
-        let before = queue.generation();
-        assert!(queue.push(before, "type password"));
-        assert!(queue.push(before, "press enter"));
-        assert_eq!(queue.follow(before), 0, "the same desktop keeps its input");
-        assert_eq!(queue.len(), 2);
-        assert_eq!(queue.follow(before + 1), 2);
-        assert!(queue.is_empty());
-        assert_eq!(queue.pop(), None);
-        assert!(
-            !queue.push(before, "late click"),
-            "input meant for the previous desktop is refused"
-        );
-        let current = queue.generation();
-        assert!(queue.push(current, "a"));
-        assert!(queue.push(current, "b"));
-        assert!(queue.push(current, "c"));
-        assert!(!queue.push(current, "d"), "the queue is bounded");
-        assert_eq!(queue.len(), 3);
-        assert_eq!(queue.pop(), Some("a"));
     }
 }

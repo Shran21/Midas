@@ -3537,6 +3537,12 @@ h1[tabindex="-1"]:focus {
   text-decoration: none;
   cursor: default;
 }
+.remote-viewer-monitor {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
 .remote-viewer-profile {
   display: flex;
   gap: 8px;

@@ -3,7 +3,7 @@
 //! transport sends encoder settings, keyframe requests, input and the stop. Everything the worker
 //! sends is untrusted and bounded here.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::adapt::Settings;
 
@@ -26,6 +26,11 @@ const SAS_RESULT: u8 = 10;
 const TRANSFER: u8 = 11;
 const TRANSFER_REPLY: u8 = 12;
 const ENCODER: u8 = 13;
+const MONITOR: u8 = 14;
+const MONITORS: u8 = 15;
+/// Bytes of a monitor's device name, such as `\\.\DISPLAY1`.
+const MONITOR_NAME: usize = 32;
+const MONITOR_COUNT: usize = 16;
 /// Characters of a reported encoder name.
 const ENCODER_NAME: usize = 64;
 const TEXT: u8 = 4;
@@ -154,6 +159,56 @@ pub enum Command {
     Sas,
     /// A checked clipboard or file transfer message for the user worker.
     Transfer(Vec<u8>),
+    /// Shows one monitor by its device name, or every monitor together.
+    Monitor(Option<String>),
+}
+
+/// An attached monitor as the technician can choose it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MonitorInfo {
+    pub id: String,
+    pub width: u32,
+    pub height: u32,
+    pub primary: bool,
+}
+
+/// The attached monitors and the shown one; without a selection all of them show together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Monitors {
+    pub selected: Option<String>,
+    pub list: Vec<MonitorInfo>,
+}
+
+pub fn monitor_name_valid(name: &str) -> bool {
+    !name.is_empty() && name.len() <= MONITOR_NAME && name.bytes().all(|b| b.is_ascii_graphic())
+}
+
+pub fn monitors_message(monitors: &Monitors) -> Vec<u8> {
+    let mut message = vec![MONITORS];
+    message.extend(serde_json::to_vec(monitors).unwrap_or_default());
+    message
+}
+
+/// Whether `message` reports monitors, whatever it says about them.
+pub fn is_monitors(message: &[u8]) -> bool {
+    message.first() == Some(&MONITORS)
+}
+
+pub fn read_monitors(message: &[u8]) -> Option<Monitors> {
+    let [MONITORS, body @ ..] = message else {
+        return None;
+    };
+    let monitors: Monitors = serde_json::from_slice(body).ok()?;
+    let known = |id: &String| monitors.list.iter().any(|monitor| &monitor.id == id);
+    (monitors.list.len() <= MONITOR_COUNT
+        && monitors
+            .list
+            .iter()
+            .all(|m| monitor_name_valid(&m.id) && m.width > 0 && m.height > 0)
+        && monitors.selected.as_ref().is_none_or(known))
+    .then_some(monitors)
 }
 
 /// Which encoder a worker uses and how long a frame takes through it.
@@ -273,6 +328,9 @@ pub fn command_message(command: &Command) -> Vec<u8> {
         Command::Sas => vec![SAS],
         Command::Stop => vec![STOP],
         Command::Transfer(request) => [&[TRANSFER], request.as_slice()].concat(),
+        Command::Monitor(name) => {
+            [&[MONITOR], name.as_deref().unwrap_or_default().as_bytes()].concat()
+        }
         Command::Input(Input::Pointer {
             x,
             y,
@@ -313,6 +371,11 @@ pub fn read_command(message: &[u8]) -> Option<Command> {
         [RELEASE] => Some(Command::Release),
         [SAS] => Some(Command::Sas),
         [STOP] => Some(Command::Stop),
+        [MONITOR] => Some(Command::Monitor(None)),
+        [MONITOR, name @ ..] => {
+            let name = std::str::from_utf8(name).ok()?;
+            monitor_name_valid(name).then(|| Command::Monitor(Some(name.to_owned())))
+        }
         [TRANSFER, request @ ..]
             if !request.is_empty() && request.len() <= super::transfer::MESSAGE_LIMIT =>
         {
@@ -499,6 +562,40 @@ mod tests {
         assert_eq!(read_encoder(&control), None);
         assert_eq!(read_encoder(&message[..5]), None);
         assert!(!is_frame(&message));
+    }
+
+    #[test]
+    fn monitor_choices_and_reports_round_trip_and_reject_anything_else() {
+        let name = r"\\.\DISPLAY2".to_owned();
+        for choice in [None, Some(name.clone())] {
+            let command = Command::Monitor(choice);
+            assert_eq!(read_command(&command_message(&command)), Some(command));
+        }
+        assert_eq!(read_command(&[MONITOR, b' ']), None);
+        assert_eq!(read_command(&[&[MONITOR][..], &[b'x'; 33]].concat()), None);
+        let monitors = Monitors {
+            selected: Some(name.clone()),
+            list: vec![MonitorInfo {
+                id: name,
+                width: 1920,
+                height: 1080,
+                primary: true,
+            }],
+        };
+        let message = monitors_message(&monitors);
+        assert_eq!(read_monitors(&message), Some(monitors.clone()));
+        let unknown = Monitors {
+            selected: Some("other".into()),
+            ..monitors.clone()
+        };
+        assert_eq!(read_monitors(&monitors_message(&unknown)), None);
+        let many = Monitors {
+            selected: None,
+            list: vec![monitors.list[0].clone(); MONITOR_COUNT + 1],
+        };
+        assert_eq!(read_monitors(&monitors_message(&many)), None);
+        assert!(is_monitors(&message) && !is_frame(&message));
+        assert_eq!(read_monitors(&[MONITORS]), None);
     }
 
     fn frame(size: usize, sequence: u32) -> Encoded {

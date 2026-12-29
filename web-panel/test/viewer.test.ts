@@ -6,6 +6,7 @@ import {
   keyCode,
   modifiers,
   readIceServers,
+  readMonitors,
   readSasResult,
   readStats,
   SYSTEM_KEYS,
@@ -219,4 +220,27 @@ test("pointer modifiers, text pieces and the Ctrl+Alt+Del answer", () => {
   assert.equal(readSasResult('{"type":"sas","result":"maybe"}'), null);
   assert.equal(readSasResult('{"type":"stats"}'), null);
   assert.equal(readSasResult("not json"), null);
+});
+
+test("monitor reports are read strictly", () => {
+  const list = [
+    { id: "\\\\.\\DISPLAY1", width: 1920, height: 1080, primary: true },
+    { id: "\\\\.\\DISPLAY2", width: 1080, height: 1920, primary: false },
+  ];
+  const report = (changes: object) =>
+    readMonitors(
+      JSON.stringify({ type: "monitors", selected: null, list, ...changes }),
+    );
+  assert.deepEqual(report({}), { selected: null, list });
+  assert.equal(report({ selected: list[1].id })?.selected, list[1].id);
+  for (const changes of [
+    { type: "stats" },
+    { selected: "other" },
+    { list: "none" },
+    { list: [{ ...list[0], width: 0 }] },
+    { list: [{ ...list[0], id: "two words" }] },
+    { list: Array(17).fill(list[0]) },
+  ])
+    assert.equal(report(changes), null, JSON.stringify(changes));
+  assert.equal(readMonitors("not json"), null);
 });

@@ -14,13 +14,14 @@ A segédfolyamat a Windows asztalát DXGI asztalduplikációval rögzíti. A tec
 - A `capture::Selection` egy monitort választ eszköznév szerint, vagy az összevont nézetet (`Combined`). Az összevont nézet a csatolt monitorok befoglaló téglalapja; a monitorok közötti, egyik monitor által sem fedett terület fekete marad.
 - A nézet legfeljebb 16 384 × 16 384 képpont lehet, így hibásan jelentett elrendezés sem foglalhat korlátlan memóriát. Ismeretlen monitornév elutasított.
 - A DXGI a kép kiolvasási tájolását adja. Az összerakás a 90, 180 és 270 fokos forgatást visszaforgatja, így álló helyzetű monitor is helyesen jelenik meg. A képletek a Microsoft asztalduplikációs mintájának textúra-leképezésével egyeznek.
-- A `capture::to_desktop` a nézet egy képpontját visszaszámolja asztali koordinátára, de csak akkor, ha az valamelyik nézett monitorra esik. A monitorok közötti résre vagy a nézeten kívülre irányuló bevitelnek nincs célja.
+- A technikus a néző „Képernyő” listájában választ, ha a gépen több monitor van. A segéd a rögzítés indulásakor jelenti a csatolt monitorokat; a választás új képfolyamot nyit, és az egér a kiválasztott monitor területére vonatkozik. Leválasztott monitor helyett az összevont nézet jelenik meg.
+- Váltáskor a régi képre szánt bevitelnek az új nézet megnyílásáig nincs célja, ezért elvész.
 
 ### Asztalváltás és bevitel
 
 - Ha a duplikáció elvész (`DXGI_ERROR_ACCESS_LOST`), vagy nem hozható létre (`E_ACCESSDENIED`, például a biztonsági asztalon), a rögzítő nem ad képet, és az asztalgeneráció megváltozik. A generáció a duplikáció visszatérésekor ismét változik.
-- A `capture::InputQueue` minden bevitelt az akkor érvényes generációval jelöl, és követi a rögzítő generációját. Változáskor minden várakozó bevitelt eldob, a régi generációra érkező késői bevitelt pedig elutasítja. Így egy UAC-ablak megjelenése előtt beírt szöveg nem kerülhet a biztonsági asztalra, és visszatéréskor sem hajtódik végre. A sor korlátos.
-- Az engedély (`Lease`) asztalidőszakra kötött bevitelellenőrzése ettől függetlenül érvényes marad. A sor a segéden belüli első védelem, nem helyettesíti a műveletenkénti engedélyellenőrzést.
+- A biztonsági asztalra vagy onnan visszaváltáskor a transzport minden várakozó bevitelt eldob. Újat csak azután fogad el, hogy elküldte a böngészőnek az új asztal képét, és még egy körbejárási idő eltelt. A kísérőfolyamat a már úton lévő bevitelt is eldobja. Így egy UAC-ablak megjelenése előtt leütött billentyű nem kerülhet a biztonsági asztalra, és visszatéréskor sem hajtódik végre.
+- A lenyomva tartott billentyűket és gombokat a régi oldalon a segéd elengedi.
 
 ### Folyamatmodell és erőforrás
 
@@ -30,13 +31,12 @@ A segédfolyamat a Windows asztalát DXGI asztalduplikációval rögzíti. A tec
 
 ### Ellenőrzés
 
-- Egységtesztek: monitorválasztás és összevont nézet negatív koordinátájú másodlagos monitorral; elhelyezés és lefedetlen terület; a három forgatás; képpont-visszaszámolás csak nézett monitorra; asztalváltáskor a várakozó és a késői bevitel eldobása, a sor korlátja.
+- Egységtesztek: monitorválasztás és összevont nézet negatív koordinátájú másodlagos monitorral; elhelyezés és lefedetlen terület; a három forgatás; leválasztott monitor helyett összevont nézet; a monitorlista és a választás üzenetei; asztalváltáskor a régi asztalra szánt bevitel eldobása valódi adatcsatornán.
 - A valódi rögzítés tesztje ott fut le, ahol a Windows asztalduplikációt kínál. A fejlesztői gép RDP-munkamenetében a DXGI egy csatolt kimenetet sem ad, ezért ott a teszt csak ezt rögzíti.
 - Valódi, több monitoros Windows 11-gépen a monitorválasztás, az összevont nézet, a forgatott monitor és az UAC-váltás kézi próbája a [végső ellenőrzés](vegso-ellenorzes.md) része.
 
 ### Ismert korlátok
 
-- A rögzítés még nincs bekötve a képátviteli útba; ez a MIDAS-046, -049 és -053 része.
 - Az egérmutató nincs a képen, mert az asztalduplikáció külön adja; a mutató megjelenítése a képátvitellel együtt készül.
 - Csak 8 bites BGRA-formátum támogatott, HDR-kimenet nem. A kép a processzoron át másolódik; a hardveres kódolók közvetlen útja a MIDAS-043–045 része.
 
@@ -52,13 +52,14 @@ The worker process captures the Windows desktop with DXGI desktop duplication. T
 - `capture::Selection` selects one monitor by device name or the combined view (`Combined`). The combined view is the bounding rectangle of the attached monitors; desktop area between monitors that no monitor covers stays black.
 - A view is at most 16,384 × 16,384 pixels, so a misreported layout cannot allocate without bound. An unknown monitor name is refused.
 - DXGI returns the image in scan-out orientation. Composition undoes 90, 180 and 270 degree rotation, so a portrait monitor appears upright. The formulas match the texture mapping of Microsoft's desktop duplication sample.
-- `capture::to_desktop` maps a view pixel back to a desktop coordinate, but only when it falls on a viewed monitor. Input aimed at the gap between monitors or outside the view has no target.
+- With several monitors the technician chooses in the viewer's "Screen" list. The worker reports the attached monitors when capture starts; a choice opens a new stream, and the mouse then refers to the chosen monitor's area. A detached monitor gives way to the combined view.
+- During a change, input meant for the old picture has no target until the new view opens, so it is lost.
 
 ### Desktop switches and input
 
 - When duplication is lost (`DXGI_ERROR_ACCESS_LOST`) or cannot be created (`E_ACCESSDENIED`, for example on the secure desktop), the capturer returns no image and the desktop generation changes. The generation changes again when duplication returns.
-- `capture::InputQueue` stamps every input with the generation current at the time and follows the capturer's generation. On a change it discards all pending input and refuses late input for the old generation. Text typed before a UAC prompt appears therefore cannot reach the secure desktop and is not executed on return either. The queue is bounded.
-- The grant's (`Lease`) desktop-epoch input check still applies independently. The queue is the worker's first line of defense and does not replace per-operation authorization.
+- On a switch to or from the secure desktop the transport discards all waiting input. It accepts new input only after it has sent the browser a picture of the new desktop and one more round trip has passed. The companion also drops input already on its way. A key pressed before a UAC prompt appears therefore cannot reach the secure desktop, and is not executed on return either.
+- The worker lets go of keys and buttons still held on the old side.
 
 ### Process model and resources
 
@@ -68,12 +69,11 @@ The worker process captures the Windows desktop with DXGI desktop duplication. T
 
 ### Verification
 
-- Unit tests: monitor selection and the combined view with a secondary monitor at negative coordinates; placement and uncovered area; the three rotations; mapping pixels back only onto viewed monitors; discarding pending and late input on a desktop switch, and the queue bound.
+- Unit tests: monitor selection and the combined view with a secondary monitor at negative coordinates; placement and uncovered area; the three rotations; the combined view in place of a detached monitor; the messages of the monitor list and the choice; discarding input meant for the old desktop on a switch, over a real data channel.
 - The real-capture test runs wherever Windows offers desktop duplication. In the development machine's RDP session DXGI reports no attached output, so there the test only records that.
 - A manual trial on a real multi-monitor Windows 11 machine of monitor selection, the combined view, a rotated monitor and a UAC switch belongs to the [final verification](vegso-ellenorzes.md#english).
 
 ### Known limits
 
-- Capture is not yet connected to the media path; that belongs to MIDAS-046, -049 and -053.
 - The mouse pointer is not in the image, since desktop duplication delivers it separately; drawing it comes with media delivery.
 - Only 8-bit BGRA is supported, no HDR output. The image is copied through the CPU; a direct path for hardware encoders belongs to MIDAS-043–045.
