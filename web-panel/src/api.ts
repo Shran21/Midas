@@ -5,6 +5,7 @@ import type {
   WindowSpec,
 } from "./maintenance/model";
 import type { NewRestart, RestartView } from "./maintenance/restart";
+import type { Approval, DevicePatches, Overview } from "./patches/model";
 import type { Transfer } from "./remote/model";
 import type {
   JobView,
@@ -273,6 +274,16 @@ export class ApiError extends Error {
   }
 }
 
+type ApprovalKey = Pick<
+  Approval,
+  "update_id" | "revision" | "level" | "scope_id"
+>;
+
+function approvalPath(tenant: string, approval: ApprovalKey) {
+  const { update_id, revision, level, scope_id } = approval;
+  return `/api/tenants/${tenant}/patches/${update_id}/${revision}/${level}/${scope_id}`;
+}
+
 async function request<T>(
   path: string,
   init: {
@@ -533,6 +544,23 @@ export const api = {
     ),
   deviceMaintenance: (tenant: string, device: string) =>
     request<DeviceMaintenance>(`${devicePath(tenant, device)}/maintenance`),
+  patches: (tenant: string) =>
+    request<Overview>(`/api/tenants/${tenant}/patches`),
+  approvePatch: (
+    tenant: string,
+    approval: ApprovalKey,
+    restart: boolean,
+    csrf: string,
+  ) =>
+    request<void>(approvalPath(tenant, approval), {
+      method: "PUT",
+      body: { restart },
+      csrf,
+    }),
+  withdrawPatch: (tenant: string, approval: ApprovalKey, csrf: string) =>
+    request<void>(approvalPath(tenant, approval), { method: "DELETE", csrf }),
+  devicePatches: (tenant: string, device: string) =>
+    request<DevicePatches>(`${devicePath(tenant, device)}/patches`),
   restarts: (tenant: string, device: string) =>
     request<RestartView[]>(`${devicePath(tenant, device)}/restarts`),
   requestRestart: (

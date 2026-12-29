@@ -294,6 +294,8 @@ pub struct Probes {
     /// Restarts this platform; offered only when the configuration turns restarts on.
     pub restarter: Option<Arc<dyn crate::restart::Restarter>>,
     pub uptime: Option<fn() -> Option<u64>>,
+    /// The platform's update mechanism; used only when the configuration turns updates on.
+    pub updater: Option<Arc<dyn crate::patches::Updater>>,
     pub inventory: Option<crate::inventory::Collector>,
     pub health: Option<crate::health::Checker>,
     /// Health check ids the platform implements; each becomes a `health.<id>` capability.
@@ -430,10 +432,26 @@ pub async fn serve(
                 }
             }
         });
+    let patches = probes
+        .updater
+        .filter(|_| config.updates)
+        .and_then(|updater| {
+            let (tenant, device) = crate::enrollment::device_identity(&certificate)?;
+            crate::patches::Host::open(updater, paths.root.join("updates"), tenant, device)
+                .inspect_err(|error| {
+                    tracing::error!(%error, "updates disabled: no place to write them down");
+                })
+                .ok()
+        });
+    let searching = patches.clone().map(|host| {
+        tracing::info!("updates are on");
+        tokio::spawn(host.schedule(crate::inventory::staggered(), shutdown.clone()))
+    });
     let settings = Settings {
         remote,
         scripts,
         restarts,
+        patches,
         uptime: probes.uptime,
         sessions: probes.sessions,
         directory,
@@ -456,6 +474,9 @@ pub async fn serve(
     if let Some((_, schedule)) = health {
         let _ = schedule.await;
     }
+    if let Some(searching) = searching {
+        let _ = searching.await;
+    }
     state.send_replace(State::Stopped);
 }
 
@@ -472,6 +493,7 @@ mod tests {
             scripts: None,
             restarter: None,
             uptime: None,
+            updater: None,
             inventory: Some(Arc::new(crate::inventory::Snapshot::new)),
             health: Some(Arc::new(|_: &crate::health::Thresholds| Vec::new())),
             checks: vec![crate::health::SERVICES, crate::health::STORAGE],

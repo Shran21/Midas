@@ -115,6 +115,7 @@ fn main() -> ExitCode {
                     // The agent's account may not restart the system.
                     restarter: None,
                     uptime: Some(uptime),
+                    updater: None,
                     sessions: None,
                     inventory: Some(Arc::new(inventory::collect)),
                     health: Some(Arc::new(health::check)),

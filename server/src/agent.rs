@@ -137,7 +137,9 @@ async fn serve(
     };
     let offers = crate::script_runs::Offers::from(&hello.capabilities);
     let mut scripts = match (&protocol.identities, &admission) {
-        (Some(identities), Some(admission)) if offers.scripts || offers.restarts => {
+        (Some(identities), Some(admission))
+            if offers.scripts || offers.restarts || offers.patches =>
+        {
             match identities.script_agents.register(admission, offers) {
                 Ok(registration) => Some(registration),
                 Err(_) => return,
@@ -155,6 +157,11 @@ async fn serve(
             .unwrap_or_default(),
         remote: remote_grants
             .as_ref()
+            .zip(admission.as_ref())
+            .map(|(registration, admission)| registration.context(admission)),
+        patches: scripts
+            .as_ref()
+            .filter(|_| offers.patches)
             .zip(admission.as_ref())
             .map(|(registration, admission)| registration.context(admission)),
         restarts: scripts
@@ -200,10 +207,15 @@ async fn serve(
     }
     if let (Some(identities), Some(identity), Some(uptime)) =
         (&protocol.identities, identity, hello.uptime_seconds)
-        && let Err(error) = identities.restart_returned(identity, uptime).await
     {
-        tracing::error!(?error, "return after a restart could not be recorded");
+        if let Err(error) = identities.restart_returned(identity, uptime).await {
+            tracing::error!(?error, "return after a restart could not be recorded");
+        }
+        if let Err(error) = identities.patches_restarted(identity, uptime).await {
+            tracing::error!(?error, "updates could not follow a restart");
+        }
     }
+    let mut patches = crate::patches::Inbox::default();
     if !assign(&mut socket, &protocol, identity, &mut assigned).await
         || !send_policy(&mut socket, &protocol, identity, &mut policy).await
     {
@@ -322,10 +334,20 @@ async fn serve(
                 | Body::ScriptEnded(_)
                 | Body::ScriptState(_)
                 | Body::RestartChallenge(_)
-                | Body::RestartProgress(_)),
+                | Body::RestartProgress(_)
+                | Body::PatchChallenge(_)
+                | Body::PatchProgress(_)),
             )) => {
                 if let Some(scripts) = &mut scripts {
                     scripts.receive(message);
+                }
+            }
+            Ok(Ok(Body::PatchReport(report))) if offers.patches => {
+                if let (Some(identities), Some(identity)) = (&protocol.identities, identity)
+                    && let Some(search) = patches.add(report)
+                    && let Err(error) = identities.apply_patches(identity, search).await
+                {
+                    tracing::error!(?error, "missing updates could not be stored");
                 }
             }
             Ok(Ok(Body::SessionReport(report))) => {

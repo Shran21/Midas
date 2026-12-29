@@ -27,6 +27,8 @@ pub struct Settings {
     pub scripts: Option<crate::script::Host>,
     /// Present only when the configuration turns restarts on.
     pub restarts: Option<crate::restart::Host>,
+    /// Present only when the configuration turns updates on.
+    pub patches: Option<crate::patches::Host>,
     /// Seconds since the operating system started, where the platform tells.
     pub uptime: Option<fn() -> Option<u64>>,
     pub host: String,
@@ -59,6 +61,7 @@ impl Settings {
             remote: None,
             scripts: None,
             restarts: None,
+            patches: None,
             uptime: None,
             host,
             port,
@@ -162,6 +165,7 @@ async fn session(
                 midas_protocol::remote::CAPABILITY,
                 midas_protocol::script::CAPABILITY,
                 midas_protocol::restart::CAPABILITY,
+                midas_protocol::patches::CAPABILITY,
             ]
             .contains(&name.as_str())
         })
@@ -173,6 +177,9 @@ async fn session(
     if settings.scripts.is_some() {
         capabilities.push(midas_protocol::script::CAPABILITY.into());
         capabilities.push(midas_protocol::script::STATE_CAPABILITY.into());
+    }
+    if settings.patches.is_some() {
+        capabilities.push(midas_protocol::patches::CAPABILITY.into());
     }
     if settings.restarts.is_some() {
         capabilities.push(midas_protocol::restart::CAPABILITY.into());
@@ -229,6 +236,14 @@ async fn session(
         None if welcome.restarts.is_some() => return Outcome::Failed(Reason::Handshake),
         None => None,
     };
+    let mut patches = match &settings.patches {
+        Some(host) => match host.connect(&welcome) {
+            Ok(engine) => engine,
+            Err(_) => return Outcome::Failed(Reason::Handshake),
+        },
+        None if welcome.patches.is_some() => return Outcome::Failed(Reason::Handshake),
+        None => None,
+    };
     let keepalive = Duration::from_secs(
         welcome
             .keepalive_seconds
@@ -280,6 +295,11 @@ async fn session(
             result = crate::remote::transport::next(&mut remote), if remote.is_some() => {
                 let Some(result) = result else { return Outcome::Ended { connected }; };
                 if send(&mut socket, result, keepalive).await.is_err() {
+                    return Outcome::Ended { connected };
+                }
+            }
+            message = next_patch(&mut patches) => {
+                if send(&mut socket, message, keepalive).await.is_err() {
                     return Outcome::Ended { connected };
                 }
             }
@@ -379,6 +399,18 @@ async fn session(
                 }
                 // A message without a matching run is ignored; the server times that run out.
                 Ok(
+                    message @ (Body::PatchPrepare(_)
+                    | Body::PatchDeliver(_)
+                    | Body::PatchQuery(_)),
+                ) => {
+                    if let Some(patches) = &mut patches
+                        && let Some(answer) = patches.receive(message, Instant::now())
+                        && send(&mut socket, answer, keepalive).await.is_err()
+                    {
+                        return Outcome::Ended { connected };
+                    }
+                }
+                Ok(
                     message @ (Body::RestartPrepare(_)
                     | Body::RestartDeliver(_)
                     | Body::RestartCancel(_)),
@@ -445,6 +477,9 @@ async fn session(
                     if let Some(shared) = &settings.inventory {
                         crate::inventory::lock(shared).wake.notify_one();
                     }
+                    if let Some(host) = &settings.patches {
+                        host.refresh();
+                    }
                     tracing::info!("agent refresh requested");
                 }
                 Ok(Body::MetricsAck(ack)) => {
@@ -472,6 +507,16 @@ async fn session(
             }
         }
     }
+}
+
+/// The next message about updates; without an engine this never resolves.
+async fn next_patch(patches: &mut Option<crate::patches::Engine>) -> Body {
+    if let Some(engine) = patches
+        && let Some(message) = engine.next().await
+    {
+        return message;
+    }
+    std::future::pending().await
 }
 
 /// The next message of the restart engine; without one this never resolves.

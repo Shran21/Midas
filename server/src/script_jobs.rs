@@ -444,6 +444,9 @@ impl Enrollment {
             if let Err(error) = self.script_round(tenant).await {
                 tracing::error!(%tenant, ?error, "script scheduling failed");
             }
+            if let Err(error) = self.patch_round(tenant).await {
+                tracing::error!(%tenant, ?error, "update scheduling failed");
+            }
             if let Err(error) = self.restart_round(tenant).await {
                 tracing::error!(%tenant, ?error, "restart scheduling failed");
             }

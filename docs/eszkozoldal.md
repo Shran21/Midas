@@ -32,7 +32,7 @@
   | Eszköz visszavonása | ügyfélszintű `device.enroll`, friss passkey, megerősítés | nem |
   | Távsegítség, rendszergazdai távvezérlés, terminál, fájlkezelő | a hozzájuk tartozó jog | igen, a 2. fázisban |
   | [Szkriptek](szkriptek.md) | `script.execute` | igen, a gépen bekapcsolt futtatással |
-  | Frissítések kezelése | a hozzá tartozó jog | nem, a 3. fázisban |
+  | [Frissítések kezelése](frissitesek.md), [újraindítás](karbantartas.md#újraindítás) | `updates.manage` | igen, a gépen bekapcsolt beállítással |
 
 - A még el nem készült műveletek „Későbbi verzióban” jelzéssel, letiltva látszanak, hogy a technikus lássa, mire lesz joga.
 - Az agentet igénylő művelet offline gépen letiltott, a magyarázat: „Csak online gépen indítható”. Visszavont gépen: „Visszavont eszközön nem indítható”. A friss passkeyt kérő műveletnél ez külön jelzés.
@@ -217,6 +217,6 @@ With tenant-wide `monitor.read`, **Alerts** shows open alerts and history. For a
 
 ### Known limits
 
-- Terminal, file manager and updates appear disabled in the menu, marked "In a later version"; they arrive in phase 3. Remote control and [scripts](szkriptek.md#english) lead to their pages, which say when the feature is not turned on for the device.
+- Terminal and file manager appear disabled in the menu, marked "In a later version"; they arrive in phase 3. Remote control, [scripts](szkriptek.md#english), [updates](frissitesek.md#english) and [restarts](karbantartas.md#restart) lead to their pages, which say when the feature is not turned on for the device.
 - The list returns at most 5000 devices without paging; MIDAS-035 measures load on a large fleet.
 - A pending restart comes from the `updates` check's `reboot_pending` reason. If a more severe update problem is present, it takes precedence and the restart flag is not shown.

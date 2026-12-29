@@ -64,6 +64,7 @@ pub(crate) struct Offers {
     /// The agent keeps a record of its runs and answers for them later.
     pub tracks: bool,
     pub restarts: bool,
+    pub patches: bool,
 }
 
 impl Offers {
@@ -74,6 +75,7 @@ impl Offers {
             scripts,
             tracks: scripts && has(midas_protocol::script::STATE_CAPABILITY),
             restarts: has(midas_protocol::restart::CAPABILITY),
+            patches: has(midas_protocol::patches::CAPABILITY),
         }
     }
 }
@@ -85,6 +87,12 @@ pub(crate) enum Order {
         inbound: mpsc::UnboundedSender<Body>,
     },
     Send(Box<Body>),
+    /// Attends to a run and opens it with this message.
+    Open {
+        run: Uuid,
+        inbound: mpsc::UnboundedSender<Body>,
+        message: Box<Body>,
+    },
     /// Announces a confirmed restart.
     Restart {
         run: Uuid,
@@ -196,6 +204,14 @@ impl Registration {
                     run: run.as_bytes().to_vec(),
                 }))
             }
+            Order::Open {
+                run,
+                inbound,
+                message,
+            } => {
+                self.attend(run, inbound);
+                Some(*message)
+            }
             Order::Restart { run, inbound } => {
                 self.attend(run, inbound);
                 Some(Body::RestartPrepare(midas_protocol::restart::Prepare {
@@ -226,6 +242,8 @@ impl Registration {
             Body::ScriptState(m) => (&m.run, 0),
             Body::RestartChallenge(m) => (&m.run, 0),
             Body::RestartProgress(m) => (&m.run, 0),
+            Body::PatchChallenge(m) => (&m.run, 0),
+            Body::PatchProgress(m) => (&m.run, 0),
             _ => return,
         };
         if *run != current.run {
@@ -269,7 +287,7 @@ impl Live {
             .insert(run, cancel);
         cancelled
     }
-    fn contains(&self, run: Uuid) -> bool {
+    pub fn contains(&self, run: Uuid) -> bool {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())

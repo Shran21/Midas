@@ -9,6 +9,7 @@ pub mod host;
 pub mod inventory;
 pub mod media;
 pub mod metrics;
+pub mod patches;
 pub mod profile;
 pub mod remote;
 

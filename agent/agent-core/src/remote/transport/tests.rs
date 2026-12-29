@@ -162,6 +162,7 @@ impl Fixture {
                 connection_id: connection.id.as_bytes().to_vec(),
                 scripts: None,
                 restarts: None,
+                patches: None,
                 remote: Some(wire::Context {
                     tenant: connection.tenant.as_bytes().to_vec(),
                     device: connection.device.as_bytes().to_vec(),

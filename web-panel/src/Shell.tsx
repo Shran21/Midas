@@ -24,6 +24,7 @@ import { DiscoveryView } from "./devices/DiscoveryView";
 import { Icon, type IconName } from "./Icon";
 import { type Copy, type Language, translations } from "./i18n";
 import { MaintenanceWindows } from "./maintenance/MaintenanceWindows";
+import { Patches } from "./patches/Patches";
 import { permissionNames } from "./permissions";
 import { type Preferences, remember, stored } from "./preferences";
 import { errorText, PreferenceControls } from "./SignIn";
@@ -45,17 +46,20 @@ type Section =
   | "customers"
   | "sessions";
 
+/** Any of these opens the automation page; each part checks its own. */
+const automationRights = [
+  "script.execute",
+  "script.manage",
+  "updates.manage",
+  "policy.manage",
+];
+
 const requirements: Record<Section, string[]> = {
   overview: [],
   devices: ["device.read"],
   discovery: ["device.enroll", "directory.discover"],
   alerts: ["monitor.read"],
-  automation: [
-    "script.execute",
-    "script.manage",
-    "updates.manage",
-    "policy.manage",
-  ],
+  automation: automationRights,
   access: ["access.manage"],
   audit: ["audit.read"],
   customers: [],
@@ -548,7 +552,7 @@ export function Shell({
     section === "automation" &&
     tenantId &&
     context.state === "ready" &&
-    ["script.manage", "script.execute", "policy.manage"].some((permission) =>
+    automationRights.some((permission) =>
       context.value.tenant_wide.includes(permission),
     )
   ) {
@@ -575,6 +579,17 @@ export function Shell({
             t={t}
             language={language}
             csrf={signedIn.csrf_token}
+            changes={changes}
+            fail={fail}
+            confirmIdentity={confirmIdentity}
+          />
+        )}
+        {context.value.tenant_wide.includes("updates.manage") && (
+          <Patches
+            key={`patches-${tenantId}`}
+            tenant={tenantId}
+            t={t}
+            language={language}
             changes={changes}
             fail={fail}
             confirmIdentity={confirmIdentity}

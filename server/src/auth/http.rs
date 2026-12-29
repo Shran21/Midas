@@ -259,6 +259,15 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             get(device_policy),
         )
         .route(
+            "/api/tenants/{id}/devices/{device}/patches",
+            get(device_patches),
+        )
+        .route("/api/tenants/{id}/patches", get(patches))
+        .route(
+            "/api/tenants/{id}/patches/{update}/{revision}/{level}/{scope}",
+            axum::routing::put(approve_patch).delete(withdraw_patch),
+        )
+        .route(
             "/api/tenants/{id}/devices/{device}/restarts",
             get(device_restarts).post(request_restart),
         )
@@ -1205,6 +1214,74 @@ async fn device_policy(
             .device_policy(&state.sessions, &context.token, id, device)
             .await?,
     ))
+}
+
+async fn device_patches(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, device)): Path<(Uuid, Uuid)>,
+) -> Result<Json<crate::patches::DevicePatches>> {
+    Ok(Json(
+        enrollment(&state)?
+            .device_patches(&state.sessions, &context.token, id, device)
+            .await?,
+    ))
+}
+
+async fn patches(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<crate::patches::Overview>> {
+    Ok(Json(
+        enrollment(&state)?
+            .patches(&state.sessions, &context.token, id)
+            .await?,
+    ))
+}
+
+type PatchPath = (Uuid, Uuid, i32, crate::policy::Level, Uuid);
+
+async fn approve_patch(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, update, revision, level, scope)): Path<PatchPath>,
+    Json(body): Json<crate::patches::ApprovalSpec>,
+) -> Result<StatusCode> {
+    let known = enrollment(&state)?
+        .approve_patch(
+            &state.sessions,
+            &context.token,
+            id,
+            (update, revision),
+            (level, scope),
+            &body,
+        )
+        .await?;
+    if !known {
+        return Err(Failure(StatusCode::NOT_FOUND, "not_found"));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn withdraw_patch(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, update, revision, level, scope)): Path<PatchPath>,
+) -> Result<StatusCode> {
+    let removed = enrollment(&state)?
+        .withdraw_patch(
+            &state.sessions,
+            &context.token,
+            id,
+            (update, revision),
+            (level, scope),
+        )
+        .await?;
+    if !removed {
+        return Err(Failure(StatusCode::NOT_FOUND, "not_found"));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn device_restarts(

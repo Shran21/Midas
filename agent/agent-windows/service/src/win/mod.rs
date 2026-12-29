@@ -9,6 +9,7 @@ pub mod indicator;
 pub mod inject;
 pub mod inventory;
 pub mod network;
+pub mod patches;
 pub mod remote_ipc;
 pub mod restart;
 pub mod scripts;

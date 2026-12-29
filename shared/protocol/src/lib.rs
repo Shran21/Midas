@@ -9,6 +9,7 @@ use prost::Message;
 
 pub mod directory;
 pub mod enrollment;
+pub mod patches;
 pub mod policy;
 pub mod remote;
 pub mod restart;
@@ -50,7 +51,7 @@ impl VersionRange {
 pub struct Envelope {
     #[prost(
         oneof = "Body",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51"
     )]
     pub body: Option<Body>,
 }
@@ -153,6 +154,18 @@ pub enum Body {
     RestartProgress(restart::Progress),
     #[prost(message, tag = "45")]
     RestartCancel(restart::Cancel),
+    #[prost(message, tag = "46")]
+    PatchReport(patches::Report),
+    #[prost(message, tag = "47")]
+    PatchPrepare(patches::Prepare),
+    #[prost(message, tag = "48")]
+    PatchChallenge(patches::Challenge),
+    #[prost(message, tag = "49")]
+    PatchDeliver(patches::Deliver),
+    #[prost(message, tag = "50")]
+    PatchProgress(patches::Progress),
+    #[prost(message, tag = "51")]
+    PatchQuery(patches::Query),
 }
 
 /// First message from the agent.
@@ -197,6 +210,9 @@ pub struct Welcome {
     /// Present when the agent offers restarts.
     #[prost(message, optional, tag = "7")]
     pub restarts: Option<remote::Context>,
+    /// Present when the agent handles updates.
+    #[prost(message, optional, tag = "8")]
+    pub patches: Option<remote::Context>,
 }
 
 /// Refused handshake; the server closes the connection after sending it.

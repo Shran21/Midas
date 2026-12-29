@@ -80,6 +80,10 @@ pub struct Config {
     /// administrator of this device turns it on.
     #[serde(default)]
     pub restarts: bool,
+    /// Reports missing updates of the operating system and installs those approved on the
+    /// server. Off unless an administrator of this device turns it on.
+    #[serde(default)]
+    pub updates: bool,
 }
 
 impl Config {
@@ -189,6 +193,7 @@ mod tests {
             remote_support: false,
             scripts: false,
             restarts: false,
+            updates: false,
         }
     }
 
@@ -225,6 +230,7 @@ mod tests {
         );
         assert!(!serde_json::from_str::<Config>(earlier).unwrap().scripts);
         assert!(!serde_json::from_str::<Config>(earlier).unwrap().restarts);
+        assert!(!serde_json::from_str::<Config>(earlier).unwrap().updates);
         let enabled = earlier.replace('}', r#","remote_support":true}"#);
         assert!(
             serde_json::from_str::<Config>(&enabled)

@@ -119,6 +119,7 @@ mod windows {
             remote_support: false,
             scripts: false,
             restarts: false,
+            updates: false,
         };
         let token = target
             .token_file

@@ -1,0 +1,113 @@
+# Windows-frissítések / Windows updates
+
+[English](#english)
+
+## Magyar
+
+2026. december 30. · MIDAS-064 · SERVER-01, SERVER-04
+
+Az agent jelenti, milyen Windows-frissítések hiányoznak a gépről. A kezelő jóváhagyja őket, a gép pedig a karbantartási ablakában telepíti. A telepítés akkor számít késznek, ha egy későbbi keresés már nem találja hiányzónak a frissítést.
+
+### Bekapcsolás
+
+A frissítéskezelés alapból ki van kapcsolva. A gép rendszergazdája az agent `config.json` fájljában az `updates` értékét `true`-ra állítja, majd újraindítja a szolgáltatást.
+
+Az agent a Windows Update saját felületét és a gépen beállított forrást használja, WSUS esetén azt. A Windows automatikus frissítését nem kapcsolja ki: ha az be van állítva, a jóváhagyástól függetlenül is telepíthet. Illesztőprogramokat az agent nem kezel. Linuxon a frissítéskezelés a MIDAS-066 része.
+
+### Keresés
+
+Az agent induláskor, naponta egyszer, telepítés után és a panel „Keresés most” gombjára keres. Sikertelen keresésnél a hibakód látszik, és a lista a korábbi állapotot mutatja.
+
+### Jóváhagyás
+
+- Az **Automatizálás** nézetben, `updates.manage` joggal az egész ügyfélre és friss passkeyjel.
+- Egy csoportra vagy a teljes ügyfélre szól. Ajánlott először egy próbacsoportnak jóváhagyni, és az eredmény után mindenkinek.
+- Egy frissítés egy pontos verziójára vonatkozik. Új verzióhoz új jóváhagyás kell.
+- A telepítés előtt a szerver újra ellenőrzi, hogy a jóváhagyónak megvan-e még a joga az adott gépre.
+- Visszavonható. A már megkezdett telepítést ez nem szakítja meg.
+- Nem hagyható jóvá, amihez licencfeltételt kell elfogadni, vagy ami telepítés közben kérdezhet: ezeket valakinek a gépen kell telepítenie.
+
+### Telepítés
+
+- A [karbantartási ablakban](karbantartas.md) indul, ha abból még legalább egy óra hátravan. A telepítés túlnyúlhat az ablak végén, mert félbeszakítani nem biztonságos. Szerveren ablak nélkül nem indul; munkaállomáson ablak nélkül bármikor indulhat.
+- Aktív távsegítés vagy futó szkript alatt nem indul. A várakozás oka az eszközoldalon látszik.
+- Az agent csak az aláírt engedélyben szereplő frissítéseket telepíti, és egy engedélyt csak egyszer hajt végre. Megszakadt kapcsolat a telepítést nem állítja le; az eredményt a szerver utólag lekérdezi.
+- Sikertelen frissítést a rendszer egy nap múlva próbál újra.
+
+### Újraindítás
+
+Ha a telepítés befejezéséhez újraindítás kell:
+
+- **Munkaállomás:** ha a jóváhagyás engedte, a rendszer [újraindítást](karbantartas.md#újraindítás) kér 15 perces figyelmeztetéssel, legfeljebb három halasztással, a karbantartási ablakban. Ehhez a gépen a `restarts` beállítás is kell.
+- **Szerver:** magától soha nem indul újra. Az eszközoldalon külön kell kérni.
+
+A telepítés addig „újraindításra vár” állapotú. Az újraindulás után új keresés igazolja.
+
+### API
+
+| Végpont | Művelet |
+| --- | --- |
+| `GET /api/tenants/{id}/patches` | hiányzó frissítések és jóváhagyások |
+| `PUT`, `DELETE …/patches/{frissítés}/{verzió}/{szint}/{hatókör}` | jóváhagyás, visszavonás; a szint `tenant` vagy `group` |
+| `GET …/devices/{gép}/patches` | a gép hiányzó frissítései és telepítései |
+
+Auditesemények: `patches.approve`, `patches.withdraw`, `patches.install`, `patches.end`.
+
+### Ellenőrzés
+
+Az adatbázisos teszt valódi agentkapcsolaton, helyettesített Windows Update-tel vizsgálja a próbacsoportra szűkített jóváhagyást, a telepítést, az újraindítást, az utólagos igazolást, a hamisan sikeresnek jelentett telepítést, a jogvesztést és a megszakadt kapcsolatot. Valódi frissítést egyik teszt sem keres és nem telepít. A tesztgépes próba a [végső ellenőrzés](vegso-ellenorzes.md) része.
+
+## English
+
+December 30, 2026 · MIDAS-064 · SERVER-01, SERVER-04
+
+The agent reports which Windows updates a device is missing. An operator approves them, and the device installs them in its maintenance window. An installation counts as done when a later search no longer finds the update missing.
+
+### Turning it on
+
+Update management is off by default. An administrator of the device sets `updates` to `true` in the agent's `config.json` and restarts the service.
+
+The agent uses Windows Update's own interface and the source configured on the device, WSUS included. It does not turn off Windows' automatic updates: where those are configured, they may install regardless of approvals. The agent does not handle drivers. Updates on Linux belong to MIDAS-066.
+
+### Searching
+
+The agent searches at start, once a day, after an installation, and on the panel's "Search now" button. When a search fails, its error code is shown and the list keeps the earlier state.
+
+### Approval
+
+- In the **Automation** view, with `updates.manage` for the whole customer and a fresh passkey.
+- It is for a group or the whole customer. Approve for a trial group first, and for everyone after its result.
+- It covers one exact revision of an update. A new revision needs a new approval.
+- Before an installation the server checks again that whoever approved it still has the right for that device.
+- It can be withdrawn. That does not interrupt an installation that already started.
+- What needs consent to licence terms, or may ask questions while installing, cannot be approved: somebody has to install it at the device.
+
+### Installation
+
+- It starts in the [maintenance window](karbantartas.md#english) when at least an hour of it is left. It may run past the end of the window, because interrupting it is not safe. On a server without a window it does not start; on a workstation without one it may start at any time.
+- It does not start during active remote support or while a script runs. The device page shows what it waits for.
+- The agent installs only the updates named in the signed grant, and carries out a grant only once. A broken connection does not stop the installation; the server asks for the result later.
+- A failed update is tried again after a day.
+
+### Restart
+
+When finishing the installation needs a restart:
+
+- **Workstation:** when the approval allowed it, the system requests a [restart](karbantartas.md#restart) with a 15-minute warning and at most three postponements, within the maintenance window. The device also needs its `restarts` setting on.
+- **Server:** it never restarts by itself. Request that separately on the device page.
+
+Until then the installation is "waiting for a restart". A new search confirms it afterwards.
+
+### API
+
+| Endpoint | Operation |
+| --- | --- |
+| `GET /api/tenants/{id}/patches` | missing updates and approvals |
+| `PUT`, `DELETE …/patches/{update}/{revision}/{level}/{scope}` | approve, withdraw; the level is `tenant` or `group` |
+| `GET …/devices/{device}/patches` | the device's missing updates and installations |
+
+Audit events: `patches.approve`, `patches.withdraw`, `patches.install`, `patches.end`.
+
+### Verification
+
+The database test uses a real agent connection with a stand-in for Windows Update. It covers an approval limited to a trial group, the installation, the restart, the later confirmation, an installation falsely reported as successful, a lost right and a broken connection. No test searches for or installs a real update. The trial on test computers is part of the [final verification](vegso-ellenorzes.md#english).

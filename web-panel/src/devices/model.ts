@@ -105,7 +105,6 @@ const catalogue: Definition[] = [
     permission: "updates.manage",
     scope: "device",
     needsAgent: false,
-    planned: true,
   },
   {
     id: "restart",
@@ -278,7 +277,15 @@ export function hostCapabilities(device: DeviceSummary): {
           ? "available"
           : "notEnabled",
       },
-      ...(["terminal", "files", "updates"] as const).map((id) => ({
+      {
+        id: "updates",
+        state: device.capabilities.includes("patches.install")
+          ? "available"
+          : device.platform === "linux"
+            ? "linuxLater"
+            : "notEnabled",
+      },
+      ...(["terminal", "files"] as const).map((id) => ({
         id,
         state: "planned" as const,
       })),

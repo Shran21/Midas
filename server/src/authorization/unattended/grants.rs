@@ -40,6 +40,21 @@ impl GrantAuthority {
     pub fn public_key(&self) -> [u8; 32] {
         self.signer.public_key()
     }
+    /// Signs an update installation for this very connection, while it is live.
+    pub(crate) fn sign_patches(
+        &self,
+        claims: &midas_remote_auth::patches::Claims,
+    ) -> Result<SignedGrant> {
+        if !self.source.is_live() {
+            return Err(AccessError::Offline);
+        }
+        if claims.connection != self.connection {
+            return Err(AccessError::Denied);
+        }
+        self.signer
+            .sign_patches(claims)
+            .map_err(|_| AccessError::InvalidInput)
+    }
     /// Signs a restart for this very connection, while it is live.
     pub(crate) fn sign_restart(
         &self,

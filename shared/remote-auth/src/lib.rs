@@ -5,6 +5,7 @@ use ring::{
 };
 use uuid::Uuid;
 
+pub mod patches;
 pub mod restart;
 pub mod script;
 

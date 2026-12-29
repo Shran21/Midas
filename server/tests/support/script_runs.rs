@@ -305,18 +305,20 @@ struct Connected {
 
 /// The device's agent on a fresh connection, with the record it kept.
 fn connect(ctx: &Context<'_>, echo: &Arc<Echo>) -> Connected {
-    connect_as(ctx, echo, None)
+    connect_as(ctx, echo, None, None)
 }
 
 fn connect_as(
     ctx: &Context<'_>,
     echo: &Arc<Echo>,
     restarts: Option<midas_agent_core::restart::Host>,
+    patches: Option<midas_agent_core::patches::Host>,
 ) -> Connected {
     use midas_agent_core::connection::{Settings, Status, run};
     let mut settings = Settings::new("127.0.0.1".into(), ctx.port, ctx.tls.clone(), "windows");
     settings.scripts = Some(echo.host(ctx));
     settings.restarts = restarts;
+    settings.patches = patches;
     settings.uptime = Some(|| Some(UPTIME.load(Ordering::Relaxed)));
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let (status, _) = tokio::sync::watch::channel(Status::Stopped);
@@ -755,7 +757,7 @@ pub async fn restarts(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Ec
     agent.cut().await;
 
     // A user asks for later; the second time that is no longer offered.
-    let agent = connect_as(ctx, echo, Some(host.clone()));
+    let agent = connect_as(ctx, echo, Some(host.clone()), None);
     for _ in 0..200 {
         ctx.enrollment.script_tick().await.unwrap();
         if latest().await["postponed"] == 1 {
@@ -815,13 +817,13 @@ pub async fn restarts(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Ec
         }
         panic!("the agent never came back");
     };
-    let agent = connect_as(ctx, echo, Some(host.clone()));
+    let agent = connect_as(ctx, echo, Some(host.clone()), None);
     online(admin).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(latest().await["status"], "restarting");
     agent.cut().await;
     UPTIME.store(0, Ordering::Relaxed);
-    let agent = connect_as(ctx, echo, Some(host.clone()));
+    let agent = connect_as(ctx, echo, Some(host.clone()), None);
     until("returned").await;
     assert_eq!(*machine.restarted.lock().unwrap(), 1, "carried out once");
 
@@ -847,4 +849,286 @@ pub async fn restarts(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Ec
     let ends: Vec<String> = sqlx::query_scalar("SELECT details->>'result' FROM midas.tenant_audit WHERE tenant_id = $1 AND action IN ('restart.postpone', 'restart.end') ORDER BY sequence")
         .bind(ctx.tenant).fetch_all(&mut *admin).await.unwrap();
     assert_eq!(ends, ["postponed", "returned", "cancelled", "failed"]);
+}
+
+/// Stands in for Windows Update: installing takes an update off the list unless told otherwise.
+#[derive(Default)]
+struct Source {
+    missing: Mutex<Vec<midas_protocol::patches::Missing>>,
+    installs: Mutex<Vec<Vec<uuid::Uuid>>>,
+    /// Claims success but changes nothing.
+    lies: AtomicBool,
+    restart: AtomicBool,
+    held: Mutex<()>,
+}
+
+impl Source {
+    fn offer(&self, title: &str, terms: bool) -> uuid::Uuid {
+        let id = uuid::Uuid::new_v4();
+        self.missing
+            .lock()
+            .unwrap()
+            .push(midas_protocol::patches::Missing {
+                item: Some(midas_agent_core::patches::item(id, 1)),
+                title: title.into(),
+                articles: vec!["5000001".into()],
+                severity: "critical".into(),
+                bytes: 1024,
+                restart: midas_protocol::patches::Restart::Possible as i32,
+                terms,
+                interactive: false,
+            });
+        id
+    }
+}
+
+impl midas_agent_core::patches::Updater for Source {
+    fn search(&self) -> Result<Vec<midas_protocol::patches::Missing>, i32> {
+        Ok(self.missing.lock().unwrap().clone())
+    }
+    fn install(
+        &self,
+        items: &[(uuid::Uuid, i32)],
+    ) -> Result<midas_agent_core::patches::Installed, i32> {
+        self.installs
+            .lock()
+            .unwrap()
+            .push(items.iter().map(|(id, _)| *id).collect());
+        drop(self.held.lock().unwrap());
+        if !self.lies.load(Ordering::Acquire) {
+            self.missing.lock().unwrap().retain(|missing| {
+                let id = &missing.item.as_ref().unwrap().id;
+                !items.iter().any(|(item, _)| item.as_bytes()[..] == id[..])
+            });
+        }
+        Ok(midas_agent_core::patches::Installed {
+            results: items
+                .iter()
+                .map(|(id, revision)| midas_protocol::patches::ItemResult {
+                    item: Some(midas_agent_core::patches::item(*id, *revision)),
+                    outcome: midas_protocol::patches::Outcome::Installed as i32,
+                    code: 0,
+                })
+                .collect(),
+            restart: self.restart.load(Ordering::Acquire),
+        })
+    }
+}
+
+/// Missing updates arrive, an approval installs exactly them, and a later search confirms it.
+pub async fn patches(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo>) {
+    let base = format!("/api/tenants/{}", ctx.tenant);
+    let device = format!("{base}/devices/{}/patches", ctx.device);
+    let send = async |method: &str, path: &str, body: Option<Value>| {
+        let (status, value, _) = call(ctx.app, method, path, Some(ctx.manager), body, &[]).await;
+        (status, value)
+    };
+    let view = async || send("GET", &device, None).await.1;
+    // Lets the scheduler work until the device's latest installation has this state.
+    let until = async |status: &str| {
+        for _ in 0..300 {
+            ctx.enrollment.script_tick().await.unwrap();
+            let run = view().await["runs"][0].clone();
+            if run["status"] == status {
+                return run;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("never became {status}: {}", view().await);
+    };
+    let kind: String = sqlx::query_scalar("SELECT kind FROM midas.devices WHERE id = $1")
+        .bind(ctx.device)
+        .fetch_one(&mut *admin)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE midas.devices SET kind = 'workstation' WHERE id = $1")
+        .bind(ctx.device)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+
+    let source = Arc::new(Source::default());
+    let first = source.offer("Első javítás", false);
+    let terms = source.offer("Feltételes javítás", true);
+    let root = std::env::temp_dir().join(format!("midas-updates-{}", uuid::Uuid::new_v4()));
+    let host = midas_agent_core::patches::Host::open(source.clone(), root, ctx.tenant, ctx.device)
+        .unwrap();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let searching = tokio::spawn(host.clone().schedule(Duration::ZERO, stopped));
+    let seen = async |count: usize| {
+        for _ in 0..200 {
+            if view().await["missing"].as_array().unwrap().len() == count {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("never {count} missing: {}", view().await);
+    };
+    // Searches closer than this count as the same one.
+    let apart = async || tokio::time::sleep(Duration::from_secs(6)).await;
+    let agent = connect_as(ctx, echo, None, Some(host.clone()));
+    seen(2).await;
+    let (_, overview) = send("GET", &format!("{base}/patches"), None).await;
+    assert_eq!(overview["devices"], 1);
+    assert_eq!(overview["missing"][0]["devices"], 1);
+
+    let group = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO midas.device_groups (tenant_id, id, name) VALUES ($1, $2, 'Próba')")
+        .bind(ctx.tenant)
+        .bind(group)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    let approval = |update: uuid::Uuid, scope: &str| format!("{base}/patches/{update}/1/{scope}");
+    let trial = format!("group/{group}");
+    let everyone = format!("tenant/{}", ctx.tenant);
+    let restart = |restart: bool| Some(json!({ "restart": restart }));
+    for (path, expected) in [
+        (
+            approval(uuid::Uuid::new_v4(), &trial),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            approval(first, &format!("site/{group}")),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            approval(first, &format!("group/{}", uuid::Uuid::new_v4())),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        assert_eq!(send("PUT", &path, restart(true)).await.0, expected);
+    }
+
+    // Approved for the trial group only: nothing happens to a device outside it. What needs
+    // consent to its terms is never installed.
+    source.restart.store(true, Ordering::Release);
+    for update in [first, terms] {
+        assert_eq!(
+            send("PUT", &approval(update, &trial), restart(true))
+                .await
+                .0,
+            StatusCode::NO_CONTENT
+        );
+    }
+    ctx.enrollment.script_tick().await.unwrap();
+    assert_eq!(view().await["runs"], json!([]));
+    sqlx::query("INSERT INTO midas.device_group_members (tenant_id, group_id, device_id) VALUES ($1, $2, $3)")
+        .bind(ctx.tenant).bind(group).bind(ctx.device).execute(&mut *admin).await.unwrap();
+    let run = until("restart").await;
+    assert_eq!(run["items"].as_array().unwrap().len(), 1);
+    assert_eq!(*source.installs.lock().unwrap(), [vec![first]]);
+    let restarts: Vec<(i32, i32, bool)> = sqlx::query_as("SELECT warning_seconds, postponements, outside_window FROM midas.device_restarts WHERE tenant_id = $1 AND status = 'waiting'")
+        .bind(ctx.tenant).fetch_all(&mut *admin).await.unwrap();
+    assert_eq!(restarts, [(900, 3, false)]);
+    sqlx::query("UPDATE midas.device_restarts SET status = 'cancelled', finished_at = clock_timestamp() WHERE tenant_id = $1 AND status = 'waiting'")
+        .bind(ctx.tenant).execute(&mut *admin).await.unwrap();
+
+    // After the restart a new search confirms it.
+    agent.cut().await;
+    apart().await;
+    let agent = connect_as(ctx, echo, None, Some(host.clone()));
+    until("verifying").await;
+    host.refresh();
+    until("done").await;
+
+    // An update that claims success and stays missing has failed, and is not tried again at once.
+    source.restart.store(false, Ordering::Release);
+    source.lies.store(true, Ordering::Release);
+    let liar = source.offer("Makacs javítás", false);
+    apart().await;
+    host.refresh();
+    seen(2).await;
+    send("PUT", &approval(liar, &everyone), restart(false)).await;
+    // The agent searches by itself once it installed something.
+    assert_eq!(until("failed").await["reason"], "still_missing");
+    for _ in 0..3 {
+        ctx.enrollment.script_tick().await.unwrap();
+    }
+    assert_eq!(source.installs.lock().unwrap().len(), 2);
+    source.lies.store(false, Ordering::Release);
+
+    // Without the right of whoever approved it nothing is installed.
+    let last = source.offer("Utolsó javítás", false);
+    apart().await;
+    host.refresh();
+    seen(3).await;
+    send("PUT", &approval(last, &everyone), restart(false)).await;
+    sqlx::query("INSERT INTO midas.permission_overrides (tenant_id, id, operator_id, permission, effect) SELECT tenant_id, gen_random_uuid(), approved_by, 'updates.manage', 'deny' FROM midas.patch_approvals WHERE tenant_id = $1 LIMIT 1")
+        .bind(ctx.tenant).execute(&mut *admin).await.unwrap();
+    let mut reason = None;
+    for _ in 0..100 {
+        ctx.enrollment.script_tick().await.unwrap();
+        reason = sqlx::query_scalar::<_, Option<String>>(
+            "SELECT reason FROM midas.patch_runs WHERE tenant_id = $1 AND status = 'waiting'",
+        )
+        .bind(ctx.tenant)
+        .fetch_optional(&mut *admin)
+        .await
+        .unwrap()
+        .flatten();
+        if reason.as_deref() == Some("denied") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(reason.as_deref(), Some("denied"));
+    sqlx::query("DELETE FROM midas.permission_overrides WHERE tenant_id = $1 AND permission = 'updates.manage'")
+        .bind(ctx.tenant).execute(&mut *admin).await.unwrap();
+
+    // The connection breaks while it installs: it goes on, once, and the result is found out.
+    {
+        let source = source.clone();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (holding, held) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _held = source.held.lock().unwrap();
+            holding.send(()).unwrap();
+            released.recv().unwrap();
+        });
+        held.recv().unwrap();
+        until("installing").await;
+        agent.cut().await;
+        let agent = connect_as(ctx, echo, None, Some(host.clone()));
+        apart().await;
+        assert_eq!(until("installing").await["finished_at"], Value::Null);
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        until("done").await;
+        agent.cut().await;
+    }
+    assert_eq!(source.installs.lock().unwrap().len(), 3);
+    assert_eq!(source.installs.lock().unwrap()[2], [last]);
+
+    let ends: Vec<String> = sqlx::query_scalar("SELECT details->>'result' FROM midas.tenant_audit WHERE tenant_id = $1 AND action = 'patches.end' ORDER BY sequence")
+        .bind(ctx.tenant).fetch_all(&mut *admin).await.unwrap();
+    assert_eq!(ends, ["done", "failed", "done"]);
+    assert_eq!(
+        send("DELETE", &approval(last, &everyone), None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send("DELETE", &approval(last, &everyone), None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    stop.send_replace(true);
+    searching.await.unwrap();
+    for sql in [
+        "DELETE FROM midas.patch_approvals WHERE tenant_id = $1 AND scope_id = $2",
+        "DELETE FROM midas.device_group_members WHERE tenant_id = $1 AND group_id = $2",
+        "DELETE FROM midas.device_groups WHERE tenant_id = $1 AND id = $2",
+    ] {
+        sqlx::query(sql)
+            .bind(ctx.tenant)
+            .bind(group)
+            .execute(&mut *admin)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE midas.devices SET kind = $2 WHERE id = $1")
+        .bind(ctx.device)
+        .bind(kind)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
 }
