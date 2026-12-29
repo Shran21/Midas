@@ -4,6 +4,7 @@ import type {
   WindowScope,
   WindowSpec,
 } from "./maintenance/model";
+import type { NewRestart, RestartView } from "./maintenance/restart";
 import type { Transfer } from "./remote/model";
 import type {
   JobView,
@@ -532,6 +533,29 @@ export const api = {
     ),
   deviceMaintenance: (tenant: string, device: string) =>
     request<DeviceMaintenance>(`${devicePath(tenant, device)}/maintenance`),
+  restarts: (tenant: string, device: string) =>
+    request<RestartView[]>(`${devicePath(tenant, device)}/restarts`),
+  requestRestart: (
+    tenant: string,
+    device: string,
+    body: NewRestart,
+    csrf: string,
+  ) =>
+    request<RestartView>(`${devicePath(tenant, device)}/restarts`, {
+      method: "POST",
+      body,
+      csrf,
+    }),
+  cancelRestart: (
+    tenant: string,
+    device: string,
+    restart: string,
+    csrf: string,
+  ) =>
+    request<void>(`${devicePath(tenant, device)}/restarts/${restart}`, {
+      method: "DELETE",
+      csrf,
+    }),
   scriptJobs: (tenant: string) =>
     request<JobView[]>(`/api/tenants/${tenant}/script-jobs`),
   createScriptJob: (tenant: string, body: NewJob, csrf: string) =>

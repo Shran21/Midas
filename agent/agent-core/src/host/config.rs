@@ -76,6 +76,10 @@ pub struct Config {
     /// unless an administrator of this device turns it on.
     #[serde(default)]
     pub scripts: bool,
+    /// Lets operators restart this device after a warning to whoever is signed in. Off unless an
+    /// administrator of this device turns it on.
+    #[serde(default)]
+    pub restarts: bool,
 }
 
 impl Config {
@@ -184,6 +188,7 @@ mod tests {
             name: "PC-01".into(),
             remote_support: false,
             scripts: false,
+            restarts: false,
         }
     }
 
@@ -219,6 +224,7 @@ mod tests {
                 .remote_support
         );
         assert!(!serde_json::from_str::<Config>(earlier).unwrap().scripts);
+        assert!(!serde_json::from_str::<Config>(earlier).unwrap().restarts);
         let enabled = earlier.replace('}', r#","remote_support":true}"#);
         assert!(
             serde_json::from_str::<Config>(&enabled)

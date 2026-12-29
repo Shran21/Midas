@@ -291,6 +291,9 @@ pub struct Probes {
     /// Opens the platform's script runner on its working directory; called only when the
     /// configuration turns scripts on.
     pub scripts: Option<OpenScripts>,
+    /// Restarts this platform; offered only when the configuration turns restarts on.
+    pub restarter: Option<Arc<dyn crate::restart::Restarter>>,
+    pub uptime: Option<fn() -> Option<u64>>,
     pub inventory: Option<crate::inventory::Collector>,
     pub health: Option<crate::health::Checker>,
     /// Health check ids the platform implements; each becomes a `health.<id>` capability.
@@ -406,9 +409,32 @@ pub async fn serve(
             }
         }
     });
+    let restarts = probes
+        .restarter
+        .filter(|_| config.restarts)
+        .and_then(|restarter| {
+            let (tenant, device) = crate::enrollment::device_identity(&certificate)?;
+            match crate::script::journal::Journal::open(paths.root.join("restarts")) {
+                Ok(journal) => {
+                    tracing::info!("restarts are on");
+                    Some(crate::restart::Host {
+                        restarter,
+                        journal: Arc::new(journal),
+                        tenant,
+                        device,
+                    })
+                }
+                Err(error) => {
+                    tracing::error!(%error, "restarts disabled: no place to write them down");
+                    None
+                }
+            }
+        });
     let settings = Settings {
         remote,
         scripts,
+        restarts,
+        uptime: probes.uptime,
         sessions: probes.sessions,
         directory,
         metrics: Some(buffer),
@@ -444,6 +470,8 @@ mod tests {
             sessions: None,
             remote: None,
             scripts: None,
+            restarter: None,
+            uptime: None,
             inventory: Some(Arc::new(crate::inventory::Snapshot::new)),
             health: Some(Arc::new(|_: &crate::health::Thresholds| Vec::new())),
             checks: vec![crate::health::SERVICES, crate::health::STORAGE],

@@ -259,6 +259,14 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             get(device_policy),
         )
         .route(
+            "/api/tenants/{id}/devices/{device}/restarts",
+            get(device_restarts).post(request_restart),
+        )
+        .route(
+            "/api/tenants/{id}/devices/{device}/restarts/{restart}",
+            axum::routing::delete(cancel_restart),
+        )
+        .route(
             "/api/tenants/{id}/devices/{device}/maintenance",
             get(device_maintenance),
         )
@@ -1197,6 +1205,41 @@ async fn device_policy(
             .device_policy(&state.sessions, &context.token, id, device)
             .await?,
     ))
+}
+
+async fn device_restarts(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, device)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Vec<crate::restarts::RestartView>>> {
+    Ok(Json(
+        enrollment(&state)?
+            .device_restarts(&state.sessions, &context.token, id, device)
+            .await?,
+    ))
+}
+
+async fn request_restart(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, device)): Path<(Uuid, Uuid)>,
+    Json(body): Json<crate::restarts::NewRestart>,
+) -> Result<(StatusCode, Json<crate::restarts::RestartView>)> {
+    let view = enrollment(&state)?
+        .request_restart(&state.sessions, &context.token, id, device, &body)
+        .await?;
+    Ok((StatusCode::ACCEPTED, Json(view)))
+}
+
+async fn cancel_restart(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, device, restart)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .cancel_restart(&state.sessions, &context.token, id, device, restart)
+        .await?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn device_maintenance(

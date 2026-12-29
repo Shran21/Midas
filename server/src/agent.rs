@@ -135,20 +135,10 @@ async fn serve(
         }
         _ => None,
     };
+    let offers = crate::script_runs::Offers::from(&hello.capabilities);
     let mut scripts = match (&protocol.identities, &admission) {
-        (Some(identities), Some(admission))
-            if hello
-                .capabilities
-                .iter()
-                .any(|c| c == midas_protocol::script::CAPABILITY) =>
-        {
-            match identities.script_agents.register(
-                admission,
-                hello
-                    .capabilities
-                    .iter()
-                    .any(|c| c == midas_protocol::script::STATE_CAPABILITY),
-            ) {
+        (Some(identities), Some(admission)) if offers.scripts || offers.restarts => {
+            match identities.script_agents.register(admission, offers) {
                 Ok(registration) => Some(registration),
                 Err(_) => return,
             }
@@ -167,8 +157,14 @@ async fn serve(
             .as_ref()
             .zip(admission.as_ref())
             .map(|(registration, admission)| registration.context(admission)),
+        restarts: scripts
+            .as_ref()
+            .filter(|_| offers.restarts)
+            .zip(admission.as_ref())
+            .map(|(registration, admission)| registration.context(admission)),
         scripts: scripts
             .as_ref()
+            .filter(|_| offers.scripts)
             .zip(admission.as_ref())
             .map(|(registration, admission)| registration.context(admission)),
     });
@@ -201,6 +197,12 @@ async fn serve(
             .is_err()
     {
         tracing::error!("device capabilities could not be recorded");
+    }
+    if let (Some(identities), Some(identity), Some(uptime)) =
+        (&protocol.identities, identity, hello.uptime_seconds)
+        && let Err(error) = identities.restart_returned(identity, uptime).await
+    {
+        tracing::error!(?error, "return after a restart could not be recorded");
     }
     if !assign(&mut socket, &protocol, identity, &mut assigned).await
         || !send_policy(&mut socket, &protocol, identity, &mut policy).await
@@ -318,7 +320,9 @@ async fn serve(
                 | Body::ScriptStarted(_)
                 | Body::ScriptOutput(_)
                 | Body::ScriptEnded(_)
-                | Body::ScriptState(_)),
+                | Body::ScriptState(_)
+                | Body::RestartChallenge(_)
+                | Body::RestartProgress(_)),
             )) => {
                 if let Some(scripts) = &mut scripts {
                     scripts.receive(message);

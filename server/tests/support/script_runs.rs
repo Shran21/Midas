@@ -295,6 +295,9 @@ pub async fn lost(ctx: &Context<'_>, path: &str) {
     panic!("the run of a vanished agent stayed open");
 }
 
+/// What the agents of these tests say about their uptime.
+static UPTIME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1_000_000);
+
 struct Connected {
     stop: tokio::sync::watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
@@ -302,9 +305,19 @@ struct Connected {
 
 /// The device's agent on a fresh connection, with the record it kept.
 fn connect(ctx: &Context<'_>, echo: &Arc<Echo>) -> Connected {
+    connect_as(ctx, echo, None)
+}
+
+fn connect_as(
+    ctx: &Context<'_>,
+    echo: &Arc<Echo>,
+    restarts: Option<midas_agent_core::restart::Host>,
+) -> Connected {
     use midas_agent_core::connection::{Settings, Status, run};
     let mut settings = Settings::new("127.0.0.1".into(), ctx.port, ctx.tls.clone(), "windows");
     settings.scripts = Some(echo.host(ctx));
+    settings.restarts = restarts;
+    settings.uptime = Some(|| Some(UPTIME.load(Ordering::Relaxed)));
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let (status, _) = tokio::sync::watch::channel(Status::Stopped);
     let task = tokio::spawn(async move {
@@ -635,4 +648,203 @@ async fn maintenance(
         .execute(&mut *admin)
         .await
         .unwrap();
+}
+
+/// Stands in for the operating system: users ask for later once, and nothing really restarts.
+#[derive(Default)]
+struct Machine {
+    asked: Mutex<Vec<bool>>,
+    restarted: Mutex<usize>,
+    /// Holds the notice open until it is withdrawn.
+    waits: AtomicBool,
+}
+
+impl midas_agent_core::restart::Restarter for Machine {
+    fn warn(
+        &self,
+        _: Duration,
+        may_postpone: bool,
+        stop: &AtomicBool,
+    ) -> midas_agent_core::restart::Answer {
+        self.asked.lock().unwrap().push(may_postpone);
+        while self.waits.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        midas_agent_core::restart::Answer::Postpone
+    }
+    fn restart(&self) -> std::io::Result<()> {
+        *self.restarted.lock().unwrap() += 1;
+        Ok(())
+    }
+}
+
+/// A confirmed restart: postponed once, carried out once, and done only with a fresh uptime.
+pub async fn restarts(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo>) {
+    let path = format!(
+        "/api/tenants/{}/devices/{}/restarts",
+        ctx.tenant, ctx.device
+    );
+    let send = async |method: &str, path: &str, body: Option<Value>| {
+        let (status, value, _) = call(ctx.app, method, path, Some(ctx.manager), body, &[]).await;
+        (status, value)
+    };
+    let name: String = sqlx::query_scalar("SELECT name FROM midas.devices WHERE id = $1")
+        .bind(ctx.device)
+        .fetch_one(&mut *admin)
+        .await
+        .unwrap();
+    let request = |postponements: i32| {
+        json!({
+            "confirm": name, "warning_seconds": 60, "postponements": postponements,
+            "outside_window": false, "wait_seconds": 3600,
+        })
+    };
+    let latest = async || send("GET", &path, None).await.1[0].clone();
+    let until = async |status: &str| {
+        for _ in 0..200 {
+            ctx.enrollment.script_tick().await.unwrap();
+            let restart = latest().await;
+            if restart["status"] == status {
+                return restart;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("never became {status}: {}", latest().await);
+    };
+    let machine = Arc::new(Machine::default());
+    let directory = std::env::temp_dir().join(format!("midas-restarts-{}", uuid::Uuid::new_v4()));
+    let host = midas_agent_core::restart::Host {
+        restarter: machine.clone(),
+        journal: Arc::new(Journal::open(directory).unwrap()),
+        tenant: ctx.tenant,
+        device: ctx.device,
+    };
+
+    for (field, value) in [
+        ("confirm", json!("other")),
+        ("warning_seconds", json!(5)),
+        ("postponements", json!(6)),
+    ] {
+        let mut invalid = request(1);
+        invalid[field] = value;
+        assert_eq!(
+            send("POST", &path, Some(invalid)).await.0,
+            StatusCode::BAD_REQUEST,
+            "{field}"
+        );
+    }
+    let (status, first) = send("POST", &path, Some(request(1))).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{first}");
+    assert_eq!(
+        send("POST", &path, Some(request(1))).await.0,
+        StatusCode::CONFLICT
+    );
+    ctx.enrollment.script_tick().await.unwrap();
+    assert_eq!(latest().await["reason"], "offline");
+
+    // An agent whose device does not offer restarts is not asked.
+    let agent = connect(ctx, echo);
+    for _ in 0..200 {
+        ctx.enrollment.script_tick().await.unwrap();
+        if latest().await["reason"] == "not_offered" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(latest().await["reason"], "not_offered");
+    agent.cut().await;
+
+    // A user asks for later; the second time that is no longer offered.
+    let agent = connect_as(ctx, echo, Some(host.clone()));
+    for _ in 0..200 {
+        ctx.enrollment.script_tick().await.unwrap();
+        if latest().await["postponed"] == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let waiting = latest().await;
+    assert_eq!(
+        (
+            &waiting["status"],
+            &waiting["reason"],
+            &waiting["postponed"]
+        ),
+        (&json!("waiting"), &json!("postponed"), &json!(1))
+    );
+    ctx.enrollment.script_tick().await.unwrap();
+    assert_eq!(*machine.restarted.lock().unwrap(), 0, "not before its time");
+    let early = "UPDATE midas.device_restarts SET not_before = created_at WHERE tenant_id = $1 AND status = 'waiting'";
+    sqlx::query(early)
+        .bind(ctx.tenant)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    until("restarting").await;
+    assert_eq!(*machine.asked.lock().unwrap(), [true, false]);
+    assert_eq!(*machine.restarted.lock().unwrap(), 1);
+
+    // The expected silence raises no alert, and a mere reconnection proves nothing.
+    agent.cut().await;
+    let alerts = "SELECT count(*) FROM midas.alerts WHERE device_id = $1 AND resolved_at IS NULL";
+    let before: i64 = sqlx::query_scalar(alerts)
+        .bind(ctx.device)
+        .fetch_one(&mut *admin)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE midas.devices SET online = false, last_seen_at = clock_timestamp() - interval '3 days' WHERE id = $1")
+        .bind(ctx.device).execute(&mut *admin).await.unwrap();
+    ctx.enrollment.alert_sweep().await.unwrap();
+    let after: i64 = sqlx::query_scalar(alerts)
+        .bind(ctx.device)
+        .fetch_one(&mut *admin)
+        .await
+        .unwrap();
+    assert_eq!(after, before);
+    let online = async |admin: &mut PgConnection| {
+        for _ in 0..200 {
+            let online: bool = sqlx::query_scalar("SELECT online FROM midas.devices WHERE id = $1")
+                .bind(ctx.device)
+                .fetch_one(&mut *admin)
+                .await
+                .unwrap();
+            if online {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the agent never came back");
+    };
+    let agent = connect_as(ctx, echo, Some(host.clone()));
+    online(admin).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(latest().await["status"], "restarting");
+    agent.cut().await;
+    UPTIME.store(0, Ordering::Relaxed);
+    let agent = connect_as(ctx, echo, Some(host.clone()));
+    until("returned").await;
+    assert_eq!(*machine.restarted.lock().unwrap(), 1, "carried out once");
+
+    // Withdrawn during the notice; and one that never shows a new start fails.
+    machine.waits.store(true, Ordering::Release);
+    let (_, second) = send("POST", &path, Some(request(0))).await;
+    until("warning").await;
+    let one = format!("{path}/{}", second["id"].as_str().unwrap());
+    // The scheduler claims it a moment before the notice begins.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(send("DELETE", &one, None).await.0, StatusCode::ACCEPTED);
+    until("cancelled").await;
+    assert_eq!(send("DELETE", &one, None).await.0, StatusCode::CONFLICT);
+    assert_eq!(*machine.restarted.lock().unwrap(), 1);
+    machine.waits.store(false, Ordering::Release);
+    send("POST", &path, Some(request(0))).await;
+    until("restarting").await;
+    sqlx::query("UPDATE midas.device_restarts SET deadline_at = delivered_at WHERE tenant_id = $1 AND status = 'restarting'")
+        .bind(ctx.tenant).execute(&mut *admin).await.unwrap();
+    assert_eq!(until("failed").await["reason"], "not_restarted");
+    agent.cut().await;
+
+    let ends: Vec<String> = sqlx::query_scalar("SELECT details->>'result' FROM midas.tenant_audit WHERE tenant_id = $1 AND action IN ('restart.postpone', 'restart.end') ORDER BY sequence")
+        .bind(ctx.tenant).fetch_all(&mut *admin).await.unwrap();
+    assert_eq!(ends, ["postponed", "returned", "cancelled", "failed"]);
 }

@@ -161,9 +161,25 @@ pub(crate) async fn of_device(
     }))
 }
 
+/// Why scheduled work of this length may not start on the device now.
+pub(crate) async fn blocked(
+    tx: &mut PgConnection,
+    device: Uuid,
+    seconds: i64,
+) -> Result<Option<&'static str>> {
+    let maintenance = of_device(tx, device)
+        .await?
+        .ok_or(AccessError::Unavailable)?;
+    let now: i64 =
+        sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
+            .fetch_one(&mut *tx)
+            .await?;
+    Ok(maintenance.blocks(seconds, now))
+}
+
 impl DeviceMaintenance {
     /// Why scheduled work of this length may not start now; it has to end within the window.
-    pub(crate) fn blocks(&self, seconds: i64, now: i64) -> Option<&'static str> {
+    fn blocks(&self, seconds: i64, now: i64) -> Option<&'static str> {
         match &self.window {
             None if self.required => Some("no_window"),
             None => None,

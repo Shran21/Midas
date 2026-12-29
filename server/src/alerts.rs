@@ -309,7 +309,7 @@ impl Enrollment {
                 .bind(OFFLINE).execute(&mut *tx).await?.rows_affected();
             resolved += cleared;
             let mut touched = cleared > 0;
-            let candidates: Vec<(Uuid, f64)> = sqlx::query_as("SELECT d.id, extract(epoch FROM clock_timestamp() - d.last_seen_at)::float8 FROM midas.devices d WHERE NOT d.online AND d.enrollment = 'active' AND d.last_seen_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM midas.alerts a WHERE a.device_id = d.id AND a.kind = $1 AND a.resolved_at IS NULL)")
+            let candidates: Vec<(Uuid, f64)> = sqlx::query_as("SELECT d.id, extract(epoch FROM clock_timestamp() - d.last_seen_at)::float8 FROM midas.devices d WHERE NOT d.online AND d.enrollment = 'active' AND d.last_seen_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM midas.alerts a WHERE a.device_id = d.id AND a.kind = $1 AND a.resolved_at IS NULL) AND NOT EXISTS (SELECT 1 FROM midas.device_restarts r WHERE r.device_id = d.id AND r.status IN ('warning', 'restarting') AND r.deadline_at > clock_timestamp())")
                 .bind(OFFLINE).fetch_all(&mut *tx).await?;
             for (device, seconds) in candidates {
                 let minutes = crate::policy::effective(&mut tx, tenant, device)

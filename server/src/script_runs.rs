@@ -54,7 +54,28 @@ struct Entry {
     authority: Arc<GrantAuthority>,
     orders: mpsc::Sender<Order>,
     slot: Arc<Semaphore>,
-    tracks: bool,
+    offers: Offers,
+}
+
+/// What background work a connected agent takes.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Offers {
+    pub scripts: bool,
+    /// The agent keeps a record of its runs and answers for them later.
+    pub tracks: bool,
+    pub restarts: bool,
+}
+
+impl Offers {
+    pub fn from(capabilities: &[String]) -> Self {
+        let has = |name: &str| capabilities.iter().any(|capability| capability == name);
+        let scripts = has(midas_protocol::script::CAPABILITY);
+        Self {
+            scripts,
+            tracks: scripts && has(midas_protocol::script::STATE_CAPABILITY),
+            restarts: has(midas_protocol::restart::CAPABILITY),
+        }
+    }
 }
 
 /// What a run asks of its agent connection.
@@ -63,7 +84,12 @@ pub(crate) enum Order {
         run: Uuid,
         inbound: mpsc::UnboundedSender<Body>,
     },
-    Send(Body),
+    Send(Box<Body>),
+    /// Announces a confirmed restart.
+    Restart {
+        run: Uuid,
+        inbound: mpsc::UnboundedSender<Body>,
+    },
     /// What became of an earlier run.
     Ask {
         run: Uuid,
@@ -88,16 +114,15 @@ struct Current {
 }
 
 pub(crate) struct Reserved {
-    authority: Arc<GrantAuthority>,
-    connection: Uuid,
-    /// The agent keeps a record of its runs and answers for them later.
-    pub tracks: bool,
+    pub authority: Arc<GrantAuthority>,
+    pub connection: Uuid,
+    pub offers: Offers,
     pub orders: mpsc::Sender<Order>,
     _slot: OwnedSemaphorePermit,
 }
 
 impl Registry {
-    pub fn register(&self, admission: &Admission, tracks: bool) -> Result<Registration> {
+    pub fn register(&self, admission: &Admission, offers: Offers) -> Result<Registration> {
         let authority = Arc::new(GrantAuthority::for_agent(admission)?);
         let (orders, waiting) = mpsc::channel(16);
         let connection = admission.connection_id();
@@ -108,7 +133,7 @@ impl Registry {
                 authority: authority.clone(),
                 orders,
                 slot: Arc::new(Semaphore::new(1)),
-                tracks,
+                offers,
             },
         );
         Ok(Registration {
@@ -133,7 +158,7 @@ impl Registry {
         Ok(Reserved {
             authority: entry.authority.clone(),
             connection: *connection,
-            tracks: entry.tracks,
+            offers: entry.offers,
             orders: entry.orders.clone(),
             _slot: entry
                 .slot
@@ -171,13 +196,19 @@ impl Registration {
                     run: run.as_bytes().to_vec(),
                 }))
             }
+            Order::Restart { run, inbound } => {
+                self.attend(run, inbound);
+                Some(Body::RestartPrepare(midas_protocol::restart::Prepare {
+                    run: run.as_bytes().to_vec(),
+                }))
+            }
             Order::Ask { run, inbound } => {
                 self.attend(run, inbound);
                 Some(Body::ScriptQuery(Query {
                     run: run.as_bytes().to_vec(),
                 }))
             }
-            Order::Send(body) => Some(body),
+            Order::Send(body) => Some(*body),
         }
     }
 
@@ -193,6 +224,8 @@ impl Registration {
             Body::ScriptOutput(m) => (&m.run, m.data.len()),
             Body::ScriptEnded(m) => (&m.run, 0),
             Body::ScriptState(m) => (&m.run, 0),
+            Body::RestartChallenge(m) => (&m.run, 0),
+            Body::RestartProgress(m) => (&m.run, 0),
             _ => return,
         };
         if *run != current.run {
@@ -242,7 +275,7 @@ impl Live {
             .unwrap_or_else(|e| e.into_inner())
             .contains_key(&run)
     }
-    fn cancel(&self, run: Uuid) -> bool {
+    pub fn cancel(&self, run: Uuid) -> bool {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -537,6 +570,9 @@ impl Enrollment {
                 return Err(AccessError::InvalidInput);
             }
             let reserved = self.script_agents.reserve(AgentIdentity { tenant, device })?;
+            if !reserved.offers.scripts {
+                return Err(AccessError::Offline);
+            }
             Ok((
                 Run {
                     id: Uuid::new_v4(),
@@ -637,7 +673,7 @@ impl Enrollment {
             .execute_run(run, &reserved, cancelled, &mut collected)
             .await;
         let stored = self
-            .finish_run(run, &collected, &finish, reserved.tracks)
+            .finish_run(run, &collected, &finish, reserved.offers.tracks)
             .await;
         if let Err(error) = stored {
             tracing::error!(run = %run.id, ?error, "script run result not stored");
@@ -709,7 +745,12 @@ impl Enrollment {
         });
         let text = pieces(&id, &run.body).into_iter().map(Body::ScriptPiece);
         for message in std::iter::once(deliver).chain(text) {
-            if reserved.orders.send(Order::Send(message)).await.is_err() {
+            if reserved
+                .orders
+                .send(Order::Send(Box::new(message)))
+                .await
+                .is_err()
+            {
                 return lost();
             }
         }
@@ -783,7 +824,7 @@ impl Enrollment {
         let cancel = Body::ScriptCancel(Cancel {
             run: run.id.as_bytes().to_vec(),
         });
-        let _ = reserved.orders.send(Order::Send(cancel)).await;
+        let _ = reserved.orders.send(Order::Send(Box::new(cancel))).await;
     }
 
     /// Signs the run for the agent's challenge, after checking the operator's right again.
@@ -978,7 +1019,7 @@ impl Enrollment {
     }
 }
 
-async fn asked(cancelled: &mut watch::Receiver<bool>) {
+pub(crate) async fn asked(cancelled: &mut watch::Receiver<bool>) {
     if cancelled.wait_for(|stop| *stop).await.is_err() {
         std::future::pending::<()>().await;
     }

@@ -11,6 +11,7 @@ pub mod directory;
 pub mod enrollment;
 pub mod policy;
 pub mod remote;
+pub mod restart;
 pub mod script;
 pub mod sessions;
 
@@ -49,7 +50,7 @@ impl VersionRange {
 pub struct Envelope {
     #[prost(
         oneof = "Body",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45"
     )]
     pub body: Option<Body>,
 }
@@ -142,6 +143,16 @@ pub enum Body {
     ScriptQuery(script::Query),
     #[prost(message, tag = "40")]
     ScriptState(script::State),
+    #[prost(message, tag = "41")]
+    RestartPrepare(restart::Prepare),
+    #[prost(message, tag = "42")]
+    RestartChallenge(restart::Challenge),
+    #[prost(message, tag = "43")]
+    RestartDeliver(restart::Deliver),
+    #[prost(message, tag = "44")]
+    RestartProgress(restart::Progress),
+    #[prost(message, tag = "45")]
+    RestartCancel(restart::Cancel),
 }
 
 /// First message from the agent.
@@ -158,6 +169,10 @@ pub struct Hello {
     /// Features this agent build offers on its platform, such as `inventory` or `health.encryption`.
     #[prost(string, repeated, tag = "5")]
     pub capabilities: Vec<String>,
+    /// Seconds since the operating system started; a value below the time since a restart was
+    /// asked for proves that it happened.
+    #[prost(uint64, optional, tag = "6")]
+    pub uptime_seconds: Option<u64>,
 }
 
 pub const MAX_CAPABILITIES: usize = 32;
@@ -179,6 +194,9 @@ pub struct Welcome {
     /// Whose grants start scripts on this connection; only for an agent that offers them.
     #[prost(message, optional, tag = "6")]
     pub scripts: Option<remote::Context>,
+    /// Present when the agent offers restarts.
+    #[prost(message, optional, tag = "7")]
+    pub restarts: Option<remote::Context>,
 }
 
 /// Refused handshake; the server closes the connection after sending it.
@@ -513,6 +531,7 @@ mod tests {
             agent_version: "0.1.0".into(),
             platform: "windows".into(),
             capabilities: vec!["inventory".into()],
+            uptime_seconds: Some(90),
         });
         assert_eq!(decode(&encode(hello.clone())).unwrap(), Some(hello));
         let reject = Body::Reject(Reject {

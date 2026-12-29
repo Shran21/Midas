@@ -73,6 +73,7 @@ pub async fn verify(ctx: Context<'_>, admin: &mut PgConnection) {
                 agent_version: "test".into(),
                 platform: "windows".into(),
                 capabilities: vec![CAPABILITY.into()],
+                uptime_seconds: None,
             }))
             .into(),
         ))
@@ -313,6 +314,7 @@ pub async fn verify(ctx: Context<'_>, admin: &mut PgConnection) {
     assert!(!broker.allowed());
     super::script_runs::lost(&ctx, &endless).await;
     super::script_runs::scheduled(&ctx, admin, &echo, &endless).await;
+    super::script_runs::restarts(&ctx, admin, &echo).await;
     tokio::time::timeout(Duration::from_secs(3), async {
         while active_grant.is_active() {
             tokio::time::sleep(Duration::from_millis(10)).await;

@@ -13,6 +13,7 @@ export type ActionId =
   | "files"
   | "scripts"
   | "updates"
+  | "restart"
   | "revoke";
 
 type Definition = {
@@ -105,6 +106,13 @@ const catalogue: Definition[] = [
     scope: "device",
     needsAgent: false,
     planned: true,
+  },
+  {
+    id: "restart",
+    permission: "updates.manage",
+    scope: "device",
+    // It may wait for the device; the page says when restarts are off.
+    needsAgent: false,
   },
   {
     id: "revoke",

@@ -9,6 +9,7 @@ import {
   ownWindow,
   toggled,
 } from "../src/maintenance/model.ts";
+import { openRestart, withdrawable } from "../src/maintenance/restart.ts";
 
 test("times convert both ways and refuse what is no time", () => {
   for (const value of [0, 59, 60, 1439])
@@ -39,4 +40,11 @@ test("a scope without its own window inherits", () => {
   assert.equal(ownWindow({ ...scope, ...none }), null);
   const spec = { days: 1, start_minute: 0, duration_minutes: 30, zone: "UTC" };
   assert.deepEqual(ownWindow({ ...scope, ...spec }), spec);
+});
+
+test("a restart can be withdrawn only before the system is asked", () => {
+  assert.equal(withdrawable("warning"), true);
+  assert.equal(withdrawable("restarting"), false);
+  assert.equal(openRestart("restarting"), true);
+  assert.equal(openRestart("returned"), false);
 });

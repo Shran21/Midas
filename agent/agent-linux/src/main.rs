@@ -112,6 +112,9 @@ fn main() -> ExitCode {
                     scripts: Some(|root| Ok(Arc::new(scripts::Scripts::new(root)))),
                     #[cfg(not(unix))]
                     scripts: None,
+                    // The agent's account may not restart the system.
+                    restarter: None,
+                    uptime: Some(uptime),
                     sessions: None,
                     inventory: Some(Arc::new(inventory::collect)),
                     health: Some(Arc::new(health::check)),
@@ -126,8 +129,23 @@ fn main() -> ExitCode {
     }
 }
 
+/// The first field of `/proc/uptime`, in seconds with a fraction.
+fn uptime() -> Option<u64> {
+    seconds(&std::fs::read_to_string("/proc/uptime").ok()?)
+}
+
+fn seconds(text: &str) -> Option<u64> {
+    text.split(['.', ' ']).next()?.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn uptime_is_read_in_whole_seconds() {
+        assert_eq!(super::seconds("350735.47 234388.90\n"), Some(350_735));
+        assert_eq!(super::seconds("later"), None);
+    }
+
     use super::*;
 
     #[test]

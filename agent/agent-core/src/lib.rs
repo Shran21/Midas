@@ -12,5 +12,6 @@ pub mod metrics;
 pub mod profile;
 pub mod remote;
 
+pub mod restart;
 pub mod script;
 pub mod sessions;

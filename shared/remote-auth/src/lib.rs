@@ -5,6 +5,7 @@ use ring::{
 };
 use uuid::Uuid;
 
+pub mod restart;
 pub mod script;
 
 pub const MAX_LIFETIME_SECONDS: u64 = 30;

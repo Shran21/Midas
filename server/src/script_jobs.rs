@@ -444,6 +444,9 @@ impl Enrollment {
             if let Err(error) = self.script_round(tenant).await {
                 tracing::error!(%tenant, ?error, "script scheduling failed");
             }
+            if let Err(error) = self.restart_round(tenant).await {
+                tracing::error!(%tenant, ?error, "restart scheduling failed");
+            }
         }
         Ok(())
     }
@@ -528,15 +531,9 @@ impl Enrollment {
         row: &WaitingRow,
     ) -> Result<std::result::Result<Reserved, &'static str>> {
         let mut tx = self.tenant_tx(tenant).await?;
-        let maintenance = maintenance::of_device(&mut tx, row.device)
-            .await?
-            .ok_or(AccessError::Unavailable)?;
-        let now: i64 =
-            sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
-                .fetch_one(&mut *tx)
-                .await?;
+        let blocked = maintenance::blocked(&mut tx, row.device, row.timeout.into()).await?;
         tx.commit().await?;
-        if let Some(reason) = maintenance.blocks(row.timeout.into(), now) {
+        if let Some(reason) = blocked {
             return Ok(Err(reason));
         }
         let identity = AgentIdentity {
@@ -548,7 +545,7 @@ impl Enrollment {
             return Ok(Err("support"));
         }
         Ok(match self.script_agents.reserve(identity) {
-            Ok(reserved) if reserved.tracks => Ok(reserved),
+            Ok(reserved) if reserved.offers.tracks => Ok(reserved),
             Err(AccessError::Conflict) => Err("busy"),
             _ => Err("offline"),
         })
@@ -559,7 +556,7 @@ impl Enrollment {
         self.script_agents
             .reserve(identity)
             .ok()
-            .filter(|reserved| reserved.tracks)
+            .filter(|reserved| reserved.offers.tracks)
     }
 
     async fn launch(

@@ -275,6 +275,7 @@ async fn invalid_hellos_are_refused_and_closed() {
             agent_version: "test".into(),
             platform: "test".into(),
             capabilities: Vec::new(),
+            uptime_seconds: None,
         }),
         Body::Hello(Hello {
             min_version: 1,
@@ -282,6 +283,7 @@ async fn invalid_hellos_are_refused_and_closed() {
             agent_version: "x".repeat(65),
             platform: "test".into(),
             capabilities: Vec::new(),
+            uptime_seconds: None,
         }),
         Body::Hello(Hello {
             min_version: 1,
@@ -289,6 +291,7 @@ async fn invalid_hellos_are_refused_and_closed() {
             agent_version: "test".into(),
             platform: "test".into(),
             capabilities: vec!["Health Check".into()],
+            uptime_seconds: None,
         }),
         Body::Hello(Hello {
             min_version: 1,
@@ -296,6 +299,7 @@ async fn invalid_hellos_are_refused_and_closed() {
             agent_version: "test".into(),
             platform: "test".into(),
             capabilities: (0..33).map(|i| format!("feature{i}")).collect(),
+            uptime_seconds: None,
         }),
     ];
     for first in invalid {
@@ -324,6 +328,7 @@ async fn silent_sessions_are_dropped_after_three_keepalives() {
         agent_version: "test".into(),
         platform: "test".into(),
         capabilities: Vec::new(),
+        uptime_seconds: None,
     });
     socket
         .send(Message::Binary(midas_protocol::encode(hello).into()))

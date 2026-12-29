@@ -25,6 +25,10 @@ pub struct Settings {
     pub remote: Option<crate::remote::transport::Backend>,
     /// Present only when the configuration turns scripts on.
     pub scripts: Option<crate::script::Host>,
+    /// Present only when the configuration turns restarts on.
+    pub restarts: Option<crate::restart::Host>,
+    /// Seconds since the operating system started, where the platform tells.
+    pub uptime: Option<fn() -> Option<u64>>,
     pub host: String,
     pub port: u16,
     /// Must carry the agent's client certificate; the server only accepts mTLS.
@@ -54,6 +58,8 @@ impl Settings {
             sessions: None,
             remote: None,
             scripts: None,
+            restarts: None,
+            uptime: None,
             host,
             port,
             tls,
@@ -155,6 +161,7 @@ async fn session(
             ![
                 midas_protocol::remote::CAPABILITY,
                 midas_protocol::script::CAPABILITY,
+                midas_protocol::restart::CAPABILITY,
             ]
             .contains(&name.as_str())
         })
@@ -167,12 +174,16 @@ async fn session(
         capabilities.push(midas_protocol::script::CAPABILITY.into());
         capabilities.push(midas_protocol::script::STATE_CAPABILITY.into());
     }
+    if settings.restarts.is_some() {
+        capabilities.push(midas_protocol::restart::CAPABILITY.into());
+    }
     let hello = Body::Hello(Hello {
         min_version: settings.supported.min,
         max_version: settings.supported.max,
         agent_version: settings.agent_version.clone(),
         platform: settings.platform.clone(),
         capabilities,
+        uptime_seconds: settings.uptime.and_then(|uptime| uptime()),
     });
     let handshake = async {
         send(&mut socket, hello, settings.handshake_timeout).await?;
@@ -208,6 +219,14 @@ async fn session(
             Err(_) => return Outcome::Failed(Reason::Handshake),
         },
         None if welcome.scripts.is_some() => return Outcome::Failed(Reason::Handshake),
+        None => None,
+    };
+    let mut restarts = match &settings.restarts {
+        Some(host) => match host.connect(&welcome) {
+            Ok(engine) => engine,
+            Err(_) => return Outcome::Failed(Reason::Handshake),
+        },
+        None if welcome.restarts.is_some() => return Outcome::Failed(Reason::Handshake),
         None => None,
     };
     let keepalive = Duration::from_secs(
@@ -261,6 +280,11 @@ async fn session(
             result = crate::remote::transport::next(&mut remote), if remote.is_some() => {
                 let Some(result) = result else { return Outcome::Ended { connected }; };
                 if send(&mut socket, result, keepalive).await.is_err() {
+                    return Outcome::Ended { connected };
+                }
+            }
+            message = next_restart(&mut restarts) => {
+                if send(&mut socket, message, keepalive).await.is_err() {
                     return Outcome::Ended { connected };
                 }
             }
@@ -355,6 +379,18 @@ async fn session(
                 }
                 // A message without a matching run is ignored; the server times that run out.
                 Ok(
+                    message @ (Body::RestartPrepare(_)
+                    | Body::RestartDeliver(_)
+                    | Body::RestartCancel(_)),
+                ) => {
+                    if let Some(restarts) = &mut restarts
+                        && let Some(answer) = restarts.receive(message, Instant::now())
+                        && send(&mut socket, answer, keepalive).await.is_err()
+                    {
+                        return Outcome::Ended { connected };
+                    }
+                }
+                Ok(
                     message @ (Body::ScriptPrepare(_)
                     | Body::ScriptDeliver(_)
                     | Body::ScriptPiece(_)
@@ -436,6 +472,16 @@ async fn session(
             }
         }
     }
+}
+
+/// The next message of the restart engine; without one this never resolves.
+async fn next_restart(restarts: &mut Option<crate::restart::Engine>) -> Body {
+    if let Some(engine) = restarts
+        && let Some(message) = engine.next().await
+    {
+        return message;
+    }
+    std::future::pending().await
 }
 
 /// The next message of the script engine; without one this never resolves.

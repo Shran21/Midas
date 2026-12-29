@@ -10,6 +10,7 @@ pub mod inject;
 pub mod inventory;
 pub mod network;
 pub mod remote_ipc;
+pub mod restart;
 pub mod scripts;
 pub mod service;
 pub mod stream;

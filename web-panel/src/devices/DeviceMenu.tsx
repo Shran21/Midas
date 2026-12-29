@@ -24,6 +24,7 @@ export const actionIcons: Record<ActionId, IconName> = {
   files: "folder",
   scripts: "script",
   updates: "refresh",
+  restart: "refresh",
   revoke: "ban",
 };
 
@@ -41,6 +42,7 @@ export function actionLabel(id: ActionId, t: Copy) {
     files: t.actionFiles,
     scripts: t.actionScripts,
     updates: t.actionUpdates,
+    restart: t.actionRestart,
     revoke: t.actionRevoke,
   }[id];
 }
@@ -218,6 +220,7 @@ export function useDeviceActions({
       case "policy":
       case "support":
       case "scripts":
+      case "restart":
         return onOpen(device.id, action.id);
       case "remote":
       case "remoteAdmin":
@@ -290,7 +293,8 @@ export type Tab =
   | "inventory"
   | "policy"
   | "support"
-  | "scripts";
+  | "scripts"
+  | "restart";
 
 function RevokeDialog({
   device,

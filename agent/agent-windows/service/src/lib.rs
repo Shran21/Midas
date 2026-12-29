@@ -42,6 +42,8 @@ pub async fn run_agent(
         runner::Probes {
             remote,
             scripts: Some(|root| Ok(std::sync::Arc::new(win::scripts::Scripts::new(root)?))),
+            restarter: Some(std::sync::Arc::new(win::restart::Windows)),
+            uptime: Some(win::restart::uptime),
             sessions,
             inventory: Some(std::sync::Arc::new(win::inventory::collect)),
             health: Some(std::sync::Arc::new(win::health::check)),

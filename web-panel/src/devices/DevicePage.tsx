@@ -16,6 +16,7 @@ import {
 } from "../api";
 import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
+import { DeviceRestart } from "../maintenance/DeviceRestart";
 import { DeviceWindow } from "../maintenance/DeviceWindow";
 import { SessionPicker } from "../remote/SessionPicker";
 import { errorText } from "../SignIn";
@@ -77,6 +78,7 @@ const tabs: Tab[] = [
   "policy",
   "support",
   "scripts",
+  "restart",
 ];
 
 export function DevicePage(props: Props) {
@@ -274,6 +276,7 @@ export function DevicePage(props: Props) {
             unavailable={!!live.error}
           />
         )}
+        {tab === "restart" && <DeviceRestart {...props} device={device} />}
         {tab === "scripts" && (
           <div className="scripts-page">
             <DeviceScripts {...props} device={device} />
@@ -302,6 +305,7 @@ function tabLabel(tab: Tab, t: Copy) {
     policy: t.actionPolicy,
     support: t.remote,
     scripts: t.actionScripts,
+    restart: t.actionRestart,
   }[tab];
 }
 
