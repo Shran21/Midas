@@ -101,6 +101,9 @@ names!(Action {
     ProcessEnd => "process.end",
     ServiceChange => "service.change",
     DomainCheck => "domain.check",
+    DomainJoinRequest => "domain.join_request",
+    DomainJoinGrant => "domain.join_grant",
+    DomainJoinEnd => "domain.join_end",
 });
 names!(Outcome {
     Success => "success",
@@ -119,6 +122,13 @@ impl Actor {
         operator: None,
         session: None,
     };
+    /// Work an operator asked for earlier, which outlives their session.
+    pub const fn operator(operator: Uuid) -> Self {
+        Self {
+            operator: Some(operator),
+            session: None,
+        }
+    }
     pub fn session(info: &SessionInfo) -> Self {
         Self {
             operator: Some(info.operator_id),

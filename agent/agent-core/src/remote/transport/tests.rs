@@ -165,6 +165,7 @@ impl Fixture {
                 patches: None,
                 terminal: None,
                 tools: None,
+                domain: None,
                 remote: Some(wire::Context {
                     tenant: connection.tenant.as_bytes().to_vec(),
                     device: connection.device.as_bytes().to_vec(),

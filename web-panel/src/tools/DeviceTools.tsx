@@ -11,6 +11,7 @@ import {
   type Terminal,
 } from "../terminal/connection";
 import { terminalCopy } from "../terminal/copy";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { type Question, toolsCopy } from "./copy";
 import { FileView } from "./FileView";
 import { SystemView } from "./SystemView";
@@ -332,57 +333,5 @@ function AccountForm({
         </button>
       </div>
     </form>
-  );
-}
-
-function ConfirmDialog({
-  question,
-  cancel,
-  onAnswer,
-}: {
-  question: Question;
-  cancel: string;
-  onAnswer: (yes: boolean) => void;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const opener = useRef<Element | null>(document.activeElement);
-  const answer = useRef(false);
-  useEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal();
-  }, []);
-  return (
-    <dialog
-      ref={dialog}
-      className="confirm-dialog"
-      aria-labelledby="tools-confirm-title"
-      aria-describedby="tools-confirm-text"
-      onClose={() => {
-        const target = opener.current;
-        onAnswer(answer.current);
-        if (target instanceof HTMLElement && target.isConnected) target.focus();
-      }}
-    >
-      <h2 id="tools-confirm-title">{question.title}</h2>
-      <p id="tools-confirm-text">{question.text}</p>
-      <div className="dialog-actions">
-        <button
-          type="button"
-          className="button secondary"
-          onClick={() => dialog.current?.close()}
-        >
-          {cancel}
-        </button>
-        <button
-          type="button"
-          className="button danger"
-          onClick={() => {
-            answer.current = true;
-            dialog.current?.close();
-          }}
-        >
-          {question.action}
-        </button>
-      </div>
-    </dialog>
   );
 }

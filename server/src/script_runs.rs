@@ -72,6 +72,7 @@ pub(crate) struct Offers {
     pub tools: bool,
     pub domain_check: bool,
     pub domain_units: bool,
+    pub domain_provision: bool,
 }
 
 impl Offers {
@@ -84,6 +85,7 @@ impl Offers {
             || self.tools
             || self.domain_check
             || self.domain_units
+            || self.domain_provision
     }
 
     pub fn from(capabilities: &[String]) -> Self {
@@ -98,6 +100,7 @@ impl Offers {
             tools: has(midas_protocol::tools::CAPABILITY),
             domain_check: has(midas_protocol::domain::CHECK_CAPABILITY),
             domain_units: has(midas_protocol::domain::UNITS_CAPABILITY),
+            domain_provision: has(midas_protocol::domain::PROVISION_CAPABILITY),
         }
     }
 }
@@ -356,6 +359,9 @@ impl Registration {
             Body::PatchProgress(m) => (&m.run, 0),
             Body::DomainChecked(m) => (&m.run, 0),
             Body::DomainUnitsFound(m) => (&m.run, 0),
+            Body::DomainReady(m) => (&m.run, 0),
+            Body::DomainProvisioned(m) => (&m.run, m.sealed.len()),
+            Body::DomainApplied(m) => (&m.run, 0),
             _ => return,
         };
         if *run != current.run {

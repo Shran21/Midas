@@ -8,6 +8,8 @@ use prost::Message;
 pub const CHECK_CAPABILITY: &str = "domain.check";
 /// Offered by an agent that holds an account for joining, apart from the one that only reads.
 pub const UNITS_CAPABILITY: &str = "domain.units";
+/// Offered by a connector that can also create the computer in the directory.
+pub const PROVISION_CAPABILITY: &str = "domain.provision";
 /// Units in one answer.
 pub const MAX_UNITS: usize = 500;
 /// What the listed names may take together, well below the message limit.
@@ -103,6 +105,102 @@ pub struct UnitsFound {
     pub may_create: bool,
     #[prost(enumeration = "Existing", tag = "7")]
     pub existing: i32,
+}
+
+/// Announces a join to the connector, or with `apply` to the device that joins.
+#[derive(Clone, PartialEq, Message)]
+pub struct Prepare {
+    #[prost(bytes = "vec", tag = "1")]
+    pub run: Vec<u8>,
+    #[prost(bool, tag = "2")]
+    pub apply: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Ready {
+    #[prost(bytes = "vec", tag = "1")]
+    pub run: Vec<u8>,
+    #[prost(bytes = "vec", tag = "2")]
+    pub challenge: Vec<u8>,
+    /// The joining device's public key for this one package; it stays the same for a join until
+    /// the agent restarts.
+    #[prost(bytes = "vec", tag = "3")]
+    pub key: Vec<u8>,
+}
+
+/// What joins where, as the grant's digest covers it.
+#[derive(Clone, PartialEq, Message)]
+pub struct Details {
+    #[prost(string, tag = "1")]
+    pub domain: String,
+    #[prost(string, tag = "2")]
+    pub unit: String,
+    #[prost(string, tag = "3")]
+    pub name: String,
+    #[prost(bool, tag = "4")]
+    pub reuse: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Provision {
+    #[prost(bytes = "vec", tag = "1")]
+    pub run: Vec<u8>,
+    /// The encoded signed grant.
+    #[prost(bytes = "vec", tag = "2")]
+    pub grant: Vec<u8>,
+    #[prost(message, optional, tag = "3")]
+    pub details: Option<Details>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
+#[repr(i32)]
+pub enum Outcome {
+    Unspecified = 0,
+    Done = 1,
+    /// The grant is not valid here, or came too late; nothing was done.
+    Refused = 2,
+    /// Windows said no; `error` holds its code.
+    Failed = 3,
+    /// The package could not be opened; nothing was done.
+    Unreadable = 4,
+    /// It began, and how it ended is not known; it must not be repeated by itself.
+    Interrupted = 5,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Provisioned {
+    #[prost(bytes = "vec", tag = "1")]
+    pub run: Vec<u8>,
+    #[prost(enumeration = "Outcome", tag = "2")]
+    pub outcome: i32,
+    #[prost(uint32, tag = "3")]
+    pub error: u32,
+    /// Readable only by the device that joins.
+    #[prost(bytes = "vec", tag = "4")]
+    pub sealed: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Apply {
+    #[prost(bytes = "vec", tag = "1")]
+    pub run: Vec<u8>,
+    #[prost(bytes = "vec", tag = "2")]
+    pub grant: Vec<u8>,
+    #[prost(message, optional, tag = "3")]
+    pub details: Option<Details>,
+    #[prost(bytes = "vec", tag = "4")]
+    pub sealed: Vec<u8>,
+}
+
+/// Also the answer to the announcement of a join this device already knows.
+#[derive(Clone, PartialEq, Message)]
+pub struct Applied {
+    #[prost(bytes = "vec", tag = "1")]
+    pub run: Vec<u8>,
+    #[prost(enumeration = "Outcome", tag = "2")]
+    pub outcome: i32,
+    #[prost(uint32, tag = "3")]
+    pub error: u32,
 }
 
 /// A computer name Windows and Active Directory both take.

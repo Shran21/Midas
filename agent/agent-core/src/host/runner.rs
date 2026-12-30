@@ -302,6 +302,8 @@ pub struct Probes {
     pub tools: Option<OpenConsoles>,
     /// Looks at this device before it joins a domain; used only when the configuration allows it.
     pub domain: Option<Arc<dyn crate::domain::Target>>,
+    /// Creates computers in a domain, where the platform can; used only with an account for it.
+    pub provisioner: Option<Arc<dyn crate::domain::Provisioner>>,
     /// Restarts this platform; offered only when the configuration turns restarts on.
     pub restarter: Option<Arc<dyn crate::restart::Restarter>>,
     pub uptime: Option<fn() -> Option<u64>>,
@@ -365,9 +367,21 @@ pub async fn serve(
             })
     };
     let directory = account(paths.directory());
+    let target = probes.domain.clone().filter(|_| config.domain_join);
+    let journal = target.is_some().then(|| {
+        crate::script::journal::Journal::open(paths.root.join("domain-joins"))
+            .inspect_err(|error| {
+                tracing::error!(%error, "domain joining disabled: no place to write it down");
+            })
+            .ok()
+    });
     let domain = crate::domain::Host {
-        target: probes.domain.clone().filter(|_| config.domain_join),
+        target,
+        journal: journal.flatten().map(Arc::new),
         account: account(paths.domain_join()),
+        provisioner: probes.provisioner.clone(),
+        identity: crate::enrollment::device_identity(&certificate),
+        key: Arc::default(),
     };
     let buffer = crate::metrics::Buffer::shared(crate::metrics::CAPACITY);
     let sampling = tokio::spawn(crate::metrics::collect(
@@ -557,6 +571,7 @@ mod tests {
             terminal: None,
             tools: None,
             domain: None,
+            provisioner: None,
             restarter: None,
             uptime: None,
             updater: None,

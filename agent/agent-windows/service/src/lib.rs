@@ -45,6 +45,7 @@ pub async fn run_agent(
             terminal: Some(|| Ok(std::sync::Arc::new(win::terminal::Terminals::new()?))),
             tools: Some(|| Ok(std::sync::Arc::new(win::tools::Tools::new()?))),
             domain: Some(std::sync::Arc::new(win::domain::Computer)),
+            provisioner: Some(std::sync::Arc::new(win::domain::Directory)),
             restarter: Some(std::sync::Arc::new(win::restart::Windows)),
             uptime: Some(win::restart::uptime),
             installer: Some(std::sync::Arc::new(win::packages::Packages)),

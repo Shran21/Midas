@@ -1,25 +1,47 @@
 //! What this computer tells before it joins a domain. It only reads local settings and asks DNS
 //! for a domain controller.
 
-use std::{net::IpAddr, ptr};
+use std::{
+    net::IpAddr,
+    os::windows::io::{AsRawHandle, OwnedHandle},
+    ptr,
+};
 
-use midas_agent_core::domain::{Local, Target};
-use midas_protocol::domain::{Checked, Membership};
+use midas_agent_core::{
+    directory::Credentials,
+    domain::{Local, Provisioner, Target},
+};
+use midas_protocol::domain::{Checked, Details, Membership};
 use windows_sys::Win32::{
+    Foundation::GetLastError,
     NetworkManagement::NetManagement::{
-        NETSETUP_JOIN_STATUS, NetApiBufferFree, NetGetJoinInformation, NetSetupDomainName,
-        NetSetupUnjoined, NetSetupWorkgroupName,
+        NETSETUP_JOIN_STATUS, NETSETUP_PROVISION_ONLINE_CALLER, NETSETUP_PROVISION_REUSE_ACCOUNT,
+        NetApiBufferFree, NetGetJoinInformation, NetProvisionComputerAccount,
+        NetRequestOfflineDomainJoin, NetSetupDomainName, NetSetupUnjoined, NetSetupWorkgroupName,
     },
     Networking::ActiveDirectory::{
         DOMAIN_CONTROLLER_INFOW, DS_DIRECTORY_SERVICE_REQUIRED, DS_FORCE_REDISCOVERY,
         DS_IS_DNS_NAME, DS_RETURN_DNS_NAME, DsGetDcNameW,
     },
+    Security::{
+        ImpersonateLoggedOnUser, LOGON32_LOGON_NEW_CREDENTIALS, LOGON32_PROVIDER_WINNT50,
+        LogonUserW, RevertToSelf,
+    },
     System::SystemInformation::{ComputerNamePhysicalNetBIOS, GetComputerNameExW},
 };
+use zeroize::{Zeroize, Zeroizing};
 
-use super::{from_wide, health, inventory, wide};
+use super::{from_wide, health, inventory, scripts, user_run::owned, wide};
+
+/// NERR_SetupAlreadyJoined: this computer is in a domain, and nothing moves it from there.
+const ALREADY_JOINED: u32 = 2691;
+/// ERROR_INTERNAL_ERROR, when Windows reports success without a result.
+const NOTHING_RETURNED: u32 = 1359;
 
 pub struct Computer;
+
+/// Creates computers in the domain over the network as the joining account.
+pub struct Directory;
 
 fn membership() -> (Membership, String) {
     let mut name = ptr::null_mut();
@@ -125,6 +147,135 @@ impl Target for Computer {
             controller: address,
         }
     }
+
+    fn apply(&self, package: &[u8]) -> Result<(), u32> {
+        if membership().0 != Membership::Workgroup {
+            return Err(ALREADY_JOINED);
+        }
+        let windows = scripts::windows().map_err(|error| code(&error))?;
+        let windows = wide(&windows.to_string_lossy());
+        let size = u32::try_from(package.len()).map_err(|_| NOTHING_RETURNED)?;
+        // SAFETY: the package has the stated size and the path is NUL-terminated; both outlive
+        // the call. It changes this very installation at its next start.
+        let result = unsafe {
+            NetRequestOfflineDomainJoin(
+                package.as_ptr(),
+                size,
+                NETSETUP_PROVISION_ONLINE_CALLER,
+                windows.as_ptr(),
+            )
+        };
+        if result == 0 { Ok(()) } else { Err(result) }
+    }
+}
+
+fn code(error: &std::io::Error) -> u32 {
+    error
+        .raw_os_error()
+        .map_or(NOTHING_RETURNED, i32::cast_unsigned)
+}
+
+/// The joining account for what this thread asks of other computers; locally nothing changes.
+struct Outbound(#[allow(dead_code)] OwnedHandle);
+
+impl Outbound {
+    fn begin(account: &Credentials) -> Result<Self, u32> {
+        // `DOMAIN\\name` goes in two parts, `name@domain` in one.
+        let (domain, user) = match account.user.split_once('\\') {
+            Some((domain, user)) => (Some(wide(domain)), wide(user)),
+            None => (None, wide(&account.user)),
+        };
+        let password = Zeroizing::new(wide(&account.password));
+        let mut token = ptr::null_mut();
+        // SAFETY: every text is NUL-terminated and outlives the call; the output receives one
+        // owned token. This kind of logon checks nothing until the network is used.
+        let done = unsafe {
+            LogonUserW(
+                user.as_ptr(),
+                domain
+                    .as_ref()
+                    .map_or(ptr::null(), |domain| domain.as_ptr()),
+                password.as_ptr(),
+                LOGON32_LOGON_NEW_CREDENTIALS,
+                LOGON32_PROVIDER_WINNT50,
+                &mut token,
+            )
+        };
+        if done == 0 {
+            // SAFETY: reads the error of the call above on this thread.
+            return Err(unsafe { GetLastError() });
+        }
+        let token = owned(token).map_err(|error| code(&error))?;
+        // SAFETY: the token is owned; the identity is given back when this is dropped.
+        if unsafe { ImpersonateLoggedOnUser(token.as_raw_handle()) } == 0 {
+            // SAFETY: as above.
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(Self(token))
+    }
+}
+
+impl Drop for Outbound {
+    fn drop(&mut self) {
+        // SAFETY: ends the identity this thread took on.
+        if unsafe { RevertToSelf() } == 0 {
+            // Going on would do the service's work with somebody else's rights.
+            tracing::error!("the joining account could not be given back");
+            std::process::abort();
+        }
+    }
+}
+
+impl Provisioner for Directory {
+    fn provision(
+        &self,
+        account: &Credentials,
+        details: &Details,
+    ) -> Result<Zeroizing<Vec<u8>>, u32> {
+        let (domain, name, unit) = (
+            wide(&details.domain),
+            wide(&details.name),
+            wide(&details.unit),
+        );
+        let options = if details.reuse {
+            NETSETUP_PROVISION_REUSE_ACCOUNT
+        } else {
+            0
+        };
+        let (mut package, mut size) = (ptr::null_mut(), 0);
+        let identity = Outbound::begin(account)?;
+        // SAFETY: every text is NUL-terminated and outlives the call; both outputs are valid,
+        // and the text form is not asked for.
+        let result = unsafe {
+            NetProvisionComputerAccount(
+                domain.as_ptr(),
+                name.as_ptr(),
+                unit.as_ptr(),
+                ptr::null(),
+                options,
+                &mut package,
+                &mut size,
+                ptr::null_mut(),
+            )
+        };
+        drop(identity);
+        if package.is_null() {
+            return Err(if result == 0 {
+                NOTHING_RETURNED
+            } else {
+                result
+            });
+        }
+        // SAFETY: the call returned a buffer of the stated size; it is copied, wiped and freed
+        // once.
+        let kept = unsafe {
+            let kept = std::slice::from_raw_parts(package, size as usize).to_vec();
+            std::slice::from_raw_parts_mut(package, size as usize).zeroize();
+            NetApiBufferFree(package.cast());
+            Zeroizing::new(kept)
+        };
+        if result == 0 { Ok(kept) } else { Err(result) }
+    }
 }
 
 #[cfg(test)]
@@ -150,5 +301,23 @@ mod tests {
         assert_eq!(local.checked.controller, "");
         assert_ne!(local.checked.controller_error, 0);
         assert_eq!(local.controller, None);
+    }
+
+    // Nothing here applies a package: that would change this very computer.
+    #[test]
+    fn a_missing_domain_creates_nothing_and_the_identity_is_given_back() {
+        let account = Credentials {
+            user: "nobody@midas-no-such-domain.invalid".into(),
+            password: "Not a password 1!".to_owned().into(),
+        };
+        let details = Details {
+            domain: "midas-no-such-domain.invalid".into(),
+            unit: "OU=X,DC=midas-no-such-domain,DC=invalid".into(),
+            name: "MIDAS-TEST".into(),
+            reuse: false,
+        };
+        let before = scripts::account().unwrap();
+        assert_ne!(Directory.provision(&account, &details).unwrap_err(), 0);
+        assert_eq!(scripts::account().unwrap(), before);
     }
 }

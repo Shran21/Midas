@@ -18,13 +18,38 @@ export type JoinCheck = {
   items: CheckItem[];
   created_at: number;
 };
+export type Join = {
+  id: string;
+  operator: string;
+  connector: string;
+  domain: string;
+  unit: string;
+  name: string;
+  status:
+    | "requested"
+    | "provisioning"
+    | "provisioned"
+    | "delivered"
+    | "applied"
+    | "failed"
+    | "expired"
+    | "cancelled";
+  reason: string | null;
+  /** The Windows error of a failed step. */
+  error: number | null;
+  created_at: number;
+  kept_until: number | null;
+  finished_at: number | null;
+};
 export type JoinPlan = {
   domain: string;
   connector: string;
   bases: string[];
   target_ready: boolean;
   connector_ready: boolean;
+  connector_creates: boolean;
   last: JoinCheck | null;
+  join: Join | null;
 };
 
 /** A computer name Windows and Active Directory both take, as the server checks it. */
@@ -37,6 +62,41 @@ export function validName(name: string) {
 /** A first suggestion from the device's name in MIDAS; empty when it does not fit. */
 export function suggestedName(name: string) {
   return validName(name) ? name : "";
+}
+
+/** Seconds a check stays good enough to start from, as the server counts them. */
+export const CHECK_SECONDS = 900;
+
+/** Whether a join is under way, so another one cannot start. */
+export function open(join: Join | null) {
+  return (
+    join !== null &&
+    [
+      "requested",
+      "provisioning",
+      "provisioned",
+      "delivered",
+      "applied",
+    ].includes(join.status)
+  );
+}
+
+/** Whether the shown check can start a join now. */
+export function startable(plan: JoinPlan, now: number) {
+  return (
+    plan.last !== null &&
+    plan.last.ready &&
+    now - plan.last.created_at < CHECK_SECONDS &&
+    plan.connector_creates &&
+    !open(plan.join)
+  );
+}
+
+/** An account of the name is already in the unit. */
+export function takesOver(check: JoinCheck) {
+  return check.items.some(
+    (item) => item.id === "account" && item.code === "exists",
+  );
 }
 
 /** `OU=Laptops,OU=Workstations,DC=corp,DC=example` as `Workstations / Laptops`. */

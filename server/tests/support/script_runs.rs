@@ -2281,8 +2281,13 @@ pub async fn tools(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo>
     let _ = std::fs::remove_dir_all(&folder);
 }
 
-struct Computer;
+#[derive(Default)]
+struct Computer(Mutex<Vec<Vec<u8>>>);
 impl midas_agent_core::domain::Target for Computer {
+    fn apply(&self, package: &[u8]) -> Result<(), u32> {
+        self.0.lock().unwrap().push(package.to_vec());
+        Ok(())
+    }
     fn look(&self, domain: &str) -> midas_agent_core::domain::Local {
         assert_eq!(domain, "corp.example");
         midas_agent_core::domain::Local {
@@ -2296,6 +2301,24 @@ impl midas_agent_core::domain::Target for Computer {
             },
             controller: None,
         }
+    }
+}
+
+const PACKAGE: &[u8] = b"made-up computer account and password";
+
+/// Stands in for creating a computer in the directory.
+struct Creator;
+impl midas_agent_core::domain::Provisioner for Creator {
+    fn provision(
+        &self,
+        account: &midas_agent_core::directory::Credentials,
+        details: &midas_protocol::domain::Details,
+    ) -> Result<zeroize::Zeroizing<Vec<u8>>, u32> {
+        assert_eq!(account.user, JOINER);
+        if details.name == "LIMIT" {
+            return Err(8557);
+        }
+        Ok(PACKAGE.to_vec().into())
     }
 }
 
@@ -2464,18 +2487,25 @@ pub async fn domain(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo
     assert_eq!(away["items"][0]["code"], "offline", "{away}");
 
     let mut settings = settings(ctx, echo);
+    let computer = Arc::new(Computer::default());
+    let joins = std::env::temp_dir().join(format!("midas-joins-{}", uuid::Uuid::new_v4()));
     settings.domain = midas_agent_core::domain::Host {
-        target: Some(Arc::new(Computer)),
+        target: Some(computer.clone()),
+        journal: Some(Arc::new(Journal::open(joins.clone()).unwrap())),
         account: Some(midas_agent_core::directory::Credentials {
             user: JOINER.into(),
             password: JOIN_PASSWORD.to_owned().into(),
         }),
+        provisioner: Some(Arc::new(Creator)),
+        identity: Some((ctx.tenant, ctx.device)),
+        ..Default::default()
     };
     let agent = start_agent(settings);
     for attempt in 0.. {
         let plan = send(ctx.manager, "GET", &path, None).await.1;
         if plan["target_ready"] == true {
             assert_eq!(plan["connector_ready"], true);
+            assert_eq!(plan["connector_creates"], true);
             assert_eq!(plan["domain"], "corp.example");
             break;
         }
@@ -2509,11 +2539,105 @@ pub async fn domain(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo
     let refused = last().await;
     assert_eq!(refused["ready"], false);
     assert_eq!(code(&refused, "right"), "missing");
+
+    // Only the latest check without an obstacle starts a join, and only as it was shown.
+    let begin = format!("{path}/start");
+    let start = |check: &Value, reuse: bool| Some(json!({ "check": check["id"], "reuse": reuse }));
+    for (check, reuse) in [(&refused, false), (&ready, false)] {
+        let answer = send(ctx.manager, "POST", &begin, start(check, reuse)).await;
+        assert_eq!(answer.0, StatusCode::CONFLICT);
+    }
+    let fresh = async |name: &str| {
+        send(ctx.manager, "POST", &path, check(good, name)).await;
+        last().await
+    };
+    let join = async || send(ctx.manager, "GET", &path, None).await.1["join"].clone();
+    let until = async |status: &str| {
+        for _ in 0..400 {
+            let join = join().await;
+            if join["status"] == status {
+                return join;
+            }
+            ctx.enrollment.script_tick().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("never became {status}: {}", join().await);
+    };
+    let limit = fresh("LIMIT").await;
+    let answer = send(ctx.manager, "POST", &begin, start(&limit, true)).await;
+    assert_eq!(answer.0, StatusCode::CONFLICT, "nothing to take over");
+    let answer = send(ctx.outsider, "POST", &begin, start(&limit, false)).await;
+    assert_eq!(answer.0, StatusCode::NOT_FOUND);
+    let answer = send(ctx.manager, "POST", &begin, start(&limit, false)).await;
+    assert_eq!(answer.0, StatusCode::ACCEPTED, "{}", answer.1);
+    let failed = until("failed").await;
+    assert_eq!(
+        (&failed["reason"], &failed["error"]),
+        (&json!("directory"), &json!(8557))
+    );
+
+    // Packages that wait: too old, somebody else's key, and withdrawn by the operator.
+    let waiting = async |admin: &mut PgConnection, check: &Value, kept: i32| {
+        let id = uuid::Uuid::new_v4();
+        sqlx::query("INSERT INTO midas.domain_joins (tenant_id, id, device_id, connector_id, check_id, operator_id, domain, unit, name, reuse, status, recipient, sealed, sealed_until) SELECT tenant_id, $2, device_id, device_id, id, operator_id, domain, unit, name, false, 'provisioned', $4, $5, clock_timestamp() + make_interval(secs => $6::integer) FROM midas.domain_checks WHERE tenant_id = $1 AND id = $3::uuid")
+            .bind(ctx.tenant).bind(id).bind(check["id"].as_str().unwrap())
+            .bind(vec![9u8; 32]).bind(vec![1u8; 64]).bind(kept)
+            .execute(&mut *admin).await.unwrap();
+        id
+    };
+    let kept = async |admin: &mut PgConnection| -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM midas.domain_joins WHERE tenant_id = $1 AND (sealed IS NOT NULL OR recipient IS NOT NULL)")
+            .bind(ctx.tenant).fetch_one(&mut *admin).await.unwrap()
+    };
+    waiting(admin, &limit, -1).await;
+    until("expired").await;
+    let withdrawn = waiting(admin, &limit, 600).await;
+    let one = format!("{path}/{withdrawn}");
+    assert_eq!(kept(admin).await, 1);
+    let answer = send(ctx.manager, "DELETE", &one, None).await;
+    assert_eq!(answer.0, StatusCode::NO_CONTENT);
+    assert_eq!(join().await["status"], "cancelled");
+    let answer = send(ctx.manager, "DELETE", &one, None).await;
+    assert_eq!(answer.0, StatusCode::CONFLICT);
+    waiting(admin, &limit, 600).await;
+    assert_eq!(until("failed").await["reason"], "key_lost");
+    assert!(computer.0.lock().unwrap().is_empty());
+    assert_eq!(kept(admin).await, 0, "no package outlives its join");
+
+    let ready = fresh("NEW-01").await;
+    let answer = send(ctx.manager, "POST", &begin, start(&ready, false)).await;
+    assert_eq!(answer.0, StatusCode::ACCEPTED, "{}", answer.1);
+    let applied = until("applied").await;
+    assert_eq!(applied["name"], "NEW-01");
+    assert_eq!(*computer.0.lock().unwrap(), [PACKAGE]);
+    assert_eq!(kept(admin).await, 0);
+    let answer = send(ctx.manager, "POST", &begin, start(&ready, false)).await;
+    assert_eq!(answer.0, StatusCode::CONFLICT, "one at a time");
     agent.cut().await;
+    let _ = std::fs::remove_dir_all(&joins);
+    let joined: Vec<(String, String)> = sqlx::query_as("SELECT action, details::text FROM midas.tenant_audit WHERE tenant_id = $1 AND action LIKE 'domain.join%' ORDER BY sequence")
+        .bind(ctx.tenant).fetch_all(&mut *admin).await.unwrap();
+    let ends: Vec<Value> = joined
+        .iter()
+        .filter(|(action, _)| action == "domain.join_end")
+        .map(|(_, details)| serde_json::from_str::<Value>(details).unwrap()["result"].clone())
+        .collect();
+    assert_eq!(
+        ends,
+        ["failed", "expired", "cancelled", "failed", "applied"]
+    );
+    let grants = joined
+        .iter()
+        .filter(|(action, _)| action == "domain.join_grant")
+        .count();
+    assert_eq!(grants, 3, "one failed creation, and both parts of the join");
 
     let events: Vec<String> = sqlx::query_scalar("SELECT details->>'result' FROM midas.tenant_audit WHERE tenant_id = $1 AND action = 'domain.check' ORDER BY sequence")
         .bind(ctx.tenant).fetch_all(&mut *admin).await.unwrap();
-    assert_eq!(events, ["not_ready", "ready", "not_ready"]);
+    assert_eq!(
+        events,
+        ["not_ready", "ready", "not_ready", "ready", "ready"]
+    );
     sqlx::query("DELETE FROM midas.directory_connectors WHERE tenant_id = $1")
         .bind(ctx.tenant)
         .execute(&mut *admin)

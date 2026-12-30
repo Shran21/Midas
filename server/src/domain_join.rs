@@ -65,7 +65,10 @@ pub struct Plan {
     pub target_ready: bool,
     /// The connector holds an account for joining.
     pub connector_ready: bool,
+    /// The connector can also create the computer; only a Windows one can.
+    pub connector_creates: bool,
     pub last: Option<CheckView>,
+    pub join: Option<crate::domain_package::JoinView>,
 }
 
 #[derive(Debug, Serialize)]
@@ -357,6 +360,11 @@ impl Enrollment {
                 &connector.capabilities,
                 midas_protocol::domain::UNITS_CAPABILITY,
             ),
+            connector_creates: has(
+                &connector.capabilities,
+                midas_protocol::domain::PROVISION_CAPABILITY,
+            ),
+            join: self.latest_join(tenant, device).await?,
             domain: connector.assignment.domain,
             bases: connector.assignment.base_dns,
             connector: connector.name,

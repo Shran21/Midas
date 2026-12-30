@@ -54,7 +54,7 @@ impl VersionRange {
 pub struct Envelope {
     #[prost(
         oneof = "Body",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72"
     )]
     pub body: Option<Body>,
 }
@@ -201,6 +201,18 @@ pub enum Body {
     DomainUnits(domain::Units),
     #[prost(message, tag = "66")]
     DomainUnitsFound(domain::UnitsFound),
+    #[prost(message, tag = "67")]
+    DomainPrepare(domain::Prepare),
+    #[prost(message, tag = "68")]
+    DomainReady(domain::Ready),
+    #[prost(message, tag = "69")]
+    DomainProvision(domain::Provision),
+    #[prost(message, tag = "70")]
+    DomainProvisioned(domain::Provisioned),
+    #[prost(message, tag = "71")]
+    DomainApply(domain::Apply),
+    #[prost(message, tag = "72")]
+    DomainApplied(domain::Applied),
 }
 
 /// First message from the agent.
@@ -254,6 +266,9 @@ pub struct Welcome {
     /// Present when the agent offers files, processes and services.
     #[prost(message, optional, tag = "10")]
     pub tools: Option<remote::Context>,
+    /// Present when the agent can take part in joining a domain.
+    #[prost(message, optional, tag = "11")]
+    pub domain: Option<remote::Context>,
 }
 
 /// Refused handshake; the server closes the connection after sending it.

@@ -333,6 +333,14 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             post(join_units),
         )
         .route(
+            "/api/tenants/{id}/devices/{device}/domain-join/start",
+            post(start_join),
+        )
+        .route(
+            "/api/tenants/{id}/devices/{device}/domain-join/{join}",
+            axum::routing::delete(cancel_join),
+        )
+        .route(
             "/api/tenants/{id}/devices/{device}/terminals",
             get(terminals),
         )
@@ -1680,6 +1688,33 @@ async fn join_units(
             .join_units(&state.sessions, &context.token, id, device)
             .await?,
     ))
+}
+
+async fn start_join(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, device)): Path<(Uuid, Uuid)>,
+    Json(body): Json<crate::domain_package::StartRequest>,
+) -> Result<StatusCode> {
+    let enrollment = state.enrollment.clone().ok_or(Failure(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "temporarily_unavailable",
+    ))?;
+    enrollment
+        .start_join(&state.sessions, &context.token, id, device, &body)
+        .await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn cancel_join(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, device, join)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .cancel_join(&state.sessions, &context.token, id, device, join)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn check_join(

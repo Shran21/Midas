@@ -1,4 +1,10 @@
-import { type FormEvent, useCallback, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 import { ApiError, api, type DeviceSummary } from "../api";
 import { moment } from "../devices/labels";
 import { useLive } from "../devices/useLive";
@@ -6,12 +12,18 @@ import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
 import { errorText } from "../SignIn";
 import { scriptCopy } from "../scripts/copy";
+import { ConfirmDialog } from "../tools/ConfirmDialog";
 import { domainCopy } from "./copy";
 import {
+  CHECK_SECONDS,
   COMPUTER_NAME,
+  type Join,
   type JoinCheck,
   type JoinPlan,
+  open,
+  startable,
   suggestedName,
+  takesOver,
   unitLabel,
 } from "./model";
 
@@ -21,6 +33,7 @@ type Props = {
   device: DeviceSummary;
   t: Copy;
   language: Language;
+  csrf: string;
   changes: number;
   fail: (error: unknown) => boolean;
   confirmIdentity: (force?: boolean, margin?: number) => Promise<string>;
@@ -37,7 +50,8 @@ export function DomainJoin(props: Props) {
     () => api.joinPlan(tenant, device.id),
     [tenant, device.id],
   );
-  const live = useLive(load, changes, fail);
+  // While a join is under way its next step may come at any moment.
+  const live = useLive(load, changes, fail, 15_000);
   const plan = live.value;
   return (
     <div className="scripts-page">
@@ -85,7 +99,23 @@ export function DomainJoin(props: Props) {
           </>
         )}
       </section>
-      {plan?.last && <Result check={plan.last} language={language} />}
+      {plan?.last && (
+        <Result check={plan.last} language={language}>
+          <Start
+            {...props}
+            plan={plan}
+            check={plan.last}
+            onStarted={() => void live.reload()}
+          />
+        </Result>
+      )}
+      {plan?.join && (
+        <JoinState
+          {...props}
+          join={plan.join}
+          onChanged={() => void live.reload()}
+        />
+      )}
     </div>
   );
 }
@@ -206,7 +236,15 @@ function CheckForm({
   );
 }
 
-function Result({ check, language }: { check: JoinCheck; language: Language }) {
+function Result({
+  check,
+  language,
+  children,
+}: {
+  check: JoinCheck;
+  language: Language;
+  children: ReactNode;
+}) {
   const c = domainCopy[language];
   return (
     <section className="panel scripts-panel" aria-labelledby="domain-result">
@@ -257,6 +295,190 @@ function Result({ check, language }: { check: JoinCheck; language: Language }) {
           );
         })}
       </ul>
+      {children}
+    </section>
+  );
+}
+
+/** Starting a join from the check shown above it. */
+function Start({
+  tenant,
+  device,
+  t,
+  language,
+  fail,
+  confirmIdentity,
+  plan,
+  check,
+  onStarted,
+}: Props & { plan: JoinPlan; check: JoinCheck; onStarted: () => void }) {
+  const c = domainCopy[language];
+  const [reuse, setReuse] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  // The check grows old while the page is open.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now() / 1000), 10_000);
+    return () => clearInterval(timer);
+  }, []);
+  if (!check.ready || open(plan.join)) return null;
+  const existing = takesOver(check);
+  const start = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const csrf = await confirmIdentity();
+      await api.startJoin(
+        tenant,
+        device.id,
+        { check: check.id, reuse: existing },
+        csrf,
+      );
+      onStarted();
+    } catch (failure) {
+      if (!fail(failure))
+        setError(
+          failure instanceof ApiError &&
+            failure.code === "fresh_passkey_required"
+            ? scriptCopy[language].confirm
+            : errorText(failure, t),
+        );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="scripts-editor scripts-run">
+      <p className="field-hint">{c.startHint}</p>
+      {!plan.connector_creates && <p className="notice">{c.noCreate}</p>}
+      {now - check.created_at >= CHECK_SECONDS && (
+        <p className="notice">{c.old}</p>
+      )}
+      {existing && (
+        <label className="scripts-check">
+          <input
+            type="checkbox"
+            checked={reuse}
+            onChange={(event) => setReuse(event.target.checked)}
+          />
+          {c.reuse}
+        </label>
+      )}
+      {error && (
+        <p role="alert" className="form-error">
+          {error}
+        </p>
+      )}
+      <div className="scripts-actions">
+        <button
+          type="button"
+          className="button primary"
+          disabled={busy || !startable(plan, now) || (existing && !reuse)}
+          onClick={() => setAsking(true)}
+        >
+          {c.start}
+        </button>
+      </div>
+      {asking && (
+        <ConfirmDialog
+          question={{
+            title: c.confirmTitle,
+            text: c.confirmText(device.name, check.name, check.unit),
+            action: c.confirm,
+          }}
+          cancel={c.cancel}
+          onAnswer={(yes) => {
+            setAsking(false);
+            if (yes) void start();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function JoinState({
+  tenant,
+  device,
+  t,
+  language,
+  csrf,
+  fail,
+  join,
+  onChanged,
+}: Props & { join: Join; onChanged: () => void }) {
+  const c = domainCopy[language];
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const withdraw = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.cancelJoin(tenant, device.id, join.id, csrf);
+      onChanged();
+    } catch (failure) {
+      if (!fail(failure)) setError(errorText(failure, t));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // Refused by the directory or stopped before it was asked, nothing is left there.
+  const clean =
+    open(join) ||
+    (join.status === "failed" &&
+      [
+        "offline",
+        "not_enabled",
+        "busy",
+        "no_answer",
+        "connector",
+        "server",
+        "directory",
+      ].includes(join.reason ?? ""));
+  return (
+    <section className="panel scripts-panel" aria-labelledby="domain-join">
+      <div className="panel-heading">
+        <div className="panel-title">
+          <Icon name="clock" />
+          <h2 id="domain-join">{c.joinTitle}</h2>
+        </div>
+        {join.status === "provisioned" && (
+          <button
+            type="button"
+            className="button"
+            disabled={busy}
+            onClick={() => void withdraw()}
+          >
+            {c.withdraw}
+          </button>
+        )}
+      </div>
+      <p className="panel-description">
+        {join.name} · {join.unit} ·{" "}
+        {c.at(moment(join.created_at, language) ?? "", join.operator)}
+      </p>
+      <p
+        role="status"
+        className={join.status === "failed" ? "form-error" : "notice"}
+      >
+        {c.statuses[join.status]}
+        {join.reason && `: ${c.reasons[join.reason] ?? join.reason}`}
+        {join.error !== null &&
+          ` (${c.errors[join.error] ?? c.errorCode(join.error)})`}
+      </p>
+      {join.kept_until !== null && (
+        <p className="muted">
+          {c.keptUntil}: {moment(join.kept_until, language)}
+        </p>
+      )}
+      {!clean && <p className="muted">{c.leftover}</p>}
+      {error && (
+        <p role="alert" className="form-error">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

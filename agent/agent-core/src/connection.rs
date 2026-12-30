@@ -180,6 +180,7 @@ async fn session(
                 midas_protocol::tools::CAPABILITY,
                 midas_protocol::domain::CHECK_CAPABILITY,
                 midas_protocol::domain::UNITS_CAPABILITY,
+                midas_protocol::domain::PROVISION_CAPABILITY,
             ]
             .contains(&name.as_str())
         })
@@ -207,11 +208,14 @@ async fn session(
     if settings.tools.is_some() {
         capabilities.push(midas_protocol::tools::CAPABILITY.into());
     }
-    if settings.domain.target.is_some() {
+    if settings.domain.can_apply() {
         capabilities.push(midas_protocol::domain::CHECK_CAPABILITY.into());
     }
     if settings.domain.account.is_some() {
         capabilities.push(midas_protocol::domain::UNITS_CAPABILITY.into());
+    }
+    if settings.domain.can_provision() {
+        capabilities.push(midas_protocol::domain::PROVISION_CAPABILITY.into());
     }
     let hello = Body::Hello(Hello {
         min_version: settings.supported.min,
@@ -304,7 +308,9 @@ async fn session(
     let mut tick = tokio::time::interval(keepalive);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     tick.tick().await;
-    let mut domain = crate::domain::Asked::new(settings.domain.clone());
+    let Ok(mut domain) = crate::domain::Asked::new(settings.domain.clone(), &welcome) else {
+        return Outcome::Failed(Reason::Handshake);
+    };
     let mut pending: Option<u64> = None;
     let (session_reports, mut session_results) = tokio::sync::mpsc::channel(1);
     let (reports, mut finished) = tokio::sync::mpsc::channel(1);
@@ -513,8 +519,18 @@ async fn session(
                         return Outcome::Ended { connected };
                     }
                 }
-                Ok(message @ (Body::DomainCheck(_) | Body::DomainUnits(_))) => {
-                    domain.receive(message);
+                Ok(
+                    message @ (Body::DomainCheck(_)
+                    | Body::DomainUnits(_)
+                    | Body::DomainPrepare(_)
+                    | Body::DomainProvision(_)
+                    | Body::DomainApply(_)),
+                ) => {
+                    if let Some(answer) = domain.receive(message, Instant::now())
+                        && send(&mut socket, answer, keepalive).await.is_err()
+                    {
+                        return Outcome::Ended { connected };
+                    }
                 }
                 Ok(Body::SessionRequest(request)) => {
                     if let Some(probe) = &settings.sessions

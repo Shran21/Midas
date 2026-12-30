@@ -922,6 +922,22 @@ export const api = {
       body,
       csrf,
     }),
+  startJoin: (
+    tenant: string,
+    device: string,
+    body: { check: string; reuse: boolean },
+    csrf: string,
+  ) =>
+    request<void>(`${devicePath(tenant, device)}/domain-join/start`, {
+      method: "POST",
+      body,
+      csrf,
+    }),
+  cancelJoin: (tenant: string, device: string, join: string, csrf: string) =>
+    request<void>(`${devicePath(tenant, device)}/domain-join/${join}`, {
+      method: "DELETE",
+      csrf,
+    }),
   connector: (tenant: string) =>
     request<ConnectorView>(`${tenantPath(tenant)}/directory-connector`),
   discovered: (tenant: string) =>

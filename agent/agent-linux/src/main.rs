@@ -151,6 +151,7 @@ fn main() -> ExitCode {
                     tools: None,
                     // Joining a domain is for Windows; this agent may still be the connector.
                     domain: None,
+                    provisioner: None,
                     // The agent's account may not restart the system.
                     restarter: None,
                     uptime: Some(uptime),

@@ -451,6 +451,9 @@ impl Enrollment {
             if let Err(error) = self.remediation_round(tenant).await {
                 tracing::error!(%tenant, ?error, "alerts could not be answered");
             }
+            if let Err(error) = self.domain_round(tenant).await {
+                tracing::error!(%tenant, ?error, "domain joins could not be followed");
+            }
             if let Err(error) = self.script_round(tenant).await {
                 tracing::error!(%tenant, ?error, "script scheduling failed");
             }

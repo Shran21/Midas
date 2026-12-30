@@ -174,6 +174,11 @@ async fn serve(
             .filter(|_| offers.tools)
             .zip(admission.as_ref())
             .map(|(registration, admission)| registration.context(admission)),
+        domain: scripts
+            .as_ref()
+            .filter(|_| offers.domain_check || offers.domain_provision)
+            .zip(admission.as_ref())
+            .map(|(registration, admission)| registration.context(admission)),
         terminal: scripts
             .as_ref()
             .filter(|_| offers.terminal)
@@ -357,7 +362,10 @@ async fn serve(
                 | Body::PatchChallenge(_)
                 | Body::PatchProgress(_)
                 | Body::DomainChecked(_)
-                | Body::DomainUnitsFound(_)),
+                | Body::DomainUnitsFound(_)
+                | Body::DomainReady(_)
+                | Body::DomainProvisioned(_)
+                | Body::DomainApplied(_)),
             )) => {
                 if let Some(scripts) = &mut scripts {
                     scripts.receive(message);

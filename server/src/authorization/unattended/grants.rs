@@ -86,6 +86,23 @@ impl GrantAuthority {
             .map_err(|_| AccessError::InvalidInput)
     }
 
+    /// Signs one part of a domain join for this very connection, while it is live.
+    pub(crate) fn sign_join(
+        &self,
+        purpose: midas_remote_auth::join::Purpose,
+        claims: &midas_remote_auth::join::Claims,
+    ) -> Result<SignedGrant> {
+        if !self.source.is_live() {
+            return Err(AccessError::Offline);
+        }
+        if claims.connection != self.connection {
+            return Err(AccessError::Denied);
+        }
+        self.signer
+            .sign_join(purpose, claims)
+            .map_err(|_| AccessError::InvalidInput)
+    }
+
     pub(crate) fn sign_terminal(
         &self,
         claims: &midas_remote_auth::terminal::Claims,
