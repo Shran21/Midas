@@ -5,6 +5,8 @@
 use prost::Message;
 
 pub const CAPABILITY: &str = "patches.install";
+/// The agent installs packages from the customer's library.
+pub const PACKAGES_CAPABILITY: &str = "packages.install";
 /// Updates in one report message; a longer list continues in the next one.
 pub const REPORTED: usize = 40;
 pub const MAX_MISSING: usize = 500;
@@ -69,6 +71,8 @@ pub enum Kind {
     User = 2,
     /// A package of a Linux device's own repositories.
     Linux = 3,
+    /// An installer from the customer's package library.
+    Package = 4,
 }
 
 /// Whether a kind of update could be searched for, and what is missing when not.
@@ -113,7 +117,7 @@ pub enum Restart {
 /// Agent to server: part of the latest search. The list is complete with `last`.
 #[derive(Clone, PartialEq, Message)]
 pub struct Report {
-    /// The same for every part of one search.
+    /// The same for every part of one search, and different for every search.
     #[prost(uint64, tag = "1")]
     pub search: u64,
     #[prost(bool, tag = "2")]
@@ -126,6 +130,70 @@ pub struct Report {
     pub sources: Vec<Source>,
     #[prost(message, repeated, tag = "5")]
     pub missing: Vec<Missing>,
+    /// Only about the sources named here; the others stay as they were.
+    #[prost(bool, tag = "6")]
+    pub partial: bool,
+    /// The last installation that ended before this search began, if any did since the agent
+    /// started; the search therefore tells what that one achieved.
+    #[prost(bytes = "vec", tag = "7")]
+    pub after: Vec<u8>,
+}
+
+/// Packages one device may have assigned, and how many one message carries.
+pub const MAX_PACKAGES: usize = 200;
+pub const PACKAGES_SENT: usize = 25;
+/// Where a device fetches a package file by its digest in lower-case hexadecimal.
+pub const PACKAGE_PATH: &str = "/agent/packages/";
+
+/// An installer and everything that decides what happens with it. The id in a grant is derived
+/// from this whole message, so no part of it can change under an approval.
+#[derive(Clone, PartialEq, Message)]
+pub struct Package {
+    #[prost(bytes = "vec", tag = "1")]
+    pub sha256: Vec<u8>,
+    #[prost(uint64, tag = "2")]
+    pub size: u64,
+    #[prost(string, tag = "3")]
+    pub name: String,
+    #[prost(string, tag = "4")]
+    pub version: String,
+    #[prost(enumeration = "Format", tag = "5")]
+    pub format: i32,
+    /// The subject name its signature must carry; empty when an unsigned file was allowed.
+    #[prost(string, tag = "6")]
+    pub signer: String,
+    #[prost(string, repeated, tag = "7")]
+    pub arguments: Vec<String>,
+    /// Exit codes that mean success besides those Windows Installer defines.
+    #[prost(int32, repeated, tag = "8")]
+    pub success_codes: Vec<i32>,
+    /// An MSI is installed when its product is; an exe when the list of installed programs has
+    /// this name and version.
+    #[prost(string, tag = "9")]
+    pub product_code: String,
+    #[prost(string, tag = "10")]
+    pub detect_name: String,
+    #[prost(string, tag = "11")]
+    pub detect_version: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
+#[repr(i32)]
+pub enum Format {
+    Unspecified = 0,
+    Msi = 1,
+    Exe = 2,
+}
+
+/// Server to agent: the packages approved for this device, in one or more parts.
+#[derive(Clone, PartialEq, Message)]
+pub struct Assignment {
+    #[prost(bool, tag = "1")]
+    pub first: bool,
+    #[prost(bool, tag = "2")]
+    pub last: bool,
+    #[prost(message, repeated, tag = "3")]
+    pub packages: Vec<Package>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -221,6 +289,12 @@ pub enum Outcome {
     NoUser = 7,
     /// Something that was not approved would have to be installed or removed with it.
     NeedsMore = 8,
+    /// The file did not arrive, or is not the one that was approved.
+    NoFile = 9,
+    /// Its signature is missing, broken or somebody else's.
+    Signature = 10,
+    /// Another installation was running; it can be tried again.
+    Busy = 11,
 }
 
 #[cfg(test)]
@@ -260,6 +334,8 @@ mod tests {
                 age_seconds: u64::MAX,
                 sources: vec![Source::default(); 3],
                 missing: vec![missing; REPORTED],
+                partial: true,
+                after: vec![1; 16],
             }),
             Body::PatchDeliver(Deliver {
                 run: vec![1; 16],

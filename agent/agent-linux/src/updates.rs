@@ -663,6 +663,7 @@ pub mod client {
                         ..Missing::default()
                     })
                     .collect(),
+                ..Searched::default()
             }
         }
 

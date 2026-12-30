@@ -67,6 +67,14 @@ pub struct Arguments {
     pub turn_secret_file: Option<PathBuf>,
     #[arg(long, env = "MIDAS_TURN_CREDENTIAL_SECONDS", default_value_t = 300)]
     pub turn_credential_seconds: u64,
+    /// Existing private directory for uploaded installers; without it there is no package library.
+    #[arg(long, env = "MIDAS_PACKAGE_DIR")]
+    pub package_dir: Option<PathBuf>,
+    /// The largest installer, and all installers of one customer, in MiB.
+    #[arg(long, env = "MIDAS_PACKAGE_MAX_MIB", default_value_t = 2048, value_parser = clap::value_parser!(u64).range(1..=102_400))]
+    pub package_max_mib: u64,
+    #[arg(long, env = "MIDAS_PACKAGE_TOTAL_MIB", default_value_t = 20_480, value_parser = clap::value_parser!(u64).range(1..=10_485_760))]
+    pub package_total_mib: u64,
 }
 
 impl Arguments {

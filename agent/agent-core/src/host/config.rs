@@ -88,6 +88,10 @@ pub struct Config {
     /// turns it on; doing so also consents to the terms of WinGet's package source.
     #[serde(default)]
     pub applications: bool,
+    /// Installs packages from the customer's library once they are approved. Off unless an
+    /// administrator of this device turns it on.
+    #[serde(default)]
+    pub packages: bool,
 }
 
 impl Config {
@@ -199,6 +203,7 @@ mod tests {
             restarts: false,
             updates: false,
             applications: false,
+            packages: false,
         }
     }
 
@@ -241,6 +246,7 @@ mod tests {
                 .unwrap()
                 .applications
         );
+        assert!(!serde_json::from_str::<Config>(earlier).unwrap().packages);
         let enabled = earlier.replace('}', r#","remote_support":true}"#);
         assert!(
             serde_json::from_str::<Config>(&enabled)

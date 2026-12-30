@@ -262,6 +262,19 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             "/api/tenants/{id}/devices/{device}/patches",
             get(device_patches),
         )
+        .route(
+            "/api/tenants/{id}/packages",
+            get(packages).post(create_package),
+        )
+        .route(
+            "/api/tenants/{id}/packages/{package}",
+            post(complete_package).delete(archive_package),
+        )
+        .route(
+            "/api/tenants/{id}/packages/{package}/parts/{part}",
+            axum::routing::put(add_package_part)
+                .layer(DefaultBodyLimit::max(crate::packages::PART)),
+        )
         .route("/api/tenants/{id}/patches", get(patches))
         .route(
             "/api/tenants/{id}/patches/{update}/{revision}/{level}/{scope}",
@@ -1214,6 +1227,65 @@ async fn device_policy(
             .device_policy(&state.sessions, &context.token, id, device)
             .await?,
     ))
+}
+
+async fn packages(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<crate::packages::PackageView>>> {
+    Ok(Json(
+        enrollment(&state)?
+            .packages(&state.sessions, &context.token, id)
+            .await?,
+    ))
+}
+
+async fn create_package(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<crate::packages::NewPackage>,
+) -> Result<(StatusCode, Json<crate::packages::PackageView>)> {
+    let view = enrollment(&state)?
+        .create_package(&state.sessions, &context.token, id, &body)
+        .await?;
+    Ok((StatusCode::CREATED, Json(view)))
+}
+
+async fn add_package_part(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(part): Path<(Uuid, Uuid, u32)>,
+    body: axum::body::Bytes,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .add_package_part(&state.sessions, &context.token, part, body)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn complete_package(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, package)): Path<(Uuid, Uuid)>,
+) -> Result<Json<crate::packages::PackageView>> {
+    Ok(Json(
+        enrollment(&state)?
+            .complete_package(&state.sessions, &context.token, id, package)
+            .await?,
+    ))
+}
+
+async fn archive_package(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, package)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .archive_package(&state.sessions, &context.token, id, package)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn device_patches(

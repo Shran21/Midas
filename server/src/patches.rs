@@ -64,16 +64,22 @@ impl Inbox {
             self.missing.truncate(MAX_MISSING);
         }
         report.last.then(|| Search {
+            number: report.search.cast_signed(),
             age: report.age_seconds,
             sources: report.sources,
+            partial: report.partial,
+            after: Uuid::from_slice(&report.after).ok(),
             missing: std::mem::take(&mut self.missing),
         })
     }
 }
 
 pub(crate) struct Search {
+    number: i64,
     age: u64,
     sources: Vec<Source>,
+    partial: bool,
+    after: Option<Uuid>,
     missing: Vec<Missing>,
 }
 
@@ -89,6 +95,7 @@ const fn kind_name(kind: Kind) -> &'static str {
         Kind::Machine => "machine",
         Kind::User => "user",
         Kind::Linux => "linux",
+        Kind::Package => "package",
     }
 }
 
@@ -116,6 +123,10 @@ fn application_valid(missing: &Missing) -> bool {
         Kind::Machine => Whose::Machine,
         Kind::User => Whose::User,
         Kind::Linux => Whose::System,
+        // Only ids the library made are ever approved.
+        Kind::Package => {
+            return !missing.package.is_empty() && short(&missing.version, MAX_VERSION);
+        }
     };
     !missing.package.is_empty()
         && short(&missing.package, MAX_PACKAGE)
@@ -152,7 +163,7 @@ pub struct Named {
     pub id: Uuid,
     pub revision: i32,
     pub title: String,
-    /// `windows`, `machine`, `user` or `linux`.
+    /// `windows`, `machine`, `user`, `linux` or `package`.
     #[serde(default = "windows")]
     pub kind: String,
 }
@@ -186,6 +197,9 @@ fn results(progress: &Progress) -> Vec<Installed> {
                 Installation::RestartFirst => "restart_first",
                 Installation::NoUser => "no_user",
                 Installation::NeedsMore => "needs_more",
+                Installation::NoFile => "no_file",
+                Installation::Signature => "signature",
+                Installation::Busy => "busy",
             };
             Some(Installed {
                 id,
@@ -433,11 +447,11 @@ macro_rules! covering {
 }
 
 /// Installable without anybody at the device, and not tried in vain within the last day,
-/// or the last hour when only the user was missing. What needed more than was approved is tried again
+/// or the last hour when the user or the file was missing or another installation ran. What needed more than was approved is tried again
 /// after the next approval.
 macro_rules! installable {
     () => {
-        "NOT p.terms AND NOT p.interactive AND NOT EXISTS (SELECT 1 FROM midas.patch_runs f WHERE f.tenant_id = p.tenant_id AND f.device_id = p.device_id AND f.status IN ('failed', 'refused') AND f.finished_at > clock_timestamp() - CASE WHEN f.reason = 'no_user' THEN interval '1 hour' ELSE interval '1 day' END AND NOT (f.results @> '[{\"outcome\":\"needs_more\"}]' AND f.finished_at < (SELECT max(n.approved_at) FROM midas.patch_approvals n WHERE n.tenant_id = p.tenant_id)) AND f.items @> jsonb_build_array(jsonb_build_object('id', p.update_id, 'revision', p.revision)))"
+        "NOT p.terms AND NOT p.interactive AND NOT EXISTS (SELECT 1 FROM midas.patch_runs f WHERE f.tenant_id = p.tenant_id AND f.device_id = p.device_id AND f.status IN ('failed', 'refused') AND f.finished_at > clock_timestamp() - CASE WHEN f.reason = 'no_user' OR f.results @> '[{\"outcome\":\"busy\"}]' OR f.results @> '[{\"outcome\":\"no_file\"}]' THEN interval '1 hour' ELSE interval '1 day' END AND NOT (f.results @> '[{\"outcome\":\"needs_more\"}]' AND f.finished_at < (SELECT max(n.approved_at) FROM midas.patch_approvals n WHERE n.tenant_id = p.tenant_id)) AND f.items @> jsonb_build_array(jsonb_build_object('id', p.update_id, 'revision', p.revision)))"
     };
 }
 
@@ -496,10 +510,10 @@ impl Enrollment {
                 continue;
             }
             handled.push(name);
-            // The same search arrives again on every connection; only a newer one counts.
-            let newer = sqlx::query("INSERT INTO midas.device_patch_sources (tenant_id, device_id, kind, access, code, checked_at, searched_at) VALUES ($1, $2, $3, $4, $5, clock_timestamp() - make_interval(secs => $6::bigint), CASE WHEN $4 = 'available' THEN clock_timestamp() - make_interval(secs => $6::bigint) END) ON CONFLICT (tenant_id, device_id, kind) DO UPDATE SET access = EXCLUDED.access, code = EXCLUDED.code, checked_at = EXCLUDED.checked_at, searched_at = coalesce(EXCLUDED.searched_at, midas.device_patch_sources.searched_at) WHERE midas.device_patch_sources.checked_at < EXCLUDED.checked_at - interval '2 seconds'")
+            // The same search arrives again on every connection and changes nothing.
+            let newer = sqlx::query("INSERT INTO midas.device_patch_sources (tenant_id, device_id, kind, access, code, checked_at, searched_at, after_run, search) VALUES ($1, $2, $3, $4, $5, clock_timestamp() - make_interval(secs => $6::bigint), CASE WHEN $4 = 'available' THEN clock_timestamp() - make_interval(secs => $6::bigint) END, CASE WHEN $4 = 'available' THEN $7::uuid END, $8) ON CONFLICT (tenant_id, device_id, kind) DO UPDATE SET access = EXCLUDED.access, code = EXCLUDED.code, checked_at = EXCLUDED.checked_at, searched_at = coalesce(EXCLUDED.searched_at, midas.device_patch_sources.searched_at), after_run = coalesce(EXCLUDED.after_run, midas.device_patch_sources.after_run), search = EXCLUDED.search WHERE midas.device_patch_sources.search IS DISTINCT FROM EXCLUDED.search")
                 .bind(identity.tenant).bind(identity.device).bind(name).bind(access_name(access))
-                .bind(source.code).bind(age).execute(&mut *tx).await?.rows_affected() > 0;
+                .bind(source.code).bind(age).bind(search.after).bind(search.number).execute(&mut *tx).await?.rows_affected() > 0;
             if newer && access == Access::Available {
                 let missing = search
                     .missing
@@ -508,11 +522,16 @@ impl Enrollment {
                 store(&mut tx, identity, name, missing).await?;
             }
         }
-        // A kind that was turned off on the device leaves nothing behind.
+        // A kind that was turned off on the device leaves nothing behind; packages have reports of
+        // their own.
+        handled.push(kind_name(Kind::Package));
         for sql in [
             "DELETE FROM midas.device_patches WHERE device_id = $1 AND NOT (kind = ANY($2))",
             "DELETE FROM midas.device_patch_sources WHERE device_id = $1 AND NOT (kind = ANY($2))",
-        ] {
+        ]
+        .into_iter()
+        .filter(|_| !search.partial)
+        {
             sqlx::query(sql)
                 .bind(identity.device)
                 .bind(&handled)
@@ -545,7 +564,7 @@ impl Enrollment {
             .bind(device).fetch_all(&mut *tx).await?;
         let missing = sqlx::query_as(concat!("SELECT p.update_id, p.revision, p.title, p.articles, p.severity, p.bytes, p.restart, p.terms, p.interactive, 1::bigint AS devices, EXISTS (SELECT 1 ", covering!(), ") AS approved, p.kind, p.package, p.installed, p.version FROM midas.device_patches p WHERE p.device_id = $1 ORDER BY p.kind = 'windows' DESC, p.title, p.update_id, p.revision"))
             .bind(device).fetch_all(&mut *tx).await?;
-        let rows: Vec<RunRow> = sqlx::query_as(run_columns!("SELECT", "FROM midas.patch_runs WHERE device_id = $1 AND (status <> 'cancelled') ORDER BY created_at DESC, id LIMIT $2"))
+        let rows: Vec<RunRow> = sqlx::query_as(run_columns!("SELECT", "FROM midas.patch_runs WHERE device_id = $1 AND (status <> 'cancelled') ORDER BY patch_runs.created_at DESC, id LIMIT $2"))
             .bind(device).bind(LISTED).fetch_all(&mut *tx).await?;
         tx.commit().await?;
         let runs = rows
@@ -626,8 +645,17 @@ impl Enrollment {
         .bind(revision)
         .fetch_one(&mut *tx)
         .await?;
-        let Some(title) = title else {
-            return Ok(false);
+        let title = match title {
+            Some(title) => title,
+            // A package of the library can be approved before any device reports it missing.
+            None => {
+                let library: Option<String> = sqlx::query_scalar("SELECT name || ' ' || version FROM midas.packages WHERE update_id = $1 AND status = 'ready' AND $2 = 0")
+                    .bind(update).bind(revision).fetch_optional(&mut *tx).await?;
+                match library {
+                    Some(title) => title,
+                    None => return Ok(false),
+                }
+            }
         };
         sqlx::query("INSERT INTO midas.patch_approvals (tenant_id, update_id, revision, level, scope_id, title, restart, approved_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (tenant_id, update_id, revision, level, scope_id) DO UPDATE SET restart = EXCLUDED.restart, approved_by = EXCLUDED.approved_by, approved_at = clock_timestamp()")
             .bind(tenant).bind(update).bind(revision).bind(level.as_str()).bind(scope)
@@ -646,6 +674,7 @@ impl Enrollment {
         event.tenant = Some(tenant);
         audit::append_tenant(&mut tx, &event).await?;
         tx.commit().await?;
+        self.assign_packages(tenant).await;
         Ok(true)
     }
 
@@ -679,6 +708,9 @@ impl Enrollment {
             audit::append_tenant(&mut tx, &event).await?;
         }
         tx.commit().await?;
+        if removed {
+            self.assign_packages(tenant).await;
+        }
         Ok(removed)
     }
 
@@ -693,7 +725,7 @@ impl Enrollment {
         for run in unconfirmed {
             finish(&mut tx, tenant, run, "failed", Some("unconfirmed")).await?;
         }
-        let open: Vec<RunRow> = sqlx::query_as(run_columns!("SELECT", "FROM midas.patch_runs WHERE status IN ('waiting', 'pending', 'installing') ORDER BY created_at, id"))
+        let open: Vec<RunRow> = sqlx::query_as(run_columns!("SELECT", "FROM midas.patch_runs WHERE status IN ('waiting', 'pending', 'installing') ORDER BY patch_runs.created_at, id"))
             .fetch_all(&mut *tx).await?;
         tx.commit().await?;
         for run in open {
@@ -1021,6 +1053,9 @@ impl Enrollment {
         let mut tx = self.tenant_tx(identity.tenant).await?;
         sqlx::query("UPDATE midas.patch_runs SET status = 'verifying', installed_at = clock_timestamp() - make_interval(secs => least($2::bigint, 4294967296)) WHERE device_id = $1 AND status = 'restart' AND extract(epoch FROM clock_timestamp() - installed_at) > $2::bigint")
             .bind(identity.device).bind(uptime).execute(&mut *tx).await?;
+        // A search from before the restart says nothing about what the restart finished.
+        sqlx::query("UPDATE midas.device_patch_sources SET after_run = NULL WHERE device_id = $1 AND after_run IN (SELECT id FROM midas.patch_runs WHERE device_id = $1 AND status = 'verifying')")
+            .bind(identity.device).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -1059,8 +1094,9 @@ async fn store(
 
 /// Settles installations that ended before the latest search of every kind they touched.
 async fn confirm(tx: &mut Tx<'_>, identity: AgentIdentity) -> Result<()> {
-    // Both times are whole seconds away from the agent's; a search never overlaps an installation.
-    let verifying: Vec<RunRow> = sqlx::query_as(run_columns!("SELECT", "FROM midas.patch_runs WHERE device_id = $1 AND status = 'verifying' AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(items) i LEFT JOIN midas.device_patch_sources s ON s.device_id = $1 AND s.kind = coalesce(i->>'kind', 'windows') WHERE s.searched_at IS NULL OR s.searched_at <= installed_at - interval '2 seconds') FOR UPDATE"))
+    // Either the agent says which installation its search followed, or the times, which are whole
+    // seconds away from the agent's, are clearly apart.
+    let verifying: Vec<RunRow> = sqlx::query_as(run_columns!("SELECT", "FROM midas.patch_runs WHERE device_id = $1 AND status = 'verifying' AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(items) i LEFT JOIN midas.device_patch_sources s ON s.device_id = $1 AND s.kind = coalesce(i->>'kind', 'windows') WHERE s.searched_at IS NULL OR (s.after_run IS DISTINCT FROM patch_runs.id AND s.searched_at <= installed_at + interval '2 seconds')) FOR UPDATE"))
         .bind(identity.device).fetch_all(&mut **tx).await?;
     if verifying.is_empty() {
         return Ok(());
@@ -1112,6 +1148,8 @@ mod tests {
             age_seconds: 1,
             sources: Vec::new(),
             missing: vec![Missing::default(); count],
+            partial: false,
+            after: Vec::new(),
         }
     }
 

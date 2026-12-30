@@ -1,16 +1,17 @@
 use axum::{
     Extension, Router,
     extract::{
-        State,
+        Path, State,
         ws::{Message, WebSocket, WebSocketUpgrade, rejection::WebSocketUpgradeRejection},
     },
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
 use midas_protocol::{
     Body, CONNECT_PATH, Hello, MAX_AGENT_VERSION_BYTES, MAX_CAPABILITIES, MAX_CAPABILITY_BYTES,
     MAX_MESSAGE_BYTES, MAX_PLATFORM_BYTES, Pong, Reject, RejectReason, VersionRange, Welcome,
+    patches::PACKAGE_PATH,
 };
 use std::{
     sync::Arc,
@@ -55,6 +56,7 @@ impl AgentProtocol {
 pub fn router(protocol: AgentProtocol) -> Router {
     Router::new()
         .route(CONNECT_PATH, get(connect))
+        .route(&format!("{PACKAGE_PATH}{{digest}}"), get(package))
         .with_state(Arc::new(protocol))
 }
 
@@ -193,6 +195,13 @@ async fn serve(
     );
     let mut assigned = None;
     let mut policy = None;
+    let mut packages = None;
+    let packaged = identity.filter(|_| {
+        hello
+            .capabilities
+            .iter()
+            .any(|c| c == midas_protocol::patches::PACKAGES_CAPABILITY)
+    });
     let mut refreshed = admission
         .as_ref()
         .map_or(0, |admitted| admitted.signal.borrow().checks);
@@ -218,6 +227,7 @@ async fn serve(
     let mut patches = crate::patches::Inbox::default();
     if !assign(&mut socket, &protocol, identity, &mut assigned).await
         || !send_policy(&mut socket, &protocol, identity, &mut policy).await
+        || !send_packages(&mut socket, &protocol, packaged, &mut packages).await
     {
         return;
     }
@@ -276,6 +286,7 @@ async fn serve(
                 }
                 if !assign(&mut socket, &protocol, identity, &mut assigned).await
                     || !send_policy(&mut socket, &protocol, identity, &mut policy).await
+                    || !send_packages(&mut socket, &protocol, packaged, &mut packages).await
                 {
                     break "closed";
                 }
@@ -515,6 +526,107 @@ async fn send_policy(
     )
     .await
     .is_ok()
+}
+
+/// The packages approved for this device; sent on connecting and whenever they change.
+async fn send_packages(
+    socket: &mut WebSocket,
+    protocol: &AgentProtocol,
+    identity: Option<AgentIdentity>,
+    sent: &mut Option<Vec<Body>>,
+) -> bool {
+    let (Some(identities), Some(identity)) = (&protocol.identities, identity) else {
+        return true;
+    };
+    let assignment = match identities.package_assignment(identity).await {
+        Ok(assignment) => assignment,
+        Err(error) => {
+            tracing::error!(?error, "assigned packages could not be read");
+            return true;
+        }
+    };
+    if sent.as_ref() == Some(&assignment) {
+        return true;
+    }
+    *sent = Some(assignment.clone());
+    for part in assignment {
+        if send(socket, part, protocol.keepalive).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+/// A package file for the device whose certificate opened this connection.
+async fn package(
+    State(protocol): State<Arc<AgentProtocol>>,
+    peer: Option<Extension<PeerCertificate>>,
+    Path(digest): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let (Some(identities), Some(Extension(peer))) = (&protocol.identities, peer) else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    let Ok(Some(identity)) = identities.identify(&peer.0).await else {
+        return StatusCode::FORBIDDEN.into_response();
+    };
+    let digest: Option<Vec<u8>> = (digest.len() == 64)
+        .then(|| {
+            (0..64)
+                .step_by(2)
+                .map(|at| u8::from_str_radix(digest.get(at..at + 2)?, 16).ok())
+                .collect()
+        })
+        .flatten();
+    let Some(digest) = digest else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    // Only an open range is supported: the rest of a file whose beginning already arrived.
+    let start = match headers.get(header::RANGE) {
+        None => Some(0),
+        Some(range) => range.to_str().ok().and_then(|range| {
+            range
+                .strip_prefix("bytes=")?
+                .strip_suffix('-')?
+                .parse()
+                .ok()
+        }),
+    };
+    let Some(start) = start else {
+        return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+    };
+    match identities.open_package(identity, &digest, start).await {
+        Ok((file, size)) => {
+            let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::with_capacity(
+                file,
+                64 * 1024,
+            ));
+            let status = if start == 0 {
+                StatusCode::OK
+            } else {
+                StatusCode::PARTIAL_CONTENT
+            };
+            let mut response = (
+                status,
+                [(header::CONTENT_LENGTH, (size - start).to_string())],
+                body,
+            )
+                .into_response();
+            if start > 0
+                && let Ok(range) = format!("bytes {start}-{}/{size}", size - 1).parse()
+            {
+                response.headers_mut().insert(header::CONTENT_RANGE, range);
+            }
+            response
+        }
+        Err(crate::authorization::AccessError::InvalidInput) => {
+            StatusCode::RANGE_NOT_SATISFIABLE.into_response()
+        }
+        Err(crate::authorization::AccessError::Unavailable) => {
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 fn valid_capability(name: &str) -> bool {

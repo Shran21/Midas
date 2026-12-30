@@ -58,6 +58,8 @@ names!(Action {
     DirectoryConnectorSet => "directory.connector_set",
     PolicySet => "policy.set",
     PolicyClear => "policy.clear",
+    PackageAdd => "package.add",
+    PackageArchive => "package.archive",
     PatchApprove => "patches.approve",
     PatchWithdraw => "patches.withdraw",
     PatchInstall => "patches.install",

@@ -135,6 +135,13 @@ async fn main() -> Result<(), TransportError> {
         )?;
         if let Some(enrollment) = &enrollment {
             enrollment.set_webhooks(Arc::new(midas_server::channels::Webhooks::new(&key)));
+            if let Some(directory) = &args.package_dir {
+                enrollment.set_packages(midas_server::packages::Store::open(
+                    directory.clone(),
+                    args.package_max_mib << 20,
+                    args.package_total_mib << 20,
+                )?);
+            }
         }
         let mut auth = WebAuth::new(
             database,

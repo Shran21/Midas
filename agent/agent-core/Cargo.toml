@@ -18,6 +18,7 @@ webrtc = ["dep:str0m", "dep:hmac", "dep:md-5", "dep:sha1"]
 futures-util.workspace = true
 getrandom.workspace = true
 http-body-util.workspace = true
+ring.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 ldap3.workspace = true

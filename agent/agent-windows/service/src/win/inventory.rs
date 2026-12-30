@@ -218,6 +218,34 @@ fn dword(key: &Key, subkey: &[u16], value: &str) -> Option<u32> {
     (status == ERROR_SUCCESS).then_some(data)
 }
 
+/// Whether Windows Installer lists this product for the whole machine.
+pub(super) fn has_product(code: &str) -> bool {
+    [KEY_WOW64_64KEY, KEY_WOW64_32KEY]
+        .into_iter()
+        .filter_map(|view| open(UNINSTALL, view))
+        .any(|key| {
+            subkeys(&key).iter().any(|subkey| {
+                String::from_utf16_lossy(subkey)
+                    .trim_end_matches('\0')
+                    .eq_ignore_ascii_case(code)
+            })
+        })
+}
+
+/// Whether the list of installed programs has exactly this name and version.
+pub(super) fn has_program(name: &str, version: &str) -> bool {
+    [KEY_WOW64_64KEY, KEY_WOW64_32KEY]
+        .into_iter()
+        .filter_map(|view| open(UNINSTALL, view))
+        .any(|key| {
+            subkeys(&key).iter().any(|subkey| {
+                string(&key, subkey, "DisplayName").is_some_and(|found| found.trim() == name)
+                    && string(&key, subkey, "DisplayVersion")
+                        .is_some_and(|found| found.trim() == version)
+            })
+        })
+}
+
 fn software(snapshot: &mut Snapshot) {
     for view in [KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
         let Some(key) = open(UNINSTALL, view) else {

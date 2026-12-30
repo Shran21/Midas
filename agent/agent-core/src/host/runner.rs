@@ -300,6 +300,8 @@ pub struct Probes {
     /// Opens the platform's update mechanisms on a working directory, for those of the operating
     /// system and of applications the configuration turns on.
     pub updater: Option<OpenUpdater>,
+    /// Runs installers of the package library; used only when the configuration turns it on.
+    pub installer: Option<Arc<dyn crate::packages::Installer>>,
     pub inventory: Option<crate::inventory::Collector>,
     pub health: Option<crate::health::Checker>,
     /// Health check ids the platform implements; each becomes a `health.<id>` capability.
@@ -438,12 +440,29 @@ pub async fn serve(
         });
     let patches = probes
         .updater
-        .filter(|_| config.updates || config.applications)
+        .filter(|_| config.updates || config.applications || config.packages)
         .and_then(|open| {
             let (tenant, device) = crate::enrollment::device_identity(&certificate)?;
             let root = paths.root.join("updates");
             let updater = open(root.join("work"), config.updates, config.applications);
+            let library = probes
+                .installer
+                .filter(|_| config.packages)
+                .map(|installer| {
+                    let server = crate::enrollment::Server {
+                        host: config.server.clone(),
+                        port: config.port,
+                        tls: tls.clone(),
+                        timeout: std::time::Duration::from_secs(60),
+                    };
+                    let fetch = crate::packages::fetcher(server);
+                    crate::packages::Library::open(installer, fetch, root.join("files"))
+                });
             crate::patches::Host::open(updater, root, tenant, device)
+                .and_then(|host| match library {
+                    Some(library) => Ok(host.with_library(library?)),
+                    None => Ok(host),
+                })
                 .inspect_err(|error| {
                     tracing::error!(%error, "updates disabled: no place to write them down");
                 })
@@ -500,6 +519,7 @@ mod tests {
             restarter: None,
             uptime: None,
             updater: None,
+            installer: None,
             inventory: Some(Arc::new(crate::inventory::Snapshot::new)),
             health: Some(Arc::new(|_: &crate::health::Thresholds| Vec::new())),
             checks: vec![crate::health::SERVICES, crate::health::STORAGE],

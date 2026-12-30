@@ -20,6 +20,7 @@ pub mod health;
 pub mod inventory;
 pub mod maintenance;
 pub mod metrics;
+pub mod packages;
 pub mod patches;
 pub mod policy;
 pub mod remote_grants;

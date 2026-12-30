@@ -319,6 +319,8 @@ pub struct Enrollment {
     pub(crate) webhooks: std::sync::OnceLock<Arc<crate::channels::Webhooks>>,
     /// The TURN relay for remote support, when one is configured.
     pub(crate) turn: std::sync::OnceLock<crate::turn::Relay>,
+    /// The package library, when a directory is configured for it.
+    pub(crate) packages: std::sync::OnceLock<Arc<crate::packages::Store>>,
 }
 
 impl Enrollment {
@@ -337,6 +339,7 @@ impl Enrollment {
             refreshed: Mutex::default(),
             webhooks: std::sync::OnceLock::new(),
             turn: std::sync::OnceLock::new(),
+            packages: std::sync::OnceLock::new(),
         }
     }
 
@@ -734,7 +737,10 @@ impl Enrollment {
         audit::append_tenant(tx, &event).await
     }
 
-    async fn identify(&self, certificate: &[u8]) -> Result<Option<AgentIdentity>, sqlx::Error> {
+    pub(crate) async fn identify(
+        &self,
+        certificate: &[u8],
+    ) -> Result<Option<AgentIdentity>, sqlx::Error> {
         let row: Option<(Uuid, Uuid)> = sqlx::query_as("SELECT tenant_id, device_id FROM midas.agent_credentials WHERE fingerprint = $1 AND revoked_at IS NULL AND expires_at > clock_timestamp()")
             .bind(fingerprint(certificate)).fetch_optional(&self.pool).await?;
         let Some((tenant, device)) = row else {

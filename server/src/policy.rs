@@ -217,7 +217,7 @@ impl Enrollment {
     }
 
     /// Wakes every live session of the tenant so each resends its policy if it changed.
-    async fn refresh_policies(&self, tenant: Uuid) {
+    pub(crate) async fn refresh_policies(&self, tenant: Uuid) {
         let Ok(mut tx) = self.tenant_tx(tenant).await else {
             return;
         };

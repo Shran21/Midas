@@ -51,6 +51,8 @@ rcgen = { workspace = true, features = ["x509-parser"] }
 time.workspace = true
 tower.workspace = true
 tokio-rustls.workspace = true
+tokio-util.workspace = true
+msi.workspace = true
 
 [build-dependencies]
 sqlx-core = { version = "=0.9.0", default-features = false, features = ["migrate"] }
@@ -63,5 +65,4 @@ webauthn-authenticator-rs.workspace = true
 tokio-rustls.workspace = true
 tower.workspace = true
 ldap3_proto.workspace = true
-tokio-util.workspace = true
 x509-parser = "0.18"

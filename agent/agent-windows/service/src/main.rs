@@ -121,6 +121,7 @@ mod windows {
             restarts: false,
             updates: false,
             applications: false,
+            packages: false,
         };
         let token = target
             .token_file

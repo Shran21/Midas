@@ -99,6 +99,23 @@ pub async fn call(
     )
 }
 
+/// Sends raw bytes, as the panel does with the parts of a file.
+pub async fn send_bytes(app: &Router, path: &str, client: &Client, bytes: Vec<u8>) -> StatusCode {
+    let request = Request::builder()
+        .method("PUT")
+        .uri(path)
+        .extension(ConnectInfo(
+            "198.51.100.93:40000".parse::<SocketAddr>().unwrap(),
+        ))
+        .header("origin", ORIGIN)
+        .header("cookie", &client.cookie)
+        .header("x-csrf-token", &client.csrf)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(bytes))
+        .unwrap();
+    app.clone().oneshot(request).await.unwrap().status()
+}
+
 async fn recovery(app: &Router, login: &str, code: &str) -> Client {
     let (status, body, cookie) = call(
         app,

@@ -14,8 +14,8 @@ use std::{
 use midas_protocol::{
     Body, Welcome,
     patches::{
-        Access, Challenge, Deliver, Item, ItemResult, MAX_ITEMS, MAX_MISSING, Missing, Phase,
-        Prepare, Progress, Query, REPORTED, Report, Source,
+        Access, Challenge, Deliver, Item, ItemResult, MAX_ITEMS, MAX_MISSING, Missing, Outcome,
+        Phase, Prepare, Progress, Query, REPORTED, Report, Source,
     },
     script,
 };
@@ -27,7 +27,10 @@ use prost::Message;
 use tokio::sync::{Notify, mpsc, watch};
 use uuid::Uuid;
 
-use crate::script::journal::Journal;
+use crate::{
+    packages::{Incoming, Library},
+    script::journal::Journal,
+};
 
 const DELIVERY: Duration = Duration::from_secs(30);
 pub const SEARCH_EVERY: Duration = Duration::from_secs(24 * 3600);
@@ -44,6 +47,8 @@ pub struct Installed {
 pub struct Searched {
     pub sources: Vec<Source>,
     pub missing: Vec<Missing>,
+    /// The installation this search followed; filled in by the engine.
+    pub after: Option<Uuid>,
 }
 
 /// The platform's own update mechanisms. Both calls may take long and run on their own threads.
@@ -64,9 +69,12 @@ pub struct Host {
     tenant: Uuid,
     device: Uuid,
     found: watch::Sender<Found>,
+    /// The customer's package library, when the configuration turns it on.
+    library: Option<Arc<Library>>,
+    offered: watch::Sender<Found>,
     wake: Arc<Notify>,
-    /// Searching and installing never overlap.
-    working: Arc<Mutex<()>>,
+    /// Searching and installing never overlap. Holds the last installation that ended.
+    working: Arc<Mutex<Option<Uuid>>>,
 }
 
 impl Host {
@@ -85,9 +93,39 @@ impl Host {
             tenant,
             device,
             found: watch::Sender::new(None),
+            library: None,
+            offered: watch::Sender::new(None),
             wake: Arc::default(),
             working: Arc::default(),
         })
+    }
+
+    /// Also installs packages from the customer's library.
+    pub fn with_library(self, library: Library) -> Self {
+        Self {
+            library: Some(Arc::new(library)),
+            ..self
+        }
+    }
+
+    pub fn has_library(&self) -> bool {
+        self.library.is_some()
+    }
+
+    /// Looks which assigned packages are not installed.
+    fn compare(&self) {
+        let Some(library) = &self.library else {
+            return;
+        };
+        let after = self.working.lock().unwrap_or_else(|e| e.into_inner());
+        let missing = library.missing();
+        publish(
+            &self.offered,
+            Searched {
+                after: *after,
+                ..missing
+            },
+        );
     }
 
     /// Asks for a search now.
@@ -96,8 +134,10 @@ impl Host {
     }
 
     fn search(&self) {
-        let _working = self.working.lock().unwrap_or_else(|e| e.into_inner());
+        self.compare();
+        let after = self.working.lock().unwrap_or_else(|e| e.into_inner());
         let mut result = self.updater.search();
+        result.after = *after;
         result.missing.truncate(MAX_MISSING);
         let sources: Vec<_> = result
             .sources
@@ -109,10 +149,7 @@ impl Host {
             ?sources,
             "update search finished"
         );
-        self.found.send_modify(|found| {
-            let number = found.as_ref().map_or(0, |found| found.0) + 1;
-            *found = Some(Arc::new((number, Instant::now(), result)));
-        });
+        publish(&self.found, result);
     }
 
     /// Searches after `first`, then daily and whenever asked, until the shutdown.
@@ -193,8 +230,50 @@ impl Host {
         std::fs::rename(&temporary, &path)
     }
 
+    /// Packages of the library first, then what the platform's own sources offer.
+    fn carry_out(&self, items: &[(Uuid, i32)]) -> Result<Installed, i32> {
+        let (packages, others): (Vec<_>, Vec<_>) = items.iter().copied().partition(|(id, _)| {
+            self.library
+                .as_ref()
+                .is_some_and(|library| library.knows(*id))
+        });
+        let mut installed = Installed {
+            results: Vec::new(),
+            restart: false,
+        };
+        if let Some(library) = &self.library {
+            for (id, revision) in packages {
+                let (outcome, code, restart) = library.install(id);
+                installed.restart |= restart;
+                installed.results.push(ItemResult {
+                    item: Some(item(id, revision)),
+                    outcome: outcome as i32,
+                    code,
+                });
+            }
+        }
+        if !others.is_empty() {
+            match self.updater.install(&others) {
+                Ok(done) => {
+                    installed.results.extend(done.results);
+                    installed.restart |= done.restart;
+                }
+                Err(code) if installed.results.is_empty() => return Err(code),
+                Err(code) => {
+                    let failed = others.iter().map(|(id, revision)| ItemResult {
+                        item: Some(item(*id, *revision)),
+                        outcome: Outcome::Failed as i32,
+                        code,
+                    });
+                    installed.results.extend(failed);
+                }
+            }
+        }
+        Ok(installed)
+    }
+
     fn install(&self, run: Uuid, items: &[(Uuid, i32)], out: &mpsc::UnboundedSender<Body>) {
-        let _working = self.working.lock().unwrap_or_else(|e| e.into_inner());
+        let mut last = self.working.lock().unwrap_or_else(|e| e.into_inner());
         // Written down before anything is installed; the same run never starts again.
         let entry = match self.journal.begin(run) {
             Ok(entry) => entry,
@@ -206,7 +285,7 @@ impl Host {
         };
         let _ = out.send(Body::PatchProgress(phase(run, Phase::Installing)));
         tracing::info!(%run, updates = items.len(), "installing updates");
-        let progress = match self.updater.install(items) {
+        let progress = match self.carry_out(items) {
             Ok(installed) => Progress {
                 results: installed.results,
                 restart: installed.restart,
@@ -221,9 +300,21 @@ impl Host {
             tracing::error!(%run, %error, "the result of the updates could not be kept");
         }
         drop(entry);
+        *last = Some(run);
         tracing::info!(%run, restart = progress.restart, error = ?progress.error, "updates finished");
         let _ = out.send(Body::PatchProgress(progress));
     }
+}
+
+fn publish(to: &watch::Sender<Found>, result: Searched) {
+    to.send_modify(|found| {
+        // Counted from anywhere, so a number also differs from those before a restart.
+        let number = found.as_ref().map_or_else(
+            || Uuid::new_v4().as_u64_pair().0,
+            |found| found.0.wrapping_add(1),
+        );
+        *found = Some(Arc::new((number, Instant::now(), result)));
+    });
 }
 
 fn id(bytes: &[u8]) -> Option<Uuid> {
@@ -259,6 +350,8 @@ pub struct Engine {
     key: [u8; 32],
     pending: Option<Pending>,
     found: watch::Receiver<Found>,
+    offered: watch::Receiver<Found>,
+    incoming: Incoming,
     reports: VecDeque<Report>,
     out: mpsc::UnboundedSender<Body>,
     waiting: mpsc::UnboundedReceiver<Body>,
@@ -270,12 +363,16 @@ impl Engine {
         let mut found = host.found.subscribe();
         // Every connection starts with the latest search, so the server never misses one.
         found.mark_changed();
+        let mut offered = host.offered.subscribe();
+        offered.mark_changed();
         Self {
             host,
             connection,
             key,
             pending: None,
             found,
+            offered,
+            incoming: Incoming::default(),
             reports: VecDeque::new(),
             out,
             waiting,
@@ -294,7 +391,14 @@ impl Engine {
                     changed.ok()?;
                     let found = self.found.borrow_and_update().clone();
                     if let Some(found) = found {
-                        self.reports = reports(&found);
+                        self.reports = reports(&found, false);
+                    }
+                }
+                changed = self.offered.changed() => {
+                    changed.ok()?;
+                    let offered = self.offered.borrow_and_update().clone();
+                    if let Some(offered) = offered {
+                        self.reports = reports(&offered, true);
                     }
                 }
             }
@@ -305,6 +409,16 @@ impl Engine {
         match message {
             Body::PatchPrepare(message) => self.prepare(&message, now),
             Body::PatchDeliver(message) => self.deliver(&message, now),
+            Body::PackageAssignment(part) => {
+                if let Some(library) = &self.host.library
+                    && let Some(packages) = self.incoming.add(part)
+                {
+                    library.assign(packages);
+                    let host = self.host.clone();
+                    std::thread::spawn(move || host.compare());
+                }
+                None
+            }
             Body::PatchQuery(Query { run }) => {
                 let run = id(&run)?;
                 match self.host.progress(run) {
@@ -375,7 +489,7 @@ impl Engine {
     }
 }
 
-fn reports(found: &(u64, Instant, Searched)) -> VecDeque<Report> {
+fn reports(found: &(u64, Instant, Searched), partial: bool) -> VecDeque<Report> {
     let (search, at, result) = found;
     let report = |last, missing| Report {
         search: *search,
@@ -383,6 +497,11 @@ fn reports(found: &(u64, Instant, Searched)) -> VecDeque<Report> {
         age_seconds: at.elapsed().as_secs(),
         sources: result.sources.clone(),
         missing,
+        partial,
+        after: result
+            .after
+            .map(|run| run.as_bytes().to_vec())
+            .unwrap_or_default(),
     };
     if result.missing.is_empty() {
         return VecDeque::from([report(true, Vec::new())]);
@@ -397,7 +516,6 @@ fn reports(found: &(u64, Instant, Searched)) -> VecDeque<Report> {
 
 #[cfg(test)]
 mod tests {
-    use midas_protocol::patches::Outcome;
     use midas_remote_auth::{SigningKey, patches::Claims};
 
     use super::*;
@@ -415,6 +533,7 @@ mod tests {
             Searched {
                 sources: vec![Source::default()],
                 missing: self.missing.lock().unwrap().clone(),
+                ..Searched::default()
             }
         }
         fn install(&self, items: &[(Uuid, i32)]) -> Result<Installed, i32> {

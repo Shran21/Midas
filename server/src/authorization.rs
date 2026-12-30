@@ -48,6 +48,7 @@ permissions! {
     FilesWrite => ("files.write", true),
     ScriptExecute => ("script.execute", true),
     ScriptManage => ("script.manage", true),
+    PackageManage => ("package.manage", true),
     UpdatesManage => ("updates.manage", true),
     DomainJoin => ("domain.join", true),
     DirectoryDiscover => ("directory.discover", true),

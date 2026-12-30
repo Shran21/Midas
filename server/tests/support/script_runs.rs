@@ -928,6 +928,7 @@ impl midas_agent_core::patches::Updater for Source {
                 ),
             ],
             missing: self.missing.lock().unwrap().clone(),
+            ..Default::default()
         }
     }
     fn install(
@@ -1241,4 +1242,273 @@ pub async fn patches(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Ech
         .execute(&mut *admin)
         .await
         .unwrap();
+}
+
+/// Stands in for Windows Installer: remembers what it ran, and one package always fails.
+#[derive(Default)]
+struct Setup {
+    installed: Mutex<Vec<String>>,
+    files: Mutex<Vec<usize>>,
+}
+
+impl midas_agent_core::packages::Installer for Setup {
+    fn installed(&self, package: &midas_protocol::patches::Package) -> bool {
+        self.installed.lock().unwrap().contains(&package.name)
+    }
+    fn install(
+        &self,
+        package: &midas_protocol::patches::Package,
+        file: &std::path::Path,
+    ) -> (midas_protocol::patches::Outcome, i32, bool) {
+        self.files
+            .lock()
+            .unwrap()
+            .push(std::fs::read(file).unwrap().len());
+        if package.name == "Hibás" {
+            return (midas_protocol::patches::Outcome::Failed, 1603, false);
+        }
+        self.installed.lock().unwrap().push(package.name.clone());
+        (midas_protocol::patches::Outcome::Installed, 0, false)
+    }
+}
+
+/// A Windows Installer database with nothing in it but its product code.
+fn msi(code: &str) -> Vec<u8> {
+    let mut package = msi::Package::create(
+        msi::PackageType::Installer,
+        std::io::Cursor::new(Vec::new()),
+    )
+    .unwrap();
+    package
+        .create_table(
+            "Property",
+            vec![
+                msi::Column::build("Property").primary_key().id_string(72),
+                msi::Column::build("Value").text_string(0),
+            ],
+        )
+        .unwrap();
+    package
+        .insert_rows(msi::Insert::into("Property").row(vec![
+            msi::Value::from("ProductCode"),
+            msi::Value::from(code),
+        ]))
+        .unwrap();
+    package.into_inner().unwrap().into_inner()
+}
+
+/// An uploaded installer reaches the approved device over its own connection and only it; exit
+/// codes come back, and nothing is served once the package is out of use.
+pub async fn packages(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo>) {
+    use midas_server::packages::PART;
+    let base = format!("/api/tenants/{}", ctx.tenant);
+    let library = format!("{base}/packages");
+    let send = async |method: &str, path: &str, body: Option<Value>| {
+        let (status, value, _) = call(ctx.app, method, path, Some(ctx.manager), body, &[]).await;
+        (status, value)
+    };
+    let put = async |path: &str, bytes: Vec<u8>| {
+        super::administration::send_bytes(ctx.app, path, ctx.manager, bytes).await
+    };
+    assert_eq!(
+        send("GET", &library, None).await.0,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "no library without a directory"
+    );
+    let directory = std::env::temp_dir().join(format!("midas-store-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&directory).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    ctx.enrollment.set_packages(
+        midas_server::packages::Store::open(directory.clone(), 64 << 20, 65 << 20).unwrap(),
+    );
+    let exe = |name: &str, size: usize| {
+        json!({
+            "name": name, "version": "1.0", "format": "exe", "signer": "Example Kft.",
+            "arguments": ["/S"], "detect_name": name, "detect_version": "1.0", "size": size,
+        })
+    };
+    let (status, _, _) = call(
+        ctx.app,
+        "POST",
+        &library,
+        Some(ctx.outsider),
+        Some(exe("Idegen", 10)),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let mut unsigned = exe("Aláíratlan", 10);
+    unsigned["signer"] = json!("");
+    assert_eq!(
+        send("POST", &library, Some(unsigned)).await.0,
+        StatusCode::BAD_REQUEST,
+        "a missing signature has to be confirmed"
+    );
+    assert_eq!(
+        send("POST", &library, Some(exe("Nagy", 65 << 20))).await.0,
+        StatusCode::CONFLICT
+    );
+
+    // In parts, in order, and again after an interruption.
+    let content: Vec<u8> = (0..PART + 5).map(|at| (at % 251) as u8).collect();
+    let (status, created) = send("POST", &library, Some(exe("Hibás", content.len()))).await;
+    assert_eq!(
+        (status, &created["status"]),
+        (StatusCode::CREATED, &json!("uploading"))
+    );
+    let one = format!("{library}/{}", created["id"].as_str().unwrap());
+    let part = |number: usize| format!("{one}/parts/{number}");
+    let (first, second) = content.split_at(PART);
+    assert_eq!(put(&part(1), second.to_vec()).await, StatusCode::CONFLICT);
+    assert_eq!(
+        put(&part(0), second.to_vec()).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(send("POST", &one, None).await.0, StatusCode::BAD_REQUEST);
+    for _ in 0..2 {
+        assert_eq!(put(&part(0), first.to_vec()).await, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(put(&part(1), second.to_vec()).await, StatusCode::NO_CONTENT);
+    let (status, failing) = send("POST", &one, None).await;
+    assert_eq!(status, StatusCode::OK, "{failing}");
+    assert_eq!(put(&part(1), second.to_vec()).await, StatusCode::NOT_FOUND);
+
+    // An MSI names its product itself; what is none is refused.
+    let code = "{0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D}";
+    let upload = async |name: &str, bytes: Vec<u8>| {
+        let new = json!({
+            "name": name, "version": "2.0", "format": "msi", "unsigned": true,
+            "arguments": ["ALLUSERS=1"], "size": bytes.len(),
+        });
+        let (status, created) = send("POST", &library, Some(new)).await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        let one = format!("{library}/{}", created["id"].as_str().unwrap());
+        assert_eq!(
+            put(&format!("{one}/parts/0"), bytes).await,
+            StatusCode::NO_CONTENT
+        );
+        let (status, done) = send("POST", &one, None).await;
+        (status, done, one)
+    };
+    let (status, _, broken) = upload("Törött", b"no installer".to_vec()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        send("DELETE", &broken, None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let installer = msi(code);
+    let (status, ready, ready_path) = upload("Telepítő", installer.clone()).await;
+    assert_eq!(
+        (status, &ready["product_code"], &ready["status"]),
+        (StatusCode::OK, &json!(code), &json!("ready"))
+    );
+    let (status, _, twice) = upload("Telepítő", installer.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "the same package twice");
+    assert_eq!(send("DELETE", &twice, None).await.0, StatusCode::NO_CONTENT);
+
+    // A device with the library turned on installs what is approved for it.
+    let setup = Arc::new(Setup::default());
+    let root = std::env::temp_dir().join(format!("midas-packages-{}", uuid::Uuid::new_v4()));
+    let server = midas_agent_core::enrollment::Server {
+        host: "127.0.0.1".into(),
+        port: ctx.port,
+        tls: ctx.tls.clone(),
+        timeout: Duration::from_secs(10),
+    };
+    let fetch = midas_agent_core::packages::fetcher(server.clone());
+    let store = midas_agent_core::packages::Library::open(setup.clone(), fetch, root.join("files"))
+        .unwrap();
+    let host = midas_agent_core::patches::Host::open(
+        Arc::new(Source::default()),
+        root.join("state"),
+        ctx.tenant,
+        ctx.device,
+    )
+    .unwrap()
+    .with_library(store);
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let searching = tokio::spawn(host.clone().schedule(Duration::from_secs(3600), stopped));
+    let agent = connect_as(ctx, echo, None, Some(host));
+    let patches = format!("{base}/devices/{}/patches", ctx.device);
+    let until = async |title: &str, status: &str| {
+        for _ in 0..300 {
+            ctx.enrollment.script_tick().await.unwrap();
+            let run = send("GET", &patches, None).await.1["runs"][0].clone();
+            if run["status"] == status && run["items"][0]["title"] == title {
+                return run;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!(
+            "{title} never became {status}: {}",
+            send("GET", &patches, None).await.1
+        );
+    };
+    let approve = async |package: &Value| {
+        let update = package["update_id"].as_str().unwrap();
+        let path = format!("{base}/patches/{update}/0/tenant/{}", ctx.tenant);
+        let (status, _) = send("PUT", &path, Some(json!({ "restart": false }))).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    };
+    approve(&ready).await;
+    let run = until("Telepítő 2.0", "done").await;
+    assert_eq!(
+        (
+            &run["items"][0]["kind"],
+            &run["results"][0]["outcome"],
+            &run["results"][0]["code"]
+        ),
+        (&json!("package"), &json!("installed"), &json!(0))
+    );
+    assert_eq!(*setup.files.lock().unwrap(), [installer.len()]);
+    approve(&failing).await;
+    let run = until("Hibás 1.0", "failed").await;
+    assert_eq!(
+        (&run["results"][0]["outcome"], &run["results"][0]["code"]),
+        (&json!("failed"), &json!(1603))
+    );
+    assert_eq!(
+        *setup.files.lock().unwrap(),
+        [installer.len(), content.len()]
+    );
+
+    // Out of use: no approval, no file, and no download even for the device that had it.
+    let described = midas_protocol::patches::Package {
+        sha256: hex::decode(ready["sha256"].as_str().unwrap()).unwrap(),
+        size: installer.len() as u64,
+        ..Default::default()
+    };
+    let file = root.join("again");
+    let count = |directory: &std::path::Path| {
+        std::fs::read_dir(directory.join(ctx.tenant.to_string()))
+            .unwrap()
+            .count()
+    };
+    assert_eq!(count(&directory), 2);
+    assert_eq!(
+        send("DELETE", &ready_path, None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(count(&directory), 1);
+    let approvals: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM midas.patch_approvals WHERE tenant_id = $1 AND update_id = $2::uuid",
+    )
+    .bind(ctx.tenant)
+    .bind(ready["update_id"].as_str().unwrap())
+    .fetch_one(&mut *admin)
+    .await
+    .unwrap();
+    assert_eq!(approvals, 0);
+    let mut file = std::fs::File::create(file).unwrap();
+    let refused = midas_agent_core::packages::download(&server, &described, &mut file)
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("404"), "{refused}");
+    agent.cut().await;
+    stop.send_replace(true);
+    searching.await.unwrap();
 }

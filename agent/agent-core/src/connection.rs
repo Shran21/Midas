@@ -166,6 +166,7 @@ async fn session(
                 midas_protocol::script::CAPABILITY,
                 midas_protocol::restart::CAPABILITY,
                 midas_protocol::patches::CAPABILITY,
+                midas_protocol::patches::PACKAGES_CAPABILITY,
             ]
             .contains(&name.as_str())
         })
@@ -178,8 +179,11 @@ async fn session(
         capabilities.push(midas_protocol::script::CAPABILITY.into());
         capabilities.push(midas_protocol::script::STATE_CAPABILITY.into());
     }
-    if settings.patches.is_some() {
+    if let Some(host) = &settings.patches {
         capabilities.push(midas_protocol::patches::CAPABILITY.into());
+        if host.has_library() {
+            capabilities.push(midas_protocol::patches::PACKAGES_CAPABILITY.into());
+        }
     }
     if settings.restarts.is_some() {
         capabilities.push(midas_protocol::restart::CAPABILITY.into());
@@ -401,7 +405,8 @@ async fn session(
                 Ok(
                     message @ (Body::PatchPrepare(_)
                     | Body::PatchDeliver(_)
-                    | Body::PatchQuery(_)),
+                    | Body::PatchQuery(_)
+                    | Body::PackageAssignment(_)),
                 ) => {
                     if let Some(patches) = &mut patches
                         && let Some(answer) = patches.receive(message, Instant::now())

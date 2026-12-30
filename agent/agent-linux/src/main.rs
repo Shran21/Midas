@@ -129,6 +129,7 @@ fn main() -> ExitCode {
                     // The agent's account may not restart the system.
                     restarter: None,
                     uptime: Some(uptime),
+                    installer: None,
                     #[cfg(unix)]
                     updater: Some(|_, _, _| Arc::new(updates::client::Helper)),
                     #[cfg(not(unix))]

@@ -131,7 +131,7 @@ pub fn whose(kind: Kind) -> Whose {
     match kind {
         Kind::User => Whose::User,
         Kind::Linux => Whose::System,
-        Kind::Machine | Kind::Windows => Whose::Machine,
+        Kind::Machine | Kind::Windows | Kind::Package => Whose::Machine,
     }
 }
 
@@ -162,7 +162,7 @@ impl Application {
         };
         let scope = match kind {
             Kind::User => "UserOrUnknown",
-            Kind::Machine | Kind::Windows | Kind::Linux => "SystemOrUnknown",
+            Kind::Machine | Kind::Windows | Kind::Linux | Kind::Package => "SystemOrUnknown",
         };
         [
             COMMON,

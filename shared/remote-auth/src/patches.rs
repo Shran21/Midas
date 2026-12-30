@@ -41,6 +41,18 @@ pub fn application_id(whose: Whose, package: &str, version: &str) -> Uuid {
         context.update(&(part.len() as u64).to_le_bytes());
         context.update(part.as_bytes());
     }
+    derived(context)
+}
+
+/// The id of a package from the library: the digest of its whole encoded description.
+pub fn package_id(description: &[u8]) -> Uuid {
+    let mut context = Context::new(&SHA256);
+    context.update(b"MIDAS/package/v1\0");
+    context.update(description);
+    derived(context)
+}
+
+fn derived(context: Context) -> Uuid {
     let digest = context.finish();
     let mut bytes = [0; 16];
     bytes.copy_from_slice(&digest.as_ref()[..16]);
