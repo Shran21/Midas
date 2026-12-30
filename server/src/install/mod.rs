@@ -225,9 +225,21 @@ impl Layout {
         let settings = self.read_settings()?;
         let url = self.url("migrate", "migrate.password", settings.database.port)?;
         run("systemctl", &["stop", UNIT], None)?;
-        let status = database::migration_status(&url, true)
-            .await
-            .map_err(|error| format!("the database cannot be reached: {error}"))?;
+        // An upgrade of the whole system may be restarting the database right now.
+        let mut status = database::migration_status(&url, true).await;
+        for _ in 0..30 {
+            if status.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            status = database::migration_status(&url, true).await;
+        }
+        let status = status.map_err(|error| {
+            format!(
+                "the database cannot be reached: {error}\n\
+                 The service stays stopped; start the database, then run midas-setup upgrade."
+            )
+        })?;
         if status.newer {
             return Err(
                 "the database belongs to a newer version of MIDAS; install that version again, \

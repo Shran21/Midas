@@ -96,7 +96,7 @@ else
     key "$repository/midas.asc" "$fingerprint" midas.asc
     key "$PGDG_RPM_KEY" "$PGDG_RPM_FINGERPRINT" pgdg.asc
     key "$ETURNAL_KEY" "$ETURNAL_FINGERPRINT" eturnal.asc
-    repository_file() { # name, address
+    repository_file() { # name, address, further setting
         install -m 644 "$work/$1.asc" "/etc/pki/rpm-gpg/RPM-GPG-KEY-$1-repository"
         cat >"/etc/yum.repos.d/$1.repo" <<END
 [$1]
@@ -106,10 +106,12 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-$1-repository
 gpgcheck=1
 repo_gpgcheck=1
 enabled=1
+${3:-}
 END
     }
     repository_file midas "$repository/rpm"
-    repository_file pgdg "https://download.postgresql.org/pub/repos/yum/18/redhat/rhel-$release-x86_64"
+    # Rocky Linux 10 has packages of the same name with another layout; these have to win.
+    repository_file pgdg "https://download.postgresql.org/pub/repos/yum/18/redhat/rhel-$release-x86_64" priority=10
     repository_file eturnal https://rpm.eturnal.net
     dnf install -y postgresql18-server eturnal midas-server
 fi

@@ -24,7 +24,7 @@ sudo cp /usr/share/midas/setup.example.toml /root/midas-setup.toml
 sudo midas-setup install --config /root/midas-setup.toml
 ```
 
-Az első parancs felveszi a MIDAS, a PostgreSQL és az eturnal tárolóját. Mindhárom kulcsot letöltés után az ujjlenyomatával veti össze, és eltérésnél leáll. A MIDAS ujjlenyomatát a kiadás oldaláról, ne a tárolóból vedd. A csomagkezelő ezután minden indexet és csomagot aláírással ellenőriz.
+Az első parancs felveszi a MIDAS, a PostgreSQL és az eturnal tárolóját. Mindhárom kulcsot letöltés után az ujjlenyomatával veti össze, és eltérésnél leáll. A MIDAS ujjlenyomatát a kiadás oldaláról, ne a tárolóból vedd. A csomagkezelő ezután minden indexet és csomagot aláírással ellenőriz. A PostgreSQL mindig a PostgreSQL projekt saját csomagjából kerül fel, akkor is, ha a rendszer is kínál 18-as verziót.
 
 A második lépésben töltsd ki a mintát. A harmadik a beállítást végzi el, és a végén **egyszer használható hivatkozást** ír ki az első adminisztrátornak. A hivatkozás 30 percig él; újat a `sudo midas-setup` ad, amíg nincs adminisztrátor.
 
@@ -109,7 +109,7 @@ sudo cp /usr/share/midas/setup.example.toml /root/midas-setup.toml
 sudo midas-setup install --config /root/midas-setup.toml
 ```
 
-The first command adds the repositories of MIDAS, PostgreSQL and eturnal. It compares each downloaded key with its fingerprint and stops when they differ. Take the MIDAS fingerprint from the release page, not from the repository. From then on the package manager verifies the signature of every index and package.
+The first command adds the repositories of MIDAS, PostgreSQL and eturnal. It compares each downloaded key with its fingerprint and stops when they differ. Take the MIDAS fingerprint from the release page, not from the repository. From then on the package manager verifies the signature of every index and package. PostgreSQL always comes from the PostgreSQL project's own packages, even when the system offers a version 18 too.
 
 Fill in the sample in the second step. The third one does the setup and ends by printing a **single-use link** for the first administrator. The link lives for 30 minutes; `sudo midas-setup` issues a new one while there is no administrator.
 

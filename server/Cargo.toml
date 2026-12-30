@@ -76,8 +76,9 @@ maintainer = "MIDAS maintainers"
 section = "admin"
 priority = "optional"
 extended-description = "Web panel, API and agent endpoint of MIDAS. Set it up with midas-setup."
-depends = "libc6 (>= 2.34), adduser, postgresql-client-18"
-recommends = "postgresql-18, eturnal"
+# A hard dependency also makes sure that an upgrade of both finds the database running.
+depends = "libc6 (>= 2.34), adduser, postgresql-18"
+recommends = "eturnal"
 maintainer-scripts = "packaging/debian"
 assets = [
   ["target/release/midas-server", "usr/bin/midas-server", "755"],
@@ -108,10 +109,9 @@ pre_uninstall_script = "packaging/scripts/prerm"
 
 [package.metadata.generate-rpm.requires]
 glibc = ">= 2.34"
-postgresql18 = "*"
+postgresql18-server = "*"
 shadow-utils = "*"
 util-linux = "*"
 
 [package.metadata.generate-rpm.recommends]
-postgresql18-server = "*"
 eturnal = "*"

@@ -133,7 +133,12 @@ fn binary(name: &str) -> Result<String, String> {
         .iter()
         .map(|directory| format!("{directory}/{name}"))
         .find(|path| Path::new(path).exists())
-        .ok_or_else(|| format!("{name} of PostgreSQL 18 is not installed"))
+        .ok_or_else(|| {
+            format!(
+                "{name} of PostgreSQL 18 from the PostgreSQL project's own packages is not \
+                 installed; install-server.sh sets up their repository"
+            )
+        })
 }
 
 /// The builtin provider sorts and folds the same way on every system and after every upgrade.
