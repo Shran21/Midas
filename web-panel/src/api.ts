@@ -20,6 +20,7 @@ import type {
   VersionView,
 } from "./scripts/model";
 import type { NewRemediation, Remediation } from "./scripts/remediation";
+import type { TerminalView } from "./terminal/connection";
 
 export type Method =
   | "passkey"
@@ -641,6 +642,18 @@ export const api = {
     }),
   cancelScriptJob: (tenant: string, job: string, csrf: string) =>
     request<void>(`/api/tenants/${tenant}/script-jobs/${job}`, {
+      method: "DELETE",
+      csrf,
+    }),
+  terminals: (tenant: string, device: string) =>
+    request<TerminalView[]>(`${devicePath(tenant, device)}/terminals`),
+  stopTerminal: (
+    tenant: string,
+    device: string,
+    terminal: string,
+    csrf: string,
+  ) =>
+    request<void>(`${devicePath(tenant, device)}/terminals/${terminal}`, {
       method: "DELETE",
       csrf,
     }),

@@ -325,6 +325,14 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             get(script_run).delete(cancel_script_run),
         )
         .route(
+            "/api/tenants/{id}/devices/{device}/terminals",
+            get(terminals),
+        )
+        .route(
+            "/api/tenants/{id}/devices/{device}/terminals/{terminal}",
+            axum::routing::delete(stop_terminal),
+        )
+        .route(
             "/api/tenants/{id}/remediations",
             get(remediations).post(create_remediation),
         )
@@ -403,6 +411,7 @@ pub fn router(state: Arc<WebAuth>) -> Router {
         .route("/api/setup/start", post(setup_start))
         .route("/api/setup/finish", post(setup_finish))
         .route("/api/session/socket", get(upgrade))
+        .route("/api/tenants/{id}/devices/{device}/terminal", get(terminal))
         .layer(DefaultBodyLimit::max(65_536))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -1640,6 +1649,29 @@ async fn cancel_script_run(
     Ok(StatusCode::ACCEPTED)
 }
 
+async fn terminals(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, device)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Vec<crate::terminals::TerminalView>>> {
+    Ok(Json(
+        enrollment(&state)?
+            .terminals(&state.sessions, &context.token, id, device)
+            .await?,
+    ))
+}
+
+async fn stop_terminal(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, device, terminal)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .stop_terminal(&state.sessions, &context.token, id, device, terminal)
+        .await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
 async fn remediations(
     State(state): State<Arc<WebAuth>>,
     Extension(context): Extension<Context>,
@@ -2282,6 +2314,52 @@ async fn upgrade(
         .max_message_size(4096)
         .max_frame_size(4096)
         .on_upgrade(move |socket| channel(socket, state, token, info.id, revoked, permit)))
+}
+
+/// Typed text per message; a longer paste arrives in several.
+const MAX_TYPED: usize = 64 * 1024;
+
+/// One terminal per socket. The first message proves that the page itself opened it.
+async fn terminal(
+    State(state): State<Arc<WebAuth>>,
+    Path((tenant, device)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Result<Response> {
+    check_origin(&headers, &state.origin, true)?;
+    let enrollment = state.enrollment.clone().ok_or(Failure(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "temporarily_unavailable",
+    ))?;
+    let permit = state
+        .socket_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| AuthError::Busy)?;
+    let token = session_token(&headers)?;
+    let revoked = state.sessions.subscribe();
+    let request = crate::terminals::Request {
+        identity: state.sessions.validate(&token, true).await?,
+        token,
+        tenant,
+        device,
+    };
+    enrollment.terminal_allowed(&request).await?;
+    Ok(ws
+        .max_message_size(MAX_TYPED)
+        .max_frame_size(MAX_TYPED)
+        .on_upgrade(move |mut socket| async move {
+            let _permit = permit;
+            let first = tokio::time::timeout(Duration::from_secs(5), socket.recv()).await;
+            let valid = matches!(&first, Ok(Some(Ok(Message::Text(text))))
+                if serde_json::from_str::<Handshake>(text)
+                    .is_ok_and(|body| request.token.verify_csrf(&body.csrf_token).is_ok()));
+            if valid {
+                enrollment
+                    .terminal(socket, &state.sessions, request, revoked)
+                    .await;
+            }
+        }))
 }
 
 #[derive(Deserialize)]

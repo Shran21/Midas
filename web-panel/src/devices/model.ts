@@ -83,8 +83,8 @@ const catalogue: Definition[] = [
     id: "terminal",
     permission: "terminal.execute",
     scope: "device",
-    needsAgent: true,
-    planned: true,
+    // The page also shows who opened one earlier.
+    needsAgent: false,
   },
   {
     id: "files",
@@ -283,10 +283,13 @@ export function hostCapabilities(device: DeviceSummary): {
           ? "available"
           : "notEnabled",
       },
-      ...(["terminal", "files"] as const).map((id) => ({
-        id,
-        state: "planned" as const,
-      })),
+      {
+        id: "terminal",
+        state: device.capabilities.includes("terminal.open")
+          ? "available"
+          : "notEnabled",
+      },
+      { id: "files", state: "planned" },
     ],
   };
 }

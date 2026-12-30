@@ -15,7 +15,10 @@ use midas_server::database::driver as sqlx;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 
-use super::{administration::call, remote_sessions::Context};
+use super::{
+    administration::{Client, ORIGIN, call},
+    remote_sessions::Context,
+};
 
 /// Echoes a script's text and values; the text `wait` runs until it is stopped.
 pub struct Echo {
@@ -314,11 +317,35 @@ fn connect_as(
     restarts: Option<midas_agent_core::restart::Host>,
     patches: Option<midas_agent_core::patches::Host>,
 ) -> Connected {
-    use midas_agent_core::connection::{Settings, Status, run};
-    let mut settings = Settings::new("127.0.0.1".into(), ctx.port, ctx.tls.clone(), "windows");
-    settings.scripts = Some(echo.host(ctx));
+    let mut settings = settings(ctx, echo);
     settings.restarts = restarts;
     settings.patches = patches;
+    start_agent(settings)
+}
+
+fn connect_with(
+    ctx: &Context<'_>,
+    echo: &Arc<Echo>,
+    terminal: Option<midas_agent_core::terminal::Host>,
+) -> Connected {
+    let mut settings = settings(ctx, echo);
+    settings.terminal = terminal;
+    start_agent(settings)
+}
+
+fn settings(ctx: &Context<'_>, echo: &Arc<Echo>) -> midas_agent_core::connection::Settings {
+    let mut settings = midas_agent_core::connection::Settings::new(
+        "127.0.0.1".into(),
+        ctx.port,
+        ctx.tls.clone(),
+        "windows",
+    );
+    settings.scripts = Some(echo.host(ctx));
+    settings
+}
+
+fn start_agent(mut settings: midas_agent_core::connection::Settings) -> Connected {
+    use midas_agent_core::connection::{Status, run};
     settings.uptime = Some(|| Some(UPTIME.load(Ordering::Relaxed)));
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let (status, _) = tokio::sync::watch::channel(Status::Stopped);
@@ -1704,4 +1731,325 @@ pub async fn remediation(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc
             .await
             .unwrap();
     }
+}
+
+/// A shell that repeats what is typed and ends with code 3 on `bye`.
+#[derive(Default)]
+struct Shells {
+    opened: Mutex<Vec<(String, String)>>,
+    ended: Arc<AtomicBool>,
+}
+
+struct Printed(std::sync::mpsc::Receiver<Vec<u8>>, Arc<AtomicBool>);
+struct Typed(std::sync::mpsc::Sender<Vec<u8>>, Arc<AtomicBool>);
+struct Held {
+    exit: Arc<AtomicBool>,
+    closed: Arc<AtomicBool>,
+    ended: Arc<AtomicBool>,
+}
+
+impl std::io::Read for Printed {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            match self.0.recv_timeout(Duration::from_millis(5)) {
+                Ok(data) => {
+                    buffer[..data.len()].copy_from_slice(&data);
+                    return Ok(data.len());
+                }
+                Err(_) if self.1.load(Ordering::Acquire) => return Ok(0),
+                Err(_) => {}
+            }
+        }
+    }
+}
+impl std::io::Write for Typed {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let _ = self.0.send(data.to_vec());
+        if data == b"bye" {
+            self.1.store(true, Ordering::Release);
+        }
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+impl midas_agent_core::terminal::Control for Held {
+    fn resize(&self, _: midas_protocol::terminal::Size) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn exited(&mut self) -> std::io::Result<Option<Option<i32>>> {
+        Ok(self.exit.load(Ordering::Acquire).then_some(Some(3)))
+    }
+    fn finish(&mut self) {
+        self.closed.store(true, Ordering::Release);
+        self.ended.store(true, Ordering::Release);
+    }
+}
+impl midas_agent_core::terminal::Consoles for Shells {
+    fn offers(&self) -> Vec<midas_agent_core::terminal::Offer> {
+        use midas_remote_auth::{script::Language, terminal::RunAs};
+        [
+            (RunAs::Service, "NT AUTHORITY\\SYSTEM"),
+            (RunAs::User, "PROBA\\Kovács"),
+        ]
+        .map(|(run_as, identity)| midas_agent_core::terminal::Offer {
+            shell: Language::Cmd,
+            run_as,
+            identity: identity.into(),
+        })
+        .into()
+    }
+    fn open(
+        &self,
+        offer: &midas_agent_core::terminal::Offer,
+        _: midas_protocol::terminal::Size,
+    ) -> Result<midas_agent_core::terminal::Console, midas_protocol::terminal::Refusal> {
+        self.opened
+            .lock()
+            .unwrap()
+            .push((offer.shell.as_str().into(), offer.identity.clone()));
+        self.ended.store(false, Ordering::Release);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let (exit, closed) = <(Arc<AtomicBool>, Arc<AtomicBool>)>::default();
+        Ok(midas_agent_core::terminal::Console {
+            output: Box::new(Printed(receiver, closed.clone())),
+            input: Box::new(Typed(sender, exit.clone())),
+            control: Box::new(Held {
+                exit,
+                closed,
+                ended: self.ended.clone(),
+            }),
+        })
+    }
+}
+
+/// A terminal from the browser's socket to the agent's shell: the choice, the right, both
+/// directions, every way it ends, and the audit without what was typed.
+pub async fn terminal(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo>) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let router = ctx.app.clone();
+    let serving = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let device = format!("/api/tenants/{}/devices/{}", ctx.tenant, ctx.device);
+    let connect = async |client: &Client, origin: &str| {
+        let mut request = format!("ws://{address}{device}/terminal")
+            .into_client_request()
+            .unwrap();
+        let headers = request.headers_mut();
+        headers.insert("origin", origin.parse().unwrap());
+        headers.insert("cookie", client.cookie().parse().unwrap());
+        tokio_tungstenite::connect_async(request)
+            .await
+            .map(|(socket, _)| socket)
+    };
+    let text = |value: Value| Message::Text(value.to_string().into());
+    macro_rules! notice {
+        ($socket:expr) => {
+            loop {
+                match tokio::time::timeout(Duration::from_secs(20), $socket.next()).await {
+                    Ok(Some(Ok(Message::Text(text)))) => {
+                        break serde_json::from_str::<Value>(&text).unwrap();
+                    }
+                    Ok(Some(Ok(Message::Close(_)))) | Ok(None) => break Value::Null,
+                    Ok(Some(Ok(_))) => {}
+                    other => panic!("the terminal went silent: {other:?}"),
+                }
+            }
+        };
+    }
+    let hello = json!({ "csrf_token": ctx.manager.csrf() });
+    let open = |run_as: &str| json!({ "type": "open", "shell": "cmd", "run_as": run_as, "columns": 80, "rows": 25 });
+
+    // Not from another page, and not by an operator of another customer.
+    assert!(connect(ctx.manager, "https://evil.example").await.is_err());
+    assert!(connect(ctx.outsider, ORIGIN).await.is_err());
+    let mut forged = connect(ctx.manager, ORIGIN).await.unwrap();
+    forged
+        .send(text(json!({ "csrf_token": ctx.outsider.csrf() })))
+        .await
+        .unwrap();
+    assert!(!matches!(
+        forged.next().await,
+        Some(Ok(Message::Text(_) | Message::Binary(_)))
+    ));
+
+    // An agent whose terminal is off.
+    let agent = connect_with(ctx, echo, None);
+    let mut off = connect(ctx.manager, ORIGIN).await.unwrap();
+    off.send(text(hello.clone())).await.unwrap();
+    assert_eq!(notice!(off)["reason"], "offline");
+    agent.cut().await;
+
+    let shells = Arc::new(Shells::default());
+    let host = midas_agent_core::terminal::Host {
+        consoles: shells.clone(),
+        tenant: ctx.tenant,
+        device: ctx.device,
+    };
+    let agent = connect_with(ctx, echo, Some(host));
+    let start = async |run_as: &str| {
+        let mut socket = connect(ctx.manager, ORIGIN).await.unwrap();
+        socket.send(text(hello.clone())).await.unwrap();
+        let choices = notice!(socket);
+        assert_eq!(
+            choices["choices"][0]["identity"], "NT AUTHORITY\\SYSTEM",
+            "{choices}"
+        );
+        assert_eq!(choices["choices"][1]["run_as"], "user");
+        socket.send(text(open(run_as))).await.unwrap();
+        (notice!(socket), socket)
+    };
+    // The agent needs a moment to connect.
+    for attempt in 0.. {
+        let mut socket = connect(ctx.manager, ORIGIN).await.unwrap();
+        socket.send(text(hello.clone())).await.unwrap();
+        if notice!(socket)["type"] == "choices" {
+            break;
+        }
+        assert!(attempt < 200, "the agent did not connect");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let (opened, mut socket) = start("user").await;
+    assert_eq!(opened, json!({ "type": "opened" }));
+    assert_eq!(
+        shells.opened.lock().unwrap().last().unwrap(),
+        &("cmd".to_owned(), "PROBA\\Kovács".to_owned())
+    );
+    let mut second = connect(ctx.manager, ORIGIN).await.unwrap();
+    second.send(text(hello.clone())).await.unwrap();
+    assert_eq!(notice!(second)["reason"], "busy");
+    socket
+        .send(Message::Binary("jelszó-próba".as_bytes().to_vec().into()))
+        .await
+        .unwrap();
+    assert!(
+        matches!(socket.next().await, Some(Ok(Message::Binary(data))) if data == "jelszó-próba".as_bytes())
+    );
+    socket
+        .send(text(json!({ "type": "taken", "bytes": 13 })))
+        .await
+        .unwrap();
+    socket
+        .send(text(
+            json!({ "type": "resize", "columns": 100, "rows": 40 }),
+        ))
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"bye".to_vec().into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        notice!(socket),
+        json!({ "type": "ended", "reason": "exited", "exit_code": 3 })
+    );
+    let list = async || {
+        call(
+            ctx.app,
+            "GET",
+            &format!("{device}/terminals"),
+            Some(ctx.manager),
+            None,
+            &[],
+        )
+        .await
+        .1
+    };
+    let ended = async |shells: &Shells| {
+        for _ in 0..400 {
+            if shells.ended.load(Ordering::Acquire) {
+                // The agent still reports the end before it takes another terminal.
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the shell outlived its terminal");
+    };
+    ended(&shells).await;
+
+    // Closing the page, stopping it from the list, and a cut connection each end the shell.
+    let (_, socket) = start("service").await;
+    drop(socket);
+    ended(&shells).await;
+    let (_, mut socket) = start("service").await;
+    let open_now = list().await;
+    assert_eq!(open_now[0]["ending"], Value::Null, "{open_now}");
+    let stop = format!("{device}/terminals/{}", open_now[0]["id"].as_str().unwrap());
+    assert_eq!(
+        call(ctx.app, "DELETE", &stop, Some(ctx.outsider), None, &[])
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(ctx.app, "DELETE", &stop, Some(ctx.manager), None, &[])
+            .await
+            .0,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(notice!(socket)["reason"], "stopped");
+    ended(&shells).await;
+
+    // A right taken away ends the open terminal by itself.
+    let (_, mut socket) = start("service").await;
+    let suspend = async |admin: &mut PgConnection, enabled: bool| {
+        sqlx::query("UPDATE midas.tenant_memberships SET enabled = $2 WHERE tenant_id = $1")
+            .bind(ctx.tenant)
+            .bind(enabled)
+            .execute(&mut *admin)
+            .await
+            .unwrap();
+    };
+    suspend(admin, false).await;
+    assert_eq!(notice!(socket)["reason"], "denied");
+    suspend(admin, true).await;
+    ended(&shells).await;
+
+    let (_, mut socket) = start("service").await;
+    agent.cut().await;
+    assert_eq!(notice!(socket)["reason"], "connection");
+    ended(&shells).await;
+
+    let history = list().await;
+    let endings: Vec<&str> = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|terminal| terminal["ending"].as_str())
+        .collect();
+    assert_eq!(
+        endings,
+        ["connection", "denied", "stopped", "closed", "exited"]
+    );
+    let events: Vec<(String, String)> = sqlx::query_as("SELECT action, details::text FROM midas.tenant_audit WHERE tenant_id = $1 AND action LIKE 'terminal.%' ORDER BY sequence")
+        .bind(ctx.tenant).fetch_all(&mut *admin).await.unwrap();
+    let count = |name: &str| events.iter().filter(|(action, _)| action == name).count();
+    assert_eq!(
+        (
+            count("terminal.open"),
+            count("terminal.stop"),
+            count("terminal.end")
+        ),
+        (5, 1, 5)
+    );
+    assert!(
+        events
+            .iter()
+            .all(|(_, details)| !details.contains("jelszó"))
+    );
+    assert!(events[0].1.contains("Kovács"), "{}", events[0].1);
+    serving.abort();
 }

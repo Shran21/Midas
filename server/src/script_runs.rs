@@ -54,6 +54,8 @@ struct Entry {
     authority: Arc<GrantAuthority>,
     orders: mpsc::Sender<Order>,
     slot: Arc<Semaphore>,
+    /// A terminal and a script do not wait for each other.
+    terminal: Arc<Semaphore>,
     offers: Offers,
 }
 
@@ -65,6 +67,7 @@ pub(crate) struct Offers {
     pub tracks: bool,
     pub restarts: bool,
     pub patches: bool,
+    pub terminal: bool,
 }
 
 impl Offers {
@@ -76,6 +79,7 @@ impl Offers {
             tracks: scripts && has(midas_protocol::script::STATE_CAPABILITY),
             restarts: has(midas_protocol::restart::CAPABILITY),
             patches: has(midas_protocol::patches::CAPABILITY),
+            terminal: has(midas_protocol::terminal::CAPABILITY),
         }
     }
 }
@@ -98,6 +102,11 @@ pub(crate) enum Order {
         run: Uuid,
         inbound: mpsc::UnboundedSender<Body>,
     },
+    /// Attends to a terminal and asks what can be opened.
+    Terminal {
+        terminal: Uuid,
+        inbound: mpsc::UnboundedSender<Body>,
+    },
     /// What became of an earlier run.
     Ask {
         run: Uuid,
@@ -112,6 +121,14 @@ pub(crate) struct Registration {
     authority: Arc<GrantAuthority>,
     orders: mpsc::Receiver<Order>,
     current: Option<Current>,
+    terminal: Option<Watched>,
+}
+
+struct Watched {
+    terminal: Vec<u8>,
+    inbound: mpsc::UnboundedSender<Body>,
+    /// Output passed on that the browser has not taken; the agent holds itself to a window.
+    ahead: usize,
 }
 
 struct Current {
@@ -141,6 +158,7 @@ impl Registry {
                 authority: authority.clone(),
                 orders,
                 slot: Arc::new(Semaphore::new(1)),
+                terminal: Arc::new(Semaphore::new(1)),
                 offers,
             },
         );
@@ -150,11 +168,27 @@ impl Registry {
             authority,
             orders: waiting,
             current: None,
+            terminal: None,
         })
     }
 
     /// The device's only connection, for one run at a time.
     pub fn reserve(&self, identity: AgentIdentity) -> Result<Reserved> {
+        self.reserve_slot(identity, |entry| Some(&entry.slot))
+    }
+
+    /// The same connection, for one terminal at a time.
+    pub fn reserve_terminal(&self, identity: AgentIdentity) -> Result<Reserved> {
+        self.reserve_slot(identity, |entry| {
+            entry.offers.terminal.then_some(&entry.terminal)
+        })
+    }
+
+    fn reserve_slot(
+        &self,
+        identity: AgentIdentity,
+        slot: impl Fn(&Entry) -> Option<&Arc<Semaphore>>,
+    ) -> Result<Reserved> {
         let entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut matching = entries
             .iter()
@@ -168,8 +202,8 @@ impl Registry {
             connection: *connection,
             offers: entry.offers,
             orders: entry.orders.clone(),
-            _slot: entry
-                .slot
+            _slot: slot(entry)
+                .ok_or(AccessError::Offline)?
                 .clone()
                 .try_acquire_owned()
                 .map_err(|_| AccessError::Conflict)?,
@@ -224,7 +258,47 @@ impl Registration {
                     run: run.as_bytes().to_vec(),
                 }))
             }
-            Order::Send(body) => Some(*body),
+            Order::Terminal { terminal, inbound } => {
+                let name = terminal.as_bytes().to_vec();
+                self.terminal = Some(Watched {
+                    terminal: name.clone(),
+                    inbound,
+                    ahead: 0,
+                });
+                Some(Body::TerminalPrepare(midas_protocol::terminal::Prepare {
+                    terminal: name,
+                }))
+            }
+            Order::Send(body) => {
+                if let (Body::TerminalTaken(taken), Some(watched)) = (&*body, &mut self.terminal) {
+                    watched.ahead = watched.ahead.saturating_sub(taken.bytes as usize);
+                }
+                Some(*body)
+            }
+        }
+    }
+
+    /// Passes the agent's message to the terminal it names. An agent that ignores the window
+    /// loses its terminal, so it cannot fill the server's memory.
+    pub fn receive_terminal(&mut self, message: Body) {
+        let Some(watched) = &mut self.terminal else {
+            return;
+        };
+        let (terminal, bytes) = match &message {
+            Body::TerminalChallenge(m) => (&m.terminal, 0),
+            Body::TerminalOpened(m) => (&m.terminal, 0),
+            Body::TerminalOutput(m) => (&m.terminal, m.data.len().max(1)),
+            Body::TerminalEnded(m) => (&m.terminal, 0),
+            _ => return,
+        };
+        if *terminal != watched.terminal {
+            return;
+        }
+        watched.ahead += bytes;
+        if watched.ahead > 2 * midas_protocol::terminal::WINDOW
+            || watched.inbound.send(message).is_err()
+        {
+            self.terminal = None;
         }
     }
 

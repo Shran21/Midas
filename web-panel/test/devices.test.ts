@@ -111,13 +111,19 @@ test("the host profile separates graphical and background capabilities", () => {
     "headless",
     "no graphical support without a desktop",
   );
-  assert.equal(blocked.terminal, "planned");
+  assert.equal(blocked.terminal, null, "earlier terminals can be read");
   const scripts = (capabilities: string[]) =>
     hostCapabilities(device({ capabilities })).background.find(
       (item) => item.id === "scripts",
     )?.state;
   assert.equal(scripts([]), "notEnabled");
   assert.equal(scripts(["scripts.run"]), "available");
+  const terminal = (capabilities: string[]) =>
+    hostCapabilities(device({ capabilities })).background.find(
+      (item) => item.id === "terminal",
+    )?.state;
+  assert.equal(terminal([]), "notEnabled");
+  assert.equal(terminal(["terminal.open"]), "available");
   assert.deepEqual(commonActionIds(core), [
     "refresh",
     "terminal",

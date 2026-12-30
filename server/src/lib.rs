@@ -31,6 +31,7 @@ pub mod restarts;
 pub mod script_jobs;
 pub mod script_runs;
 pub mod scripts;
+pub mod terminals;
 pub mod transport;
 pub mod turn;
 

@@ -219,6 +219,7 @@ export function useDeviceActions({
       case "inventory":
       case "policy":
       case "support":
+      case "terminal":
       case "scripts":
       case "restart":
       case "updates":
@@ -294,6 +295,7 @@ export type Tab =
   | "inventory"
   | "policy"
   | "support"
+  | "terminal"
   | "scripts"
   | "restart"
   | "updates";

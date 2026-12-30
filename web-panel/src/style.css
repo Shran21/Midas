@@ -3565,6 +3565,18 @@ h1[tabindex="-1"]:focus {
   display: grid;
   gap: 18px;
 }
+.terminal-screen {
+  height: min(65vh, 720px);
+  min-height: 260px;
+  padding: 10px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #0b111c;
+}
+.terminal-screen:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .scripts-list .count-badge {
   justify-self: start;
 }

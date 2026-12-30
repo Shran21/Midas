@@ -24,6 +24,7 @@ import { errorText } from "../SignIn";
 import { scriptCopy } from "../scripts/copy";
 import { DeviceScripts } from "../scripts/DeviceScripts";
 import { remediationCopy } from "../scripts/remediation";
+import { DeviceTerminal } from "../terminal/DeviceTerminal";
 import { UnattendedPolicy } from "../unattended/UnattendedPolicy";
 import {
   actionIcons,
@@ -80,6 +81,7 @@ const tabs: Tab[] = [
   "inventory",
   "policy",
   "support",
+  "terminal",
   "scripts",
   "updates",
   "restart",
@@ -280,6 +282,7 @@ export function DevicePage(props: Props) {
             unavailable={!!live.error}
           />
         )}
+        {tab === "terminal" && <DeviceTerminal {...props} device={device} />}
         {tab === "updates" && <DevicePatches {...props} device={device} />}
         {tab === "restart" && <DeviceRestart {...props} device={device} />}
         {tab === "scripts" && (
@@ -309,6 +312,7 @@ function tabLabel(tab: Tab, t: Copy) {
     inventory: t.actionInventory,
     policy: t.actionPolicy,
     support: t.remote,
+    terminal: t.actionTerminal,
     scripts: t.actionScripts,
     updates: t.actionUpdates,
     restart: t.actionRestart,

@@ -86,6 +86,21 @@ impl GrantAuthority {
             .map_err(|_| AccessError::InvalidInput)
     }
 
+    pub(crate) fn sign_terminal(
+        &self,
+        claims: &midas_remote_auth::terminal::Claims,
+    ) -> Result<SignedGrant> {
+        if !self.source.is_live() {
+            return Err(AccessError::Offline);
+        }
+        if claims.connection != self.connection {
+            return Err(AccessError::Denied);
+        }
+        self.signer
+            .sign_terminal(claims)
+            .map_err(|_| AccessError::InvalidInput)
+    }
+
     pub(in crate::authorization) fn sign(
         &self,
         claims: &Claims,

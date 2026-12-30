@@ -90,6 +90,9 @@ names!(Action {
     ScriptRunRequest => "script.run_request",
     ScriptRunGranted => "script.run_granted",
     ScriptRunEnd => "script.run_end",
+    TerminalOpen => "terminal.open",
+    TerminalStop => "terminal.stop",
+    TerminalEnd => "terminal.end",
 });
 names!(Outcome {
     Success => "success",
