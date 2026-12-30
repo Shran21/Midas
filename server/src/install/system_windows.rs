@@ -335,16 +335,9 @@ pub fn configure_relay(configuration: &str) -> Result<()> {
     run("sc.exe", &["config", &service, "obj=", &account], None)?;
     set_up_erlang(&home, &format!("eturnal_{version}"), &account)?;
     let path = home.join("etc").join("eturnal.yml");
-    // Both would otherwise be looked for beside the program, where its account may not write.
-    let data = relay_data().to_string_lossy().replace('\\', "/");
     files::write(
         &path,
-        configuration
-            .replace(
-                "log_dir: stdout",
-                &format!("log_dir: \"{data}/log\"\n  run_dir: \"{data}/run\""),
-            )
-            .as_bytes(),
+        for_windows(configuration, &relay_data()).as_bytes(),
         Access::Relay,
     )?;
     allow(&path, false, &[format!("{account}:(R)")])?;
@@ -354,6 +347,23 @@ pub fn configure_relay(configuration: &str) -> Result<()> {
 /// Rights on a folder elsewhere are up to whoever looks after that place.
 pub fn allow_folder(_: Option<&Path>) -> Result<()> {
     Ok(())
+}
+
+/// What differs here: "::" does not take IPv4 along, and the folders for logs and running files
+/// would be looked for beside the program, where its account may not write.
+fn for_windows(configuration: &str, data: &Path) -> String {
+    let data = data.to_string_lossy().replace('\\', "/");
+    let mut text = configuration.replace(
+        "log_dir: stdout",
+        &format!("log_dir: \"{data}/log\"\n  run_dir: \"{data}/run\""),
+    );
+    for transport in ["udp", "tcp"] {
+        let listener = |ip: &str| {
+            format!("    - ip: \"{ip}\"\n      port: 3478\n      transport: {transport}\n")
+        };
+        text = text.replace(&listener("::"), &(listener("::") + &listener("0.0.0.0")));
+    }
+    text
 }
 
 /// Whoever knows its cookie can run commands inside an Erlang program, and the relay's installer
@@ -451,4 +461,30 @@ pub fn open_ports(settings: &Settings) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_relay_listens_on_both_kinds_of_addresses_and_writes_into_its_own_folder() {
+        let relay = super::super::settings::Relay {
+            host: "relay.example.com".into(),
+            address: "192.0.2.10".parse().unwrap(),
+            address6: None,
+        };
+        let text = super::super::relay::configuration(&relay, "0123456789abcdef").unwrap();
+        let text = for_windows(&text, Path::new(r"C:\ProgramData\MIDAS\relay"));
+        for ip in ["::", "0.0.0.0"] {
+            for transport in ["udp", "tcp"] {
+                let listener =
+                    format!("    - ip: \"{ip}\"\n      port: 3478\n      transport: {transport}\n");
+                assert_eq!(text.matches(&listener).count(), 1, "{ip} {transport}");
+            }
+        }
+        assert!(text.contains("  log_dir: \"C:/ProgramData/MIDAS/relay/log\"\n"));
+        assert!(text.contains("  run_dir: \"C:/ProgramData/MIDAS/relay/run\"\n"));
+        assert!(!text.contains("log_dir: stdout"));
+    }
 }
