@@ -715,13 +715,49 @@ pub struct Finding {
     pub shown_by: Option<(i64, String)>,
 }
 
+/// A customer the platform's own log says was deleted, as far as the evidence knew it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Departure {
+    pub tenant: Uuid,
+    pub at: String,
+    pub entries: i64,
+}
+
 #[derive(Debug, Default)]
 pub struct Report {
     pub findings: Vec<Finding>,
+    pub departures: Vec<Departure>,
     pub chains: usize,
     pub entries: i64,
     /// Entries newer than the last checkpoint, which nothing outside covers yet.
     pub uncovered: i64,
+}
+
+/// The entry about a deletion counts only while no checkpoint contradicts what it says was there.
+async fn departure(
+    connection: &mut sqlx::PgConnection,
+    tenant: Uuid,
+    name: &str,
+    evidence: &Evidence,
+) -> Result<Option<Departure>, sqlx::Error> {
+    let entry: Option<(String, i64, String)> = sqlx::query_as("SELECT to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), (details->>'entries')::bigint, details->>'head' FROM midas.platform_audit WHERE tenant_id = $1 AND action = 'tenant.delete' AND outcome = 'success' ORDER BY sequence DESC LIMIT 1")
+        .bind(tenant)
+        .fetch_optional(connection)
+        .await?;
+    let Some((at, entries, head)) = entry else {
+        return Ok(None);
+    };
+    let fits = evidence
+        .bodies
+        .iter()
+        .flat_map(|body| &body.chains)
+        .filter(|chain| chain.chain == name)
+        .all(|chain| chain.length < entries || (chain.length == entries && chain.head == head));
+    Ok(fits.then_some(Departure {
+        tenant,
+        at,
+        entries,
+    }))
 }
 
 /// Holds the log against the evidence, and every chain against itself.
@@ -786,6 +822,14 @@ pub async fn compare(database: &Database, evidence: &Evidence) -> Result<Report,
                 }
                 Some(_) => {}
             }
+        }
+        if let Some(tenant) = tenant
+            && verified.length == 0
+            && shown.is_some()
+            && let Some(departure) = departure(&mut tx, tenant, &name, evidence).await?
+        {
+            report.departures.push(departure);
+            shown = None;
         }
         if let Some(first) = verified.first_invalid {
             report.findings.push(Finding {

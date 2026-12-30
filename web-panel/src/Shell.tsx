@@ -33,6 +33,7 @@ import { permissionNames } from "./permissions";
 import { type Preferences, remember, stored } from "./preferences";
 import { AgentReleases } from "./releases/AgentReleases";
 import { UpdateRings } from "./releases/UpdateRings";
+import { Retention } from "./retention/Retention";
 import { errorText, PreferenceControls } from "./SignIn";
 import { Remediations } from "./scripts/Remediations";
 import { ScriptJobs } from "./scripts/ScriptJobs";
@@ -698,6 +699,17 @@ export function Shell({
         {context.value.tenant_wide.includes("policy.manage") && (
           <MaintenanceWindows
             key={`maintenance-${tenantId}`}
+            tenant={tenantId}
+            t={t}
+            language={language}
+            changes={changes}
+            fail={fail}
+            confirmIdentity={confirmIdentity}
+          />
+        )}
+        {context.value.tenant_wide.includes("policy.manage") && (
+          <Retention
+            key={`retention-${tenantId}`}
             tenant={tenantId}
             t={t}
             language={language}

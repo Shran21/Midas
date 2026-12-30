@@ -78,6 +78,7 @@ const hu = {
   output: "Kimenet",
   errors: "Hibakimenet",
   noOutput: "Nincs kimenet.",
+  outputRemoved: "A kimenetet a megőrzési idő letelte után a szerver törölte.",
   truncated: "A kimenet elérte az 1 MiB-os határt, a többi elveszett.",
   startedBy: "Indította",
   ranAs: "Fiók",
@@ -260,6 +261,8 @@ const en: {
   output: "Output",
   errors: "Error output",
   noOutput: "No output.",
+  outputRemoved:
+    "The server deleted the output when its retention time was over.",
   truncated: "The output reached the 1 MiB limit; the rest is lost.",
   startedBy: "Started by",
   ranAs: "Account",

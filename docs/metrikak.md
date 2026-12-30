@@ -36,7 +36,7 @@
 
 ### Ismert korlátok
 
-- A megőrzési idő minden ügyfélre azonos (30 nap / 13 hónap); az ügyfélenkénti beállítás későbbi feladat.
+- A megőrzési idő minden ügyfélre azonos (30 nap / 13 hónap). Ezekben személyes adat nincs; a többi adat ideje ügyfelenként állítható ([adatkezelés](adatkezeles.md)).
 - A webpanel az eszközlistán a legutóbbi mérést, az eszközoldalon az elmúlt óra grafikonját mutatja ([eszközoldal](eszkozoldal.md)); az offline riasztást a [riasztások](riasztasok.md) írják le.
 
 ## English
@@ -73,5 +73,5 @@ November 7, 2026 · MIDAS-025 · PERF-02, PERF-05
 
 ### Known limits
 
-- Retention is the same for every customer (30 days / 13 months); per-customer settings are later work.
+- Retention is the same for every customer (30 days / 13 months). There is nothing personal in these; for other data the time can be set per customer ([data handling](adatkezeles.md#english)).
 - The web panel shows the latest sample in the device list and the last hour as a chart on the device page ([device pages](eszkozoldal.md#english)); offline alerts are described in [alerts](riasztasok.md#english).

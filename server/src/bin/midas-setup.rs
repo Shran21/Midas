@@ -53,6 +53,11 @@ enum Action {
         #[command(subcommand)]
         action: Backup,
     },
+    /// A leaving customer: hand over what the server has of them, then delete it.
+    Customer {
+        #[command(subcommand)]
+        action: Customer,
+    },
     /// Set up this freshly installed machine from a backup of the server.
     Restore {
         /// The backup file.
@@ -86,6 +91,27 @@ enum Action {
 }
 
 #[derive(Subcommand)]
+enum Customer {
+    /// Show every customer with its number.
+    List,
+    /// Write everything into a file, one JSON object a line; stored secrets are left out.
+    Export {
+        #[arg(long)]
+        id: uuid::Uuid,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Delete everything for good; it stays in the backups until those are thinned out.
+    Delete {
+        #[arg(long)]
+        id: uuid::Uuid,
+        /// The exact name of the customer.
+        #[arg(long)]
+        name: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum Backup {
     /// Make a backup now.
     Run,
@@ -108,6 +134,9 @@ enum Audit {
         /// Number of a checkpoint made after a restoration you know about.
         #[arg(long)]
         restored: Vec<i64>,
+        /// Number of a customer whose deletion you know about.
+        #[arg(long)]
+        deleted: Vec<uuid::Uuid>,
     },
 }
 
@@ -133,12 +162,14 @@ async fn main() -> ExitCode {
                     checkpoints,
                     key,
                     restored,
+                    deleted,
                 },
-        } => match verify(&layout, checkpoints, &key, &restored).await {
+        } => match verify(&layout, checkpoints, &key, &restored, &deleted).await {
             Ok(true) => Ok(()),
             Ok(false) => return ExitCode::FAILURE,
             Err(error) => Err(error),
         },
+        Action::Customer { action } => customer(&layout, action).map_err(Into::into),
         Action::Backup {
             action: Backup::Run,
         } => layout
@@ -213,6 +244,25 @@ async fn install(layout: &Layout, config: PathBuf) -> Result<(), TransportError>
     Ok(())
 }
 
+fn customer(layout: &Layout, action: Customer) -> Result<(), String> {
+    match action {
+        Customer::List => {
+            for one in layout.customers()? {
+                println!("{}  {} ({} devices)", one.id, one.name, one.devices);
+            }
+            Ok(())
+        }
+        Customer::Export { id, output } => layout.export_customer(id, &output).map(|_| ()),
+        Customer::Delete { id, name } => {
+            layout.delete_customer(id, &name)?;
+            println!(
+                "{name} is deleted. Remove the agents from its devices if they are still there."
+            );
+            Ok(())
+        }
+    }
+}
+
 fn new_key(layout: &Layout) -> Result<(), String> {
     let key = layout.new_backup_key()?;
     println!(
@@ -267,6 +317,7 @@ async fn verify(
     folder: PathBuf,
     key: &str,
     known: &[i64],
+    deleted: &[uuid::Uuid],
 ) -> Result<bool, TransportError> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(&folder)? {
@@ -307,6 +358,12 @@ async fn verify(
             println!("LOST        {chain}: entries {from} to {to}, logged after that backup");
         }
     }
+    for departure in &report.departures {
+        println!(
+            "DELETED     {}: a customer with {} entries, deleted at {}",
+            departure.tenant, departure.entries, departure.at
+        );
+    }
     for finding in &report.findings {
         let what = match finding.kind {
             Kind::Rewritten => "REWRITTEN  ",
@@ -329,7 +386,11 @@ async fn verify(
         && evidence
             .setbacks
             .iter()
-            .all(|setback| known.contains(&setback.number));
+            .all(|setback| known.contains(&setback.number))
+        && report
+            .departures
+            .iter()
+            .all(|departure| deleted.contains(&departure.tenant));
     println!(
         "{}",
         match (clean, evidence.absent.is_empty()) {

@@ -64,6 +64,7 @@ age -d -i recovery.key midas-backup-midas.example.com-20261230T013000Z.age | tar
 ### Mi történik a mentés óta eltelt idővel?
 
 - **Visszavont eszközök.** A szerver minden visszavonást rögtön feljegyez a mentések mellé, a `revoked` mappába. A visszaállítás ezeket is alkalmazza. Ha a mappa hiányzik, a parancs megáll; csak a `--without-revoked` kapcsolóval megy tovább, és figyelmeztet.
+- **Törölt ügyfelek.** A mentés után törölt ügyfél a visszaállítással visszatér. Töröld újra: [adatkezelés](adatkezeles.md#ha-egy-ügyfél-távozik).
 - **Új eszközök.** A mentés után beiratkozott gépeket újra be kell iratkoztatni.
 - **Kezelők.** A mentés utáni jogosultság-változás elvész, ezt kézzel kell átnézni. Az azóta elhasznált helyreállító kódok újra érvényesek; aki ilyet használt, készítsen újakat.
 - **Folyamatban lévő munka.** A várakozó szkriptek, telepítések, újraindítások és tartományba léptetések visszavonódnak, mert azóta lefuthattak. Az ismétlődő szkriptek a következő időpontban folytatódnak.
@@ -128,6 +129,7 @@ A backup is a standard [age](https://age-encryption.org/v1) file with a tar arch
 ### What about the time since the backup?
 
 - **Revoked devices.** The server notes every revocation beside the backups at once, in the `revoked` folder. Restoring applies these as well. If the folder is missing, the command stops; it goes on only with `--without-revoked`, and warns.
+- **Deleted customers.** A customer deleted after the backup returns with the restoration. Delete it again: [data handling](adatkezeles.md#when-a-customer-leaves).
 - **New devices.** Devices enrolled after the backup have to be enrolled again.
 - **Operators.** Changes of rights made after the backup are lost and have to be reviewed by hand. Recovery codes used since are valid again; whoever used one should make new ones.
 - **Work under way.** Waiting scripts, installations, restarts and domain joins are withdrawn, because they may have run since. Repeating scripts go on at their next time.

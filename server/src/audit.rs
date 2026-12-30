@@ -45,6 +45,7 @@ names!(Action {
     RemoteSessionsRead => "remote.sessions_read",
     UnattendedPolicySet => "remote.unattended_policy_set",
     TenantCreate => "tenant.create",
+    TenantDelete => "tenant.delete",
     SiteCreate => "inventory.site_create",
     OperatorCreate => "access.operator_create",
     PlatformAdminSet => "access.platform_admin_set",

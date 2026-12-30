@@ -7,6 +7,8 @@ pub struct Setting {
     pub minimum: i64,
     pub maximum: i64,
     pub default: i64,
+    /// Holds for the whole customer; sites and groups cannot differ.
+    pub tenant_only: bool,
 }
 
 impl Setting {
@@ -26,6 +28,7 @@ pub const LOW_SPACE_PERCENT: Setting = Setting {
     minimum: 1,
     maximum: 50,
     default: 10,
+    tenant_only: false,
 };
 /// Never above the low-space limit; agents lower it to that limit.
 pub const CRITICAL_SPACE_PERCENT: Setting = Setting {
@@ -33,12 +36,14 @@ pub const CRITICAL_SPACE_PERCENT: Setting = Setting {
     minimum: 1,
     maximum: 50,
     default: 5,
+    tenant_only: false,
 };
 pub const UPDATE_WARNING_DAYS: Setting = Setting {
     key: "health.update_warning_days",
     minimum: 1,
     maximum: 365,
     default: 35,
+    tenant_only: false,
 };
 /// Never below the warning limit; agents raise it to that limit.
 pub const UPDATE_CRITICAL_DAYS: Setting = Setting {
@@ -46,12 +51,14 @@ pub const UPDATE_CRITICAL_DAYS: Setting = Setting {
     minimum: 1,
     maximum: 365,
     default: 60,
+    tenant_only: false,
 };
 pub const SIGNATURE_WARNING_DAYS: Setting = Setting {
     key: "health.signature_warning_days",
     minimum: 1,
     maximum: 90,
     default: 3,
+    tenant_only: false,
 };
 /// Never below the warning limit; agents raise it to that limit.
 pub const SIGNATURE_CRITICAL_DAYS: Setting = Setting {
@@ -59,6 +66,7 @@ pub const SIGNATURE_CRITICAL_DAYS: Setting = Setting {
     minimum: 1,
     maximum: 90,
     default: 7,
+    tenant_only: false,
 };
 
 /// Server-side: how long a device may stay offline before an alert opens.
@@ -67,6 +75,7 @@ pub const OFFLINE_ALERT_MINUTES: Setting = Setting {
     minimum: 1,
     maximum: 1440,
     default: 5,
+    tenant_only: false,
 };
 
 /// Server-side: 0 for test devices, 1 for the pilot, 2 for the rest. Lower ones get a new agent
@@ -76,9 +85,27 @@ pub const AGENT_RING: Setting = Setting {
     minimum: 0,
     maximum: 2,
     default: 2,
+    tenant_only: false,
 };
 
-pub const SETTINGS: [Setting; 8] = [
+/// Server-side: how long the output of scripts is kept; it may hold anything.
+pub const RETENTION_OUTPUT_DAYS: Setting = Setting {
+    key: "retention.output_days",
+    minimum: 1,
+    maximum: 3650,
+    default: 30,
+    tenant_only: true,
+};
+/// Server-side: how long finished runs, terminals, restarts, updates, joins and alerts are kept.
+pub const RETENTION_HISTORY_DAYS: Setting = Setting {
+    key: "retention.history_days",
+    minimum: 30,
+    maximum: 3650,
+    default: 365,
+    tenant_only: true,
+};
+
+pub const SETTINGS: [Setting; 10] = [
     LOW_SPACE_PERCENT,
     CRITICAL_SPACE_PERCENT,
     UPDATE_WARNING_DAYS,
@@ -87,6 +114,8 @@ pub const SETTINGS: [Setting; 8] = [
     SIGNATURE_CRITICAL_DAYS,
     OFFLINE_ALERT_MINUTES,
     AGENT_RING,
+    RETENTION_OUTPUT_DAYS,
+    RETENTION_HISTORY_DAYS,
 ];
 
 pub fn find(key: &str) -> Option<&'static Setting> {

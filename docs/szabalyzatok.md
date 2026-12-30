@@ -28,6 +28,9 @@ A csoportszintű felülírás csak a csoport tagjaira hat. A felülírás törl�
 | `health.signature_warning_days` | 1–90 | 3 | A Defender-definíciók ennyi napos kora után figyelmeztet |
 | `health.signature_critical_days` | 1–90 | 7 | Ennyi nap után kritikus; legalább az előző érték |
 | `alerts.offline_minutes` | 1–1440 | 5 | Ennyi perc kiesés után nyílik offline riasztás; a szerver alkalmazza ([riasztások](riasztasok.md)) |
+| `agent.ring` | 0–2 | 2 | Az agentfrissítés gyűrűje: próba, pilot, mindenki ([agentfrissítés](agentfrissites.md)) |
+| `retention.output_days` | 1–3650 | 30 | Ennyi napig marad meg a szkriptek kimenete; csak ügyfélszinten ([adatkezelés](adatkezeles.md)) |
+| `retention.history_days` | 30–3650 | 365 | Ennyi napig maradnak meg a lezárt előzmények; csak ügyfélszinten |
 
 A szerver tartományon kívüli vagy ismeretlen kulcsot nem fogad el. Ha az öröklés ellentmondó párt ad (például a kritikus határ magasabb a figyelmeztetőnél), az agent a kritikus határt a figyelmeztetőhöz igazítja. A katalógus a megosztott protokollcsomagban van, így a szerver pontosan azt ellenőrzi, amit az agent ért.
 
@@ -88,6 +91,9 @@ A group override reaches only the group's members. Removing an override makes th
 | `health.signature_warning_days` | 1–90 | 3 | Defender security intelligence this many days old warns |
 | `health.signature_critical_days` | 1–90 | 7 | After this many days it is critical; at least the previous value |
 | `alerts.offline_minutes` | 1–1440 | 5 | Minutes offline before an offline alert opens; applied by the server ([alerts](riasztasok.md#english)) |
+| `agent.ring` | 0–2 | 2 | Ring of agent updates: test, pilot, everybody ([agent updates](agentfrissites.md#english)) |
+| `retention.output_days` | 1–3650 | 30 | How many days the output of scripts is kept; for the whole customer only ([data handling](adatkezeles.md#english)) |
+| `retention.history_days` | 30–3650 | 365 | How many days finished history is kept; for the whole customer only |
 
 The server refuses out-of-range values and unknown keys. If inheritance yields a contradictory pair (for example a critical limit above the warning limit), the agent aligns the critical limit with the warning limit. The catalogue lives in the shared protocol crate, so the server validates exactly what agents understand.
 

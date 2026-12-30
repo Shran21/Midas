@@ -82,6 +82,7 @@ export type RunView = RunSummary & {
   output: string;
   errors: string;
   truncated: boolean;
+  output_removed: boolean;
 };
 
 export const MAX_BODY = 65_536;

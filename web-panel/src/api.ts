@@ -18,6 +18,7 @@ import type {
   Signed,
 } from "./releases/model";
 import type { Transfer } from "./remote/model";
+import type { Policies } from "./retention/model";
 import type {
   JobView,
   NewJob,
@@ -698,7 +699,7 @@ export const api = {
       csrf,
     }),
   policies: (tenant: string) =>
-    request<{ values: PolicyValue[] }>(`/api/tenants/${tenant}/policies`),
+    request<Policies>(`/api/tenants/${tenant}/policies`),
   setPolicy: (
     tenant: string,
     level: PolicyValue["level"],

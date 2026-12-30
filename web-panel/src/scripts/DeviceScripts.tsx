@@ -396,7 +396,9 @@ function Run({
             </>
           )}
           {!open(view.status) && !view.output && !view.errors && (
-            <p className="muted">{c.noOutput}</p>
+            <p className="muted">
+              {view.output_removed ? c.outputRemoved : c.noOutput}
+            </p>
           )}
           {view.truncated && <p className="notice">{c.truncated}</p>}
         </>

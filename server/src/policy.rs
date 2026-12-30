@@ -55,6 +55,7 @@ pub struct CatalogueEntry {
     pub minimum: i64,
     pub maximum: i64,
     pub default: i64,
+    pub tenant_only: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -309,6 +310,7 @@ impl Enrollment {
                     minimum: setting.minimum,
                     maximum: setting.maximum,
                     default: setting.default,
+                    tenant_only: setting.tenant_only,
                 })
                 .collect(),
             values,
@@ -358,7 +360,7 @@ impl Enrollment {
             .policy_operator(sessions, token, tenant, Permission::PolicyManage, true)
             .await?;
         let setting = policy::find(key).ok_or(AccessError::InvalidInput)?;
-        if setting.clamp(value) != value {
+        if setting.clamp(value) != value || (setting.tenant_only && level != Level::Tenant) {
             return Err(AccessError::InvalidInput);
         }
         let mut tx = self.tenant_tx(tenant).await?;

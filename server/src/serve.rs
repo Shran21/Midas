@@ -124,6 +124,9 @@ pub async fn run(
                 }
                 if maintained.is_none_or(|at| at.elapsed() >= Duration::from_secs(3600)) {
                     enrollment.maintain().await;
+                    if let Err(error) = enrollment.retain().await {
+                        tracing::error!(%error, "expired history could not be deleted");
+                    }
                     maintained = Some(std::time::Instant::now());
                 }
             }

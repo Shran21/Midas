@@ -97,6 +97,23 @@ impl Cluster<'_> {
         }
     }
 
+    /// The rows of a query, written into the file as they arrive.
+    pub(super) fn rows(&self, sql: &str, to: &std::fs::File) -> Result<(), String> {
+        let output = system::database_tool(self.layout, "psql", self.port)?
+            .args(["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1"])
+            .args(["-v", "FETCH_COUNT=200", "-d", "midas", "-c", sql])
+            .current_dir(super::ANYWHERE)
+            .stdin(std::process::Stdio::null())
+            .stdout(to.try_clone().map_err(|error| error.to_string())?)
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .map_err(|error| error.to_string())?;
+        match output.status.success() {
+            true => Ok(()),
+            false => Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()),
+        }
+    }
+
     pub(super) fn sql(&self, database: &str, sql: &str) -> Result<String, String> {
         let mut tool = system::database_tool(self.layout, "psql", self.port)?;
         tool.args(["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1"])

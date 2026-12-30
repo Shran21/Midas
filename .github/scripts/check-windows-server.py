@@ -22,6 +22,7 @@ import time
 import urllib.request
 
 import trial_certificates
+import trial_customer
 import trial_releases
 import trial_versions
 
@@ -220,10 +221,15 @@ def update_agent(authority):
     name = os.environ["COMPUTERNAME"]
     trial_releases.follow(folder, folder / "foreign.release", name, sql, lambda file, sha256: shutil.copy(file, files / sha256), say)
     assert run("schtasks", "/query", "/tn", r"\MIDAS\Agent return", check=False).returncode, "the task stayed"
-    code = powershell("(Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | "
-                      "Where-Object DisplayName -eq 'MIDAS Agent').PSChildName")
-    assert len(code) == 1, code
-    run("msiexec", "/x", code[0], "/qn")
+    # The old agent is at work again a little before its installation has ended.
+    for _ in range(60):
+        code = powershell("(Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | "
+                          "Where-Object DisplayName -eq 'MIDAS Agent').PSChildName")
+        if len(code) == 1 and run("msiexec", "/x", code[0], "/qn", check=False).returncode == 0:
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError(f"the agent could not be removed: {code}")
     sql("DELETE FROM midas.agent_updates; UPDATE midas.devices SET agent_package = NULL")
 
 
@@ -345,7 +351,7 @@ def trial():
     refused([*restore, server_key], "already set up")
     assert (DATA / "server/agent-ca.pem").read_bytes() == authority
     assert sql("SELECT name FROM midas.tenants") == "Trial"
-    assert sql("SELECT enrollment FROM midas.devices ORDER BY name") == "active\nrevoked"
+    assert sql("SELECT enrollment FROM midas.devices WHERE name IN ('A', 'B') ORDER BY name") == "active\nrevoked"
     assert sql("SELECT count(*) FROM midas.emergency_stops WHERE tenant_id IS NULL AND lifted_at IS NULL") == "1"
     verify = [SETUP, "audit", "verify", "--checkpoints", OUTSIDE, "--key", server_key]
     for _ in range(90):
@@ -356,6 +362,11 @@ def trial():
     number = re.search(r"^SET BACK +checkpoint (\d+) ", report, re.M).group(1)
     run(*verify, "--restored", number)
     say("the emptied machine is the same server again; the revoked device stays revoked")
+
+    trial_customer.leave(lambda *arguments: run(SETUP, *arguments).stdout,
+                         lambda arguments, reason: refused([SETUP, *arguments], reason), read, work / "customer.jsonl", sql,
+                         [*verify[1:], "--restored", number], say)
+    healthy("0.1.1", "18.7", "1.12.3")
 
 
 def diagnose():
@@ -385,6 +396,7 @@ def diagnose():
         print(f"--- {name} events\n{events[-6000:]}", flush=True)
 
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 started = time.monotonic()
 if os.environ.get("GITHUB_ACTIONS") != "true":
     raise SystemExit("this trial installs a whole server and runs only on CI machines")

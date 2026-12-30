@@ -1429,6 +1429,10 @@ pub async fn verify(database: &Database, admin: &mut PgConnection) {
         (15, "tenant".into(), Some("Enrollment A".into())),
         "the group override does not reach a device outside the group"
     );
+    // How long data is kept holds for the whole customer.
+    let path = format!("/api/tenants/{tenant}/policies/group/{servers}/retention.output_days");
+    let (status, _, _) = api("PUT", path, &manager, Some(json!({"value": 60}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     let everyone_value = format!("/api/tenants/{tenant}/policies/group/{everyone}/{low}");
     let (status, _, _) = api("PUT", everyone_value, &manager, Some(json!({"value": 30}))).await;
     assert_eq!(status, StatusCode::NO_CONTENT);

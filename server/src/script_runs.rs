@@ -507,6 +507,8 @@ pub struct RunView {
     pub output: String,
     pub errors: String,
     pub truncated: bool,
+    /// The retention time of the output is over.
+    pub output_removed: bool,
 }
 
 /// A script as the device page offers it for running.
@@ -1230,8 +1232,9 @@ async fn run_view(
         .fetch_optional(&mut **tx)
         .await?
         .ok_or(AccessError::Denied)?;
-    let (parameters, output, errors, truncated): (String, String, String, bool) = sqlx::query_as(
-        "SELECT parameters::text, output, errors, truncated FROM midas.script_runs WHERE id = $1",
+    type Texts = (String, String, String, bool, bool);
+    let (parameters, output, errors, truncated, output_removed): Texts = sqlx::query_as(
+        "SELECT parameters::text, output, errors, truncated, output_removed FROM midas.script_runs WHERE id = $1",
     )
     .bind(run)
     .fetch_one(&mut **tx)
@@ -1242,6 +1245,7 @@ async fn run_view(
         output,
         errors,
         truncated,
+        output_removed,
     })
 }
 

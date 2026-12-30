@@ -4,7 +4,7 @@
 
 ## Magyar
 
-A `midas_server::audit` csak hozzáfűzhető alapauditot ad. Két külön lánc van: az ügyfélhez kötött `tenant_audit` és a `platform_audit`. Az utóbbi a globális technikusidentitás eseményeit és az ügyfélhez nem köthető eseményeket tárolja, például a belépést vagy egy nem létező ügyfélre szóló kérést. A láncokat [külső ellenőrzőpontok](#külső-ellenőrzőpontok) védik. A megőrzési szabályok külön feladat (MIDAS-084).
+A `midas_server::audit` csak hozzáfűzhető alapauditot ad. Két külön lánc van: az ügyfélhez kötött `tenant_audit` és a `platform_audit`. Az utóbbi a globális technikusidentitás eseményeit és az ügyfélhez nem köthető eseményeket tárolja, például a belépést vagy egy nem létező ügyfélre szóló kérést. A láncokat [külső ellenőrzőpontok](#külső-ellenőrzőpontok) védik. A naplónak nincs lejárata; hogy miért, és mi lesz vele az ügyfél távozásakor, az [adatkezelés](adatkezeles.md) írja le.
 
 ### Rögzített események
 
@@ -78,6 +78,7 @@ sudo midas-setup audit verify --checkpoints /media/evidence --key <feljegyzett k
 | `NOT KEPT` | egy sorszám hiányzik a kívül őrzött példányok közül |
 | `SET BACK` | a szervert egy korábbi mentésből állították vissza |
 | `LOST` | a visszaállítással elveszett bejegyzések egy láncban |
+| `DELETED` | egy távozó ügyfelet a naplójával együtt töröltek, a platformnapló szerint is |
 
 A parancs eltérésnél 1-es kóddal lép ki. Kiírja azt is, hány bejegyzés újabb az utolsó ellenőrzőpontnál; ezekre még nincs külső bizonyíték. Ha a kulcs a szerverrel együtt illetéktelen kézbe kerül, a támadó hamis új ellenőrzőpontokat készíthet, de a már kívül őrzötteket nem változtathatja meg.
 
@@ -103,7 +104,7 @@ A titkok kizárását a próba végén gépi ellenőrzés igazolja a teljes tesz
 
 ## English
 
-`midas_server::audit` provides an append-only baseline audit with two chains: tenant-bound `tenant_audit` and `platform_audit`. The platform chain stores global operator identity events and events that cannot be attributed to a tenant, such as sign-ins or a request for a non-existent tenant. [External checkpoints](#external-checkpoints) protect the chains. Retention rules are a separate task (MIDAS-084).
+`midas_server::audit` provides an append-only baseline audit with two chains: tenant-bound `tenant_audit` and `platform_audit`. The platform chain stores global operator identity events and events that cannot be attributed to a tenant, such as sign-ins or a request for a non-existent tenant. [External checkpoints](#external-checkpoints) protect the chains. The log has no expiry; [data handling](adatkezeles.md#english) says why and what happens when a customer leaves.
 
 ### Recorded events
 
@@ -177,6 +178,7 @@ sudo midas-setup audit verify --checkpoints /media/evidence --key <the key you n
 | `NOT KEPT` | a number is missing among the copies kept outside |
 | `SET BACK` | the server was restored from an earlier backup |
 | `LOST` | entries of a chain that were lost by the restoration |
+| `DELETED` | a leaving customer was deleted together with its log, as the platform log says too |
 
 The command exits with code 1 when something does not agree. It also prints how many entries are newer than the last checkpoint; nothing outside covers those yet. If the key falls into the wrong hands together with the server, an attacker can make false new checkpoints but cannot change the ones already kept outside.
 

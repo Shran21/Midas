@@ -35,6 +35,7 @@ pub mod remote_grants;
 pub mod remote_requests;
 pub mod remote_sessions;
 pub mod restarts;
+pub mod retention;
 pub mod revocations;
 pub mod script_jobs;
 pub mod script_runs;

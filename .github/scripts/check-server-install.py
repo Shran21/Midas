@@ -12,6 +12,7 @@ import os
 import pathlib
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -19,6 +20,7 @@ import tempfile
 import time
 
 import trial_certificates
+import trial_customer
 import trial_releases
 import trial_versions
 from download import fetch
@@ -287,6 +289,12 @@ class Machine:
             number = re.search(r"^SET BACK +checkpoint (\d+) ", result, re.M).group(1)
             second.refused(verify, "SET BACK")
             second.shell(f"{verify} --restored {number}")
+            trial_customer.leave(lambda *arguments: second.shell(shlex.join(["midas-setup", *arguments])).stdout,
+                                 lambda arguments, reason: second.refused(shlex.join(["midas-setup", *arguments]), reason),
+                                 lambda file: second.shell(f"cat {file}").stdout, "/root/customer.jsonl", second.sql,
+                                 [*shlex.split(verify)[1:], "--restored", number], self.say)
+            assert second.shell("stat -c '%U:%G %a' /root/customer.jsonl").stdout.strip() == "root:root 600"
+            second.healthy("0.1.1")
             self.shell(hosts.replace("ADDRESS", "127.0.0.1"))
             self.shell("systemctl stop " + " ".join(f"{name}-2" for name in devices))
             self.shell(f"rm /srv/midas-audit/midas-audit-{int(number):09}.json && systemctl start midas-server")

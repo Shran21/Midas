@@ -271,7 +271,7 @@ pub async fn no_secrets(admin: &mut PgConnection) {
         let harmless = match key.as_str() {
             "token_id" => Uuid::parse_str(text).is_ok(),
             "exit_code" => value.parse::<i64>().is_ok(),
-            "sha256" => text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()),
+            "sha256" | "head" => text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()),
             "path" | "folder" | "to" => text.contains(['/', '\\']),
             _ => false,
         };

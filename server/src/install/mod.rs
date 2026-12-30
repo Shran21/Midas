@@ -18,6 +18,7 @@ use crate::{
 mod age;
 pub mod backup;
 pub mod certificate;
+pub mod customer;
 pub mod files;
 pub mod postgres;
 pub mod probe;
