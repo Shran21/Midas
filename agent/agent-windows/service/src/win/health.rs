@@ -433,8 +433,13 @@ fn update_findings(
     findings
 }
 
+/// Whether Windows waits for a restart to finish something.
+pub(super) fn restart_pending() -> bool {
+    REBOOT_KEYS.iter().any(|key| key_exists(key))
+}
+
 fn updates(com: bool, limits: &Thresholds) -> HealthCheck {
-    let reboot = REBOOT_KEYS.iter().any(|key| key_exists(key));
+    let reboot = restart_pending();
     let dates = if com { update_dates() } else { None };
     if dates.is_none() && !reboot {
         return unavailable(UPDATES, "error", "Windows Update status could not be read");

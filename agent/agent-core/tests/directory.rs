@@ -9,8 +9,12 @@ use ldap3_proto::{
         LdapResultCode, LdapSearchResultEntry,
     },
 };
-use midas_agent_core::directory::{Credentials, check};
-use midas_protocol::{DirectoryAssignment, directory::within};
+use midas_agent_core::directory::{Credentials, check, clock_ahead, units};
+use midas_protocol::{
+    DirectoryAssignment,
+    directory::within,
+    domain::{Existing, Units},
+};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use rustls::{
     ServerConfig,
@@ -103,6 +107,33 @@ async fn directory(issuer: &Issuer<'static, KeyPair>, ops: Arc<Mutex<Vec<String>
                         }
                         LdapOp::SearchRequest(request) => {
                             ops.lock().unwrap().push(format!("search {}", request.base));
+                            let asked = format!("{:?}", request.filter);
+                            if bound && !asked.contains("computer") || asked.contains("$") {
+                                for (dn, attributes) in units_of(&request.base, &asked) {
+                                    let entry = LdapSearchResultEntry { dn, attributes };
+                                    replies.push(reply(LdapOp::SearchResultEntry(entry)));
+                                }
+                                let missing = request.base.contains("OU=Gone");
+                                let code = if missing {
+                                    LdapResultCode::NoSuchObject
+                                } else {
+                                    LdapResultCode::Success
+                                };
+                                replies.push(LdapMsg {
+                                    msgid,
+                                    op: LdapOp::SearchResultDone(result(code)),
+                                    ctrl: vec![LdapControl::SimplePagedResults {
+                                        size: 0,
+                                        cookie: vec![],
+                                    }],
+                                });
+                                for reply in replies {
+                                    if responses.send(reply).await.is_err() {
+                                        return;
+                                    }
+                                }
+                                continue;
+                            }
                             let (size, offset) = message
                                 .ctrl
                                 .iter()
@@ -326,4 +357,136 @@ async fn refuses_untrusted_or_insecure_directories_and_bad_credentials() {
         assert!(!report.ok && scan.computers.is_empty() && report.scan == 0);
         assert_eq!((report.objects, report.error.as_str()), (0, error));
     }
+}
+
+/// What the directory answers about units: the joining account may create computers only among
+/// the workstations, and `PC-0007` is already there.
+fn units_of(base: &str, asked: &str) -> Vec<(String, Vec<LdapPartialAttribute>)> {
+    if asked.contains("$") {
+        return if asked.contains("PC-0007$") {
+            vec![(format!("CN=PC-0007,{WORKSTATIONS}"), vec![])]
+        } else {
+            vec![]
+        };
+    }
+    let classes = |classes: &[&str]| {
+        vec![LdapPartialAttribute {
+            atype: "allowedChildClassesEffective".into(),
+            vals: classes
+                .iter()
+                .map(|class| class.as_bytes().to_vec())
+                .collect(),
+        }]
+    };
+    let inner = format!("OU=Laptops,{WORKSTATIONS}");
+    [
+        (WORKSTATIONS.to_owned(), classes(&["user", "computer"])),
+        (inner, classes(&["computer"])),
+        (SERVERS.to_owned(), classes(&["user"])),
+    ]
+    .into_iter()
+    .filter(|(dn, _)| within(dn, base))
+    // A misbehaving server must not widen the boundary.
+    .chain((!base.contains("OU=Gone")).then(|| {
+        (
+            "OU=Elsewhere,DC=corp,DC=example".to_owned(),
+            classes(&["computer"]),
+        )
+    }))
+    .collect()
+}
+
+#[tokio::test]
+async fn units_are_listed_and_checked_without_writing() {
+    let (ca, issuer) = authority();
+    let ops = Arc::new(Mutex::new(Vec::new()));
+    let port = directory(&issuer, ops.clone()).await;
+    let account = credentials(PASSWORD);
+    let ask = |unit: &str, name: &str| Units {
+        run: vec![1; 16],
+        directory: Some(assignment(port, &ca)),
+        unit: unit.into(),
+        name: name.into(),
+    };
+    let listed = units(&ask("", ""), &account).await.unwrap();
+    assert_eq!(
+        listed.units,
+        [
+            format!("OU=Laptops,{WORKSTATIONS}"),
+            SERVERS.into(),
+            WORKSTATIONS.into()
+        ]
+    );
+    assert!(!listed.truncated);
+
+    let look = async |unit: &str, name: &str| {
+        let found = units(&ask(unit, name), &account).await.unwrap();
+        (found.found, found.may_create, found.existing())
+    };
+    assert_eq!(
+        look(WORKSTATIONS, "NEW-01").await,
+        (true, true, Existing::None)
+    );
+    assert_eq!(
+        look(WORKSTATIONS, "PC-0007").await,
+        (true, true, Existing::Here)
+    );
+    assert_eq!(
+        look(SERVERS, "PC-0007").await,
+        (true, false, Existing::Elsewhere)
+    );
+    let gone = format!("OU=Gone,{WORKSTATIONS}");
+    assert!(!look(&gone, "NEW-01").await.0);
+
+    for (unit, name) in [
+        ("OU=Elsewhere,DC=corp,DC=example", "NEW-01"),
+        (WORKSTATIONS, "a)(cn=*"),
+        (WORKSTATIONS, ""),
+    ] {
+        assert_eq!(units(&ask(unit, name), &account).await, Err("boundary"));
+    }
+    let wrong = units(&ask("", ""), &credentials("wrong")).await;
+    assert_eq!(wrong, Err("bind"));
+    let ops = ops.lock().unwrap().clone();
+    assert!(
+        ops.iter()
+            .all(|op| op == "bind" || op == "unbind" || op.starts_with("search ")),
+        "only bind and search: {ops:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_clock_is_compared_with_the_controllers() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let (read, write) = tokio::io::split(socket);
+        let mut requests = FramedRead::new(read, LdapCodec::default());
+        let mut responses = FramedWrite::new(write, LdapCodec::default());
+        let message = requests.next().await.unwrap().unwrap();
+        let entry = LdapSearchResultEntry {
+            dn: String::new(),
+            attributes: vec![LdapPartialAttribute {
+                atype: "currentTime".into(),
+                vals: vec![b"20200101000000.0Z".to_vec()],
+            }],
+        };
+        let done = LdapOp::SearchResultDone(result(LdapResultCode::Success));
+        for op in [LdapOp::SearchResultEntry(entry), done] {
+            let reply = LdapMsg {
+                msgid: message.msgid,
+                op,
+                ctrl: vec![],
+            };
+            responses.send(reply).await.unwrap();
+        }
+        let _ = requests.next().await;
+    });
+    let ahead = clock_ahead(&format!("ldap://127.0.0.1:{port}")).await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert!((ahead.unwrap() - (now - 1_577_836_800)).abs() <= 2);
 }

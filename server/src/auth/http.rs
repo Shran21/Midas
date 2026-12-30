@@ -325,6 +325,14 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             get(script_run).delete(cancel_script_run),
         )
         .route(
+            "/api/tenants/{id}/devices/{device}/domain-join",
+            get(join_plan).post(check_join),
+        )
+        .route(
+            "/api/tenants/{id}/devices/{device}/domain-join/units",
+            post(join_units),
+        )
+        .route(
             "/api/tenants/{id}/devices/{device}/terminals",
             get(terminals),
         )
@@ -1648,6 +1656,42 @@ async fn cancel_script_run(
         .cancel_script_run(&state.sessions, &context.token, tenant, device, run)
         .await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+async fn join_plan(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, device)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Option<crate::domain_join::Plan>>> {
+    Ok(Json(
+        enrollment(&state)?
+            .join_plan(&state.sessions, &context.token, id, device)
+            .await?,
+    ))
+}
+
+async fn join_units(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, device)): Path<(Uuid, Uuid)>,
+) -> Result<Json<crate::domain_join::UnitList>> {
+    Ok(Json(
+        enrollment(&state)?
+            .join_units(&state.sessions, &context.token, id, device)
+            .await?,
+    ))
+}
+
+async fn check_join(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, device)): Path<(Uuid, Uuid)>,
+    Json(body): Json<crate::domain_join::CheckRequest>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .check_join(&state.sessions, &context.token, id, device, &body)
+        .await?;
+    Ok(StatusCode::CREATED)
 }
 
 async fn terminals(

@@ -14,6 +14,7 @@ import {
   type MetricsView,
   type TenantContext,
 } from "../api";
+import { DomainJoin } from "../domain/DomainJoin";
 import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
 import { DeviceRestart } from "../maintenance/DeviceRestart";
@@ -88,6 +89,7 @@ const tabs: Tab[] = [
   "scripts",
   "updates",
   "restart",
+  "domain",
 ];
 
 export function DevicePage(props: Props) {
@@ -289,6 +291,7 @@ export function DevicePage(props: Props) {
         {(tab === "files" || tab === "system") && (
           <DeviceTools {...props} device={device} view={tab} />
         )}
+        {tab === "domain" && <DomainJoin {...props} device={device} />}
         {tab === "updates" && <DevicePatches {...props} device={device} />}
         {tab === "restart" && <DeviceRestart {...props} device={device} />}
         {tab === "scripts" && (
@@ -324,6 +327,7 @@ function tabLabel(tab: Tab, t: Copy) {
     scripts: t.actionScripts,
     updates: t.actionUpdates,
     restart: t.actionRestart,
+    domain: t.actionDomain,
   }[tab];
 }
 

@@ -2280,3 +2280,243 @@ pub async fn tools(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo>
     serving.abort();
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+struct Computer;
+impl midas_agent_core::domain::Target for Computer {
+    fn look(&self, domain: &str) -> midas_agent_core::domain::Local {
+        assert_eq!(domain, "corp.example");
+        midas_agent_core::domain::Local {
+            checked: midas_protocol::domain::Checked {
+                host_name: "PC-01".into(),
+                edition: "Professional".into(),
+                joinable: true,
+                membership: midas_protocol::domain::Membership::Workgroup as i32,
+                controller: "dc1.corp.example".into(),
+                ..Default::default()
+            },
+            controller: None,
+        }
+    }
+}
+
+const JOINER: &str = "svc-midas-join@corp.example";
+const JOIN_PASSWORD: &str = "Joining password 1!";
+
+/// A directory with one unit in which the joining account may create computers, and one in which
+/// it may not. It answers nothing but a bind and searches.
+async fn joining_directory() -> (u16, String) {
+    use futures_util::{SinkExt, StreamExt};
+    use ldap3_proto::{
+        LdapCodec, LdapPartialAttribute, LdapSearchResultEntry,
+        proto::{LdapBindCred, LdapBindResponse, LdapMsg, LdapOp, LdapResult, LdapResultCode},
+    };
+    use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
+    let key = KeyPair::generate().unwrap();
+    let mut params = CertificateParams::new(vec![]).unwrap();
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca = params.self_signed(&key).unwrap().pem();
+    let issuer = Issuer::new(params, key);
+    let key = KeyPair::generate().unwrap();
+    let certificate = CertificateParams::new(vec!["localhost".into()])
+        .unwrap()
+        .signed_by(&key, &issuer)
+        .unwrap();
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![rustls::pki_types::CertificateDer::from(
+            certificate.der().to_vec(),
+        )],
+        rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+    )
+    .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                let Ok(stream) = acceptor.accept(socket).await else {
+                    return;
+                };
+                let (read, write) = tokio::io::split(stream);
+                let mut requests = tokio_util::codec::FramedRead::new(read, LdapCodec::default());
+                let mut responses =
+                    tokio_util::codec::FramedWrite::new(write, LdapCodec::default());
+                let result = |code| LdapResult {
+                    code,
+                    matcheddn: String::new(),
+                    message: String::new(),
+                    referral: vec![],
+                };
+                while let Some(Ok(message)) = requests.next().await {
+                    let mut replies = Vec::new();
+                    match message.op {
+                        LdapOp::BindRequest(request) => {
+                            let known = request.dn == JOINER
+                                && matches!(&request.cred, LdapBindCred::Simple(pw) if pw == JOIN_PASSWORD);
+                            let code = if known {
+                                LdapResultCode::Success
+                            } else {
+                                LdapResultCode::InvalidCredentials
+                            };
+                            replies.push(LdapOp::BindResponse(LdapBindResponse {
+                                res: result(code),
+                                saslcreds: None,
+                            }));
+                        }
+                        LdapOp::SearchRequest(request) => {
+                            let asked = format!("{:?}", request.filter);
+                            for (unit, class) in [
+                                ("OU=Workstations,DC=corp,DC=example", "computer"),
+                                ("OU=Locked,OU=Workstations,DC=corp,DC=example", "user"),
+                                ("OU=Elsewhere,DC=corp,DC=example", "computer"),
+                            ] {
+                                if !asked.contains('$')
+                                    && midas_protocol::directory::within(unit, &request.base)
+                                {
+                                    let attributes = vec![LdapPartialAttribute {
+                                        atype: "allowedChildClassesEffective".into(),
+                                        vals: vec![class.as_bytes().to_vec()],
+                                    }];
+                                    replies.push(LdapOp::SearchResultEntry(
+                                        LdapSearchResultEntry {
+                                            dn: unit.into(),
+                                            attributes,
+                                        },
+                                    ));
+                                }
+                            }
+                            replies.push(LdapOp::SearchResultDone(result(LdapResultCode::Success)));
+                        }
+                        _ => return,
+                    }
+                    for op in replies {
+                        let reply = LdapMsg {
+                            msgid: message.msgid,
+                            op,
+                            ctrl: vec![],
+                        };
+                        if responses.send(reply).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    (port, ca)
+}
+
+/// Before joining a domain: the device and the connector are both asked, a right of its own is
+/// needed, and what was found is kept and audited.
+pub async fn domain(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo>) {
+    let (port, ca) = joining_directory().await;
+    let base = format!("/api/tenants/{}", ctx.tenant);
+    let path = format!("{base}/devices/{}/domain-join", ctx.device);
+    let send = async |client: &Client, method: &str, path: &str, body: Option<Value>| {
+        let (status, value, _) = call(ctx.app, method, path, Some(client), body, &[]).await;
+        (status, value)
+    };
+    sqlx::query("DELETE FROM midas.directory_connectors WHERE tenant_id = $1")
+        .bind(ctx.tenant)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        send(ctx.manager, "GET", &path, None).await,
+        (StatusCode::OK, Value::Null),
+        "without a connector there is no domain to join"
+    );
+    // A revision of its own: another agent of this test takes a known one for a repetition.
+    sqlx::query("INSERT INTO midas.directory_connectors (tenant_id, device_id, domain, url, ca_pem, base_dns, revision) VALUES ($1, $2, 'corp.example', $3, $4, ARRAY['OU=Workstations,DC=corp,DC=example'], 500)")
+        .bind(ctx.tenant).bind(ctx.device).bind(format!("ldaps://localhost:{port}")).bind(ca)
+        .execute(&mut *admin).await.unwrap();
+
+    let check = |unit: &str, name: &str| Some(json!({ "unit": unit, "name": name }));
+    let good = "OU=Workstations,DC=corp,DC=example";
+    for (unit, name) in [
+        ("OU=Elsewhere,DC=corp,DC=example", "PC-01"),
+        (good, "a)(cn=*"),
+    ] {
+        assert_eq!(
+            send(ctx.manager, "POST", &path, check(unit, name)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        send(ctx.outsider, "POST", &path, check(good, "PC-01"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    // Nobody answers: the check says so instead of failing itself.
+    let last = async || send(ctx.manager, "GET", &path, None).await.1["last"].clone();
+    let done = send(ctx.manager, "POST", &path, check(good, "PC-01")).await;
+    assert_eq!(done.0, StatusCode::CREATED, "{}", done.1);
+    let away = last().await;
+    assert_eq!(away["ready"], false);
+    assert_eq!(away["items"][0]["code"], "offline", "{away}");
+
+    let mut settings = settings(ctx, echo);
+    settings.domain = midas_agent_core::domain::Host {
+        target: Some(Arc::new(Computer)),
+        account: Some(midas_agent_core::directory::Credentials {
+            user: JOINER.into(),
+            password: JOIN_PASSWORD.to_owned().into(),
+        }),
+    };
+    let agent = start_agent(settings);
+    for attempt in 0.. {
+        let plan = send(ctx.manager, "GET", &path, None).await.1;
+        if plan["target_ready"] == true {
+            assert_eq!(plan["connector_ready"], true);
+            assert_eq!(plan["domain"], "corp.example");
+            break;
+        }
+        assert!(attempt < 200, "the agent did not connect");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let (status, units) = send(ctx.manager, "POST", &format!("{path}/units"), None).await;
+    assert_eq!(status, StatusCode::OK, "{units}");
+    let locked = "OU=Locked,OU=Workstations,DC=corp,DC=example";
+    assert_eq!(units["units"], json!([locked, good]));
+
+    send(ctx.manager, "POST", &path, check(good, "NEW-01")).await;
+    let ready = last().await;
+    assert_eq!(ready["ready"], true, "{ready}");
+    assert_eq!(
+        (&ready["name"], &ready["current_name"], &ready["unit"]),
+        (&json!("NEW-01"), &json!("PC-01"), &json!(good))
+    );
+    let code = |check: &Value, id: &str| {
+        check["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id)
+            .unwrap_or_else(|| panic!("{id} is not in {check}"))["code"]
+            .clone()
+    };
+    assert_eq!(code(&ready, "name"), "rename");
+    assert_eq!(code(&ready, "right"), "granted");
+    send(ctx.manager, "POST", &path, check(locked, "PC-01")).await;
+    let refused = last().await;
+    assert_eq!(refused["ready"], false);
+    assert_eq!(code(&refused, "right"), "missing");
+    agent.cut().await;
+
+    let events: Vec<String> = sqlx::query_scalar("SELECT details->>'result' FROM midas.tenant_audit WHERE tenant_id = $1 AND action = 'domain.check' ORDER BY sequence")
+        .bind(ctx.tenant).fetch_all(&mut *admin).await.unwrap();
+    assert_eq!(events, ["not_ready", "ready", "not_ready"]);
+    sqlx::query("DELETE FROM midas.directory_connectors WHERE tenant_id = $1")
+        .bind(ctx.tenant)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+}

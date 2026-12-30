@@ -3574,6 +3574,12 @@ h1[tabindex="-1"]:focus {
 .tools-path .field {
   flex: 1 1 260px;
 }
+.scripts-list .check-state {
+  justify-self: start;
+}
+.discovery .scripts-editor {
+  margin: 0 18px 14px;
+}
 .tools-path + .table-scroll,
 .tools-path + .notice,
 .tools-path + .muted {

@@ -149,6 +149,8 @@ fn main() -> ExitCode {
                     tools: Some(|| Ok(Arc::new(terminal::Terminals::new(true)))),
                     #[cfg(not(unix))]
                     tools: None,
+                    // Joining a domain is for Windows; this agent may still be the connector.
+                    domain: None,
                     // The agent's account may not restart the system.
                     restarter: None,
                     uptime: Some(uptime),

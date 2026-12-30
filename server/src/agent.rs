@@ -355,7 +355,9 @@ async fn serve(
                 | Body::RestartChallenge(_)
                 | Body::RestartProgress(_)
                 | Body::PatchChallenge(_)
-                | Body::PatchProgress(_)),
+                | Body::PatchProgress(_)
+                | Body::DomainChecked(_)
+                | Body::DomainUnitsFound(_)),
             )) => {
                 if let Some(scripts) = &mut scripts {
                     scripts.receive(message);

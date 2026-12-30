@@ -4,6 +4,7 @@
 pub mod applications;
 pub mod capture;
 pub mod consent;
+pub mod domain;
 pub mod encode;
 pub mod health;
 pub mod indicator;

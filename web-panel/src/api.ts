@@ -1,3 +1,4 @@
+import type { JoinPlan } from "./domain/model";
 import type {
   DeviceMaintenance,
   Level,
@@ -885,6 +886,40 @@ export const api = {
     request<CreatedToken>(`${tenantPath(tenant)}/enrollment-tokens`, {
       method: "POST",
       body: spec,
+      csrf,
+    }),
+  setConnector: (
+    tenant: string,
+    body: {
+      device_id: string;
+      domain: string;
+      url: string;
+      ca_pem: string;
+      base_dns: string[];
+    },
+    csrf: string,
+  ) =>
+    request<unknown>(`${tenantPath(tenant)}/directory-connector`, {
+      method: "PUT",
+      body,
+      csrf,
+    }),
+  joinPlan: (tenant: string, device: string) =>
+    request<JoinPlan | null>(`${devicePath(tenant, device)}/domain-join`),
+  joinUnits: (tenant: string, device: string, csrf: string) =>
+    request<{ units: string[]; truncated: boolean }>(
+      `${devicePath(tenant, device)}/domain-join/units`,
+      { method: "POST", csrf },
+    ),
+  checkJoin: (
+    tenant: string,
+    device: string,
+    body: { unit: string; name: string },
+    csrf: string,
+  ) =>
+    request<void>(`${devicePath(tenant, device)}/domain-join`, {
+      method: "POST",
+      body,
       csrf,
     }),
   connector: (tenant: string) =>

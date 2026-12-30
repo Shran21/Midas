@@ -10,7 +10,7 @@
 
 ### Kijelölés
 
-- A `directory.discover` joggal rendelkező kezelő (friss passkey-belépéssel) a `PUT /api/tenants/{ügyfél}/directory-connector` végponton jelöli ki a connectort. Megadja az eszközt, a tartományt, az `ldaps://` címet, a címtár CA-tanúsítványát és legfeljebb tíz OU-t, mint olvasási határt.
+- A `directory.discover` joggal rendelkező kezelő (friss passkey-belépéssel) a `PUT /api/tenants/{ügyfél}/directory-connector` végponton, illetve a panel Felderítés és regisztráció nézetében jelöli ki a connectort. Megadja az eszközt, a tartományt, az `ldaps://` címet, a címtár CA-tanúsítványát és legfeljebb tíz OU-t, mint olvasási határt.
 - Csak az adott ügyfél aktív, beiratkozott eszköze jelölhető ki; más ügyfél vagy visszavont eszköz nem. Titkosítatlan `ldap://` cím, a tartományon kívüli OU és üres határ nem fogadható el.
 - Minden módosítás új revíziót kap, és auditált (`directory.connector_set`). A `GET` ugyanazon az útvonalon a beállítást és a legutóbbi ellenőrzés eredményét adja, a CA-tanúsítvány nélkül. Más ügyfél kezelője nem látja és nem módosítja.
 
@@ -75,7 +75,7 @@ One designated, enrolled agent per customer reads that customer's Active Directo
 
 ### Designation
 
-- An operator holding `directory.discover` (with a fresh passkey sign-in) designates the connector at `PUT /api/tenants/{tenant}/directory-connector`. The request names the device, domain, `ldaps://` URL, directory CA certificate and up to ten OUs as the read boundary.
+- An operator holding `directory.discover` (with a fresh passkey sign-in) designates the connector at `PUT /api/tenants/{tenant}/directory-connector` or in the panel's Discovery and enrollment view. The request names the device, domain, `ldaps://` URL, directory CA certificate and up to ten OUs as the read boundary.
 - Only an active, enrolled device of that customer qualifies; another customer's device or a revoked device does not. Plain `ldap://`, OUs outside the domain and an empty boundary are refused.
 - Each change gets a new revision and is audited (`directory.connector_set`). `GET` on the same path returns the settings and the latest check, without the CA certificate. Operators of other customers can neither see nor change it.
 

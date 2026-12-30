@@ -15,6 +15,8 @@ import {
   type Site,
   type TenantContext,
 } from "../api";
+import { ConnectorForm } from "../domain/ConnectorForm";
+import { domainCopy } from "../domain/copy";
 import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
 import { errorText } from "../SignIn";
@@ -32,6 +34,7 @@ type Props = {
   fail: (error: unknown) => boolean;
   changes: number;
   onOpen: (device: string, tab: Tab) => void;
+  confirmIdentity: (force?: boolean, margin?: number) => Promise<string>;
 };
 
 /** Enrollment decisions and directory discovery; discovery never installs an agent. */
@@ -488,7 +491,17 @@ function TokenPanel({ tenant, access, t, language, csrf, fail }: Props) {
   );
 }
 
-function Directory({ tenant, t, language, fail, changes, onOpen }: Props) {
+function Directory({
+  tenant,
+  t,
+  language,
+  fail,
+  changes,
+  onOpen,
+  confirmIdentity,
+}: Props) {
+  const c = domainCopy[language];
+  const [setting, setSetting] = useState(false);
   const loadConnector = useCallback(
     () =>
       api.connector(tenant).catch((error: unknown) => {
@@ -537,7 +550,31 @@ function Directory({ tenant, t, language, fail, changes, onOpen }: Props) {
           <h2>{t.discoveredTitle}</h2>
           <span className="count-badge">{list.length}</span>
         </div>
+        {connector.value !== undefined && !setting && (
+          <button
+            type="button"
+            className="button"
+            onClick={() => setSetting(true)}
+          >
+            {connector.value ? `${t.connectorLabel}: ${c.change}` : c.set}
+          </button>
+        )}
       </div>
+      {setting && connector.value !== undefined && (
+        <ConnectorForm
+          tenant={tenant}
+          current={connector.value}
+          t={t}
+          language={language}
+          fail={fail}
+          confirmIdentity={confirmIdentity}
+          onClose={() => setSetting(false)}
+          onSaved={() => {
+            setSetting(false);
+            void connector.reload();
+          }}
+        />
+      )}
       <p className="panel-description">
         {connector.value === null
           ? t.noConnector

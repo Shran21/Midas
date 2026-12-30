@@ -15,6 +15,7 @@ pub mod connector;
 pub mod database;
 pub mod devices;
 pub mod discovery;
+pub mod domain_join;
 pub mod enrollment;
 pub mod health;
 pub mod inventory;

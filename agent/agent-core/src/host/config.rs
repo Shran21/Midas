@@ -50,6 +50,10 @@ impl Paths {
     pub fn directory(&self) -> PathBuf {
         self.root.join("directory.json")
     }
+    /// The account that creates computers in the domain, on the connector only.
+    pub fn domain_join(&self) -> PathBuf {
+        self.root.join("domain-join.json")
+    }
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
     }
@@ -100,6 +104,10 @@ pub struct Config {
     /// administrator of this device turns it on.
     #[serde(default)]
     pub tools: bool,
+    /// Lets operators join this device to the customer's domain. Off unless an administrator of
+    /// this device turns it on.
+    #[serde(default)]
+    pub domain_join: bool,
 }
 
 impl Config {
@@ -210,6 +218,7 @@ mod tests {
             scripts: false,
             terminal: false,
             tools: false,
+            domain_join: false,
             restarts: false,
             updates: false,
             applications: false,

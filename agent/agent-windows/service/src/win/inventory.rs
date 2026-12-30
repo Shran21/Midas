@@ -62,7 +62,7 @@ pub fn domain_joined() -> bool {
 }
 
 /// The computer's DNS domain from its local configuration, lower-cased.
-fn dns_domain() -> Option<String> {
+pub(super) fn dns_domain() -> Option<String> {
     let mut size = 256u32;
     let mut domain = vec![0u16; size as usize];
     // SAFETY: `domain` holds `size` UTF-16 units and both pointers are valid for the call.
@@ -97,6 +97,12 @@ pub fn directory_identity() -> Option<(String, String)> {
 pub fn installation_type() -> Option<String> {
     let key = open(CURRENT_VERSION, KEY_WOW64_64KEY)?;
     string(&key, &[0], "InstallationType")
+}
+
+/// The edition, such as `Professional` or `ServerStandard`; Home is `Core`.
+pub(super) fn edition() -> Option<String> {
+    let key = open(CURRENT_VERSION, KEY_WOW64_64KEY)?;
+    string(&key, &[0], "EditionID")
 }
 
 struct Key(HKEY);

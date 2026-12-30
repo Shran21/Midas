@@ -7,7 +7,8 @@ use ldap3::{
 use midas_protocol::{
     DIRECTORY_CHUNK_BYTES, DirectoryAssignment, DirectoryChunk, DirectoryComputer, DirectoryReport,
     MAX_DIRECTORY_CHUNK, MAX_DIRECTORY_DN, MAX_DIRECTORY_TEXT,
-    directory::{valid_bases, within},
+    directory::{domain_dn, valid_bases, within},
+    domain::{Existing, MAX_UNITS, MAX_UNITS_BYTES, Units, UnitsFound, valid_computer_name},
 };
 use prost::Message;
 use rustls::{
@@ -158,10 +159,11 @@ fn trust(ca_pem: &str) -> Option<Arc<ClientConfig>> {
     Some(Arc::new(config))
 }
 
-async fn scan(
+/// A connection bound with the account, to a directory whose certificate the assignment trusts.
+async fn connect(
     assignment: &DirectoryAssignment,
     credentials: &Credentials,
-) -> Result<Vec<DirectoryComputer>, &'static str> {
+) -> Result<ldap3::Ldap, &'static str> {
     if !assignment.url.to_ascii_lowercase().starts_with("ldaps://") {
         return Err("insecure");
     }
@@ -186,6 +188,14 @@ async fn scan(
         .map_err(|_| "connect")?
         .success()
         .map_err(|_| "bind")?;
+    Ok(ldap)
+}
+
+async fn scan(
+    assignment: &DirectoryAssignment,
+    credentials: &Credentials,
+) -> Result<Vec<DirectoryComputer>, &'static str> {
+    let mut ldap = connect(assignment, credentials).await?;
     let mut computers = Vec::new();
     // Overlapping boundaries must not list a computer twice.
     let mut seen = std::collections::HashSet::new();
@@ -220,4 +230,196 @@ async fn scan(
     }
     let _ = ldap.unbind().await;
     Ok(computers)
+}
+
+/// Which units there are inside the boundary, or what the account may do in one of them. The
+/// directory itself computes the account's effective rights.
+pub async fn units(asked: &Units, account: &Credentials) -> Result<UnitsFound, &'static str> {
+    let assignment = asked.directory.as_ref().ok_or("boundary")?;
+    if asked.unit.is_empty() {
+        let mut ldap = connect(assignment, account).await?;
+        let found = list_units(&mut ldap, assignment).await;
+        let _ = ldap.unbind().await;
+        return found;
+    }
+    let inside = asked.unit.chars().count() <= MAX_DIRECTORY_DN
+        && assignment
+            .base_dns
+            .iter()
+            .any(|base| within(&asked.unit, base));
+    if !inside || !valid_computer_name(&asked.name) {
+        return Err("boundary");
+    }
+    let mut ldap = connect(assignment, account).await?;
+    let found = look(&mut ldap, assignment, &asked.unit, &asked.name).await;
+    let _ = ldap.unbind().await;
+    found
+}
+
+async fn list_units(
+    ldap: &mut ldap3::Ldap,
+    assignment: &DirectoryAssignment,
+) -> Result<UnitsFound, &'static str> {
+    let mut found = UnitsFound::default();
+    let mut bytes = 0;
+    for base in &assignment.base_dns {
+        let adapters: Vec<Box<dyn Adapter<_, _>>> = vec![
+            Box::new(EntriesOnly::new()),
+            Box::new(PagedResults::new(PAGE_SIZE)),
+        ];
+        let filter = "(objectClass=organizationalUnit)";
+        let mut search = ldap
+            .with_timeout(TIMEOUT)
+            .streaming_search_with(adapters, base, Scope::Subtree, filter, vec!["ou"])
+            .await
+            .map_err(|_| "search")?;
+        while let Some(entry) = search.next().await.map_err(|_| "search")? {
+            let dn = SearchEntry::construct(entry).dn;
+            let fits = dn.chars().count() <= MAX_DIRECTORY_DN && within(&dn, base);
+            if !fits || found.units.contains(&dn) {
+                continue;
+            }
+            bytes += dn.len() + 8;
+            if found.units.len() == MAX_UNITS || bytes > MAX_UNITS_BYTES {
+                found.truncated = true;
+                return Ok(found);
+            }
+            found.units.push(dn);
+        }
+        search.finish().await.success().map_err(|_| "search")?;
+    }
+    found.units.sort_by_cached_key(|dn| dn.to_lowercase());
+    Ok(found)
+}
+
+async fn look(
+    ldap: &mut ldap3::Ldap,
+    assignment: &DirectoryAssignment,
+    unit: &str,
+    name: &str,
+) -> Result<UnitsFound, &'static str> {
+    const NO_SUCH_OBJECT: u32 = 32;
+    let filter = "(|(objectClass=organizationalUnit)(objectClass=container))";
+    let result = ldap
+        .with_timeout(TIMEOUT)
+        .search(
+            unit,
+            Scope::Base,
+            filter,
+            vec!["allowedChildClassesEffective"],
+        )
+        .await
+        .map_err(|_| "search")?;
+    if result.1.rc == NO_SUCH_OBJECT {
+        return Ok(UnitsFound::default());
+    }
+    let (entries, _) = result.success().map_err(|_| "search")?;
+    let Some(entry) = entries
+        .into_iter()
+        .map(SearchEntry::construct)
+        .find(|entry| within(&entry.dn, unit) && within(unit, &entry.dn))
+    else {
+        return Ok(UnitsFound::default());
+    };
+    let may_create = entry.attrs.iter().any(|(attribute, classes)| {
+        attribute.eq_ignore_ascii_case("allowedChildClassesEffective")
+            && classes
+                .iter()
+                .any(|class| class.eq_ignore_ascii_case("computer"))
+    });
+    // The name is unique in the whole domain, not only inside the boundary.
+    let domain = domain_dn(&assignment.domain).ok_or("boundary")?;
+    let filter = format!("(&(objectClass=computer)(sAMAccountName={name}$))");
+    let adapters: Vec<Box<dyn Adapter<_, _>>> = vec![Box::new(EntriesOnly::new())];
+    let mut search = ldap
+        .with_timeout(TIMEOUT)
+        .streaming_search_with(adapters, &domain, Scope::Subtree, &filter, vec!["cn"])
+        .await
+        .map_err(|_| "search")?;
+    let mut existing = Existing::None;
+    while let Some(entry) = search.next().await.map_err(|_| "search")? {
+        let dn = SearchEntry::construct(entry).dn;
+        let parent = dn.split_once(',').map_or("", |(_, parent)| parent);
+        existing = if within(parent, unit) && within(unit, parent) {
+            Existing::Here
+        } else {
+            Existing::Elsewhere
+        };
+    }
+    search.finish().await.success().map_err(|_| "search")?;
+    Ok(UnitsFound {
+        found: true,
+        may_create,
+        existing: existing as i32,
+        ..Default::default()
+    })
+}
+
+/// How far this device's clock is ahead of a domain controller's, in seconds. The controller
+/// tells its time to anybody, and nothing but this comparison depends on the answer.
+pub async fn clock_ahead(url: &str) -> Option<i64> {
+    let settings = LdapConnSettings::new().set_conn_timeout(TIMEOUT);
+    let (connection, mut ldap) = LdapConnAsync::with_settings(settings, url).await.ok()?;
+    ldap3::drive!(connection);
+    let (entries, _) = ldap
+        .with_timeout(TIMEOUT)
+        .search("", Scope::Base, "(objectClass=*)", vec!["currentTime"])
+        .await
+        .ok()?
+        .success()
+        .ok()?;
+    let _ = ldap.unbind().await;
+    let entry = SearchEntry::construct(entries.into_iter().next()?);
+    let (_, values) = entry
+        .attrs
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("currentTime"))?;
+    let theirs = generalized_time(values.first()?)?;
+    let ours = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    Some(i64::try_from(ours).ok()? - theirs)
+}
+
+/// Unix seconds of `20261230053000.0Z`.
+fn generalized_time(text: &str) -> Option<i64> {
+    let digits = text.strip_suffix('Z')?.split('.').next()?;
+    if digits.len() != 14 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let part = |from: usize, to: usize| digits[from..to].parse::<i64>().ok();
+    let (year, month, day) = (part(0, 4)?, part(4, 6)?, part(6, 8)?);
+    let (hour, minute, second) = (part(8, 10)?, part(10, 12)?, part(12, 14)?);
+    if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // Days since 1970 with years that begin in March, so the leap day comes last.
+    let (year, month) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year - 1, month + 9)
+    };
+    let days =
+        365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + day - 719_469;
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_controllers_time_is_read() {
+        for (text, seconds) in [
+            ("19700101000000.0Z", 0),
+            ("20000229120000.0Z", 951_825_600),
+            ("20261230053000.0Z", 1_798_608_600),
+        ] {
+            assert_eq!(generalized_time(text), Some(seconds), "{text}");
+        }
+        for text in ["", "2026", "20261330053000.0Z", "20261230053000", "x"] {
+            assert_eq!(generalized_time(text), None, "{text}");
+        }
+    }
 }

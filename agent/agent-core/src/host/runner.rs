@@ -300,6 +300,8 @@ pub struct Probes {
     pub terminal: Option<OpenConsoles>,
     /// The same for files, processes and services.
     pub tools: Option<OpenConsoles>,
+    /// Looks at this device before it joins a domain; used only when the configuration allows it.
+    pub domain: Option<Arc<dyn crate::domain::Target>>,
     /// Restarts this platform; offered only when the configuration turns restarts on.
     pub restarter: Option<Arc<dyn crate::restart::Restarter>>,
     pub uptime: Option<fn() -> Option<u64>>,
@@ -353,13 +355,20 @@ pub async fn serve(
             return;
         }
     };
-    let directory = read_json::<DirectoryAccount>(&paths.directory())
-        .ok()
-        .flatten()
-        .map(|account| Credentials {
-            user: account.user,
-            password: Zeroizing::new(account.password),
-        });
+    let account = |path: std::path::PathBuf| {
+        read_json::<DirectoryAccount>(&path)
+            .ok()
+            .flatten()
+            .map(|account| Credentials {
+                user: account.user,
+                password: Zeroizing::new(account.password),
+            })
+    };
+    let directory = account(paths.directory());
+    let domain = crate::domain::Host {
+        target: probes.domain.clone().filter(|_| config.domain_join),
+        account: account(paths.domain_join()),
+    };
     let buffer = crate::metrics::Buffer::shared(crate::metrics::CAPACITY);
     let sampling = tokio::spawn(crate::metrics::collect(
         buffer.clone(),
@@ -508,6 +517,7 @@ pub async fn serve(
         uptime: probes.uptime,
         sessions: probes.sessions,
         directory,
+        domain,
         metrics: Some(buffer),
         inventory: inventory.as_ref().map(|(shared, _)| shared.clone()),
         health: health.as_ref().map(|(shared, _)| shared.clone()),
@@ -546,6 +556,7 @@ mod tests {
             scripts: None,
             terminal: None,
             tools: None,
+            domain: None,
             restarter: None,
             uptime: None,
             updater: None,

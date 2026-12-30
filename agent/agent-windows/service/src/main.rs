@@ -120,6 +120,7 @@ mod windows {
             scripts: false,
             terminal: false,
             tools: false,
+            domain_join: false,
             restarts: false,
             updates: false,
             applications: false,

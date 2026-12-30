@@ -79,6 +79,7 @@ assert json.loads(config).get('applications') is False, 'the installer leaves ap
 assert json.loads(config).get('packages') is False, 'the installer leaves packages off'
 assert json.loads(config).get('terminal') is False, 'the installer leaves the terminal off'
 assert json.loads(config).get('tools') is False, 'the installer leaves the tools off'
+assert json.loads(config).get('domain_join') is False, 'the installer leaves domain joining off'
 staged = (data / 'enrollment-token').read_text(encoding='ascii').strip()
 assert staged == canary, 'the token is staged in the protected data directory'
 acl = subprocess.run(['icacls', str(data / 'enrollment-token')], capture_output=True, text=True, check=True).stdout

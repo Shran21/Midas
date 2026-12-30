@@ -12,6 +12,7 @@ export type ActionId =
   | "terminal"
   | "files"
   | "system"
+  | "domain"
   | "scripts"
   | "updates"
   | "restart"
@@ -121,6 +122,13 @@ const catalogue: Definition[] = [
     needsAgent: false,
   },
   {
+    id: "domain",
+    permission: "domain.join",
+    scope: "device",
+    // The page says what is missing.
+    needsAgent: false,
+  },
+  {
     id: "revoke",
     permission: "device.enroll",
     scope: "tenant",
@@ -161,6 +169,8 @@ export function deviceActions(device: DeviceSummary, access: Access): Action[] {
     .filter(
       (definition) =>
         !(definition.id === "revoke" && device.enrollment === "revoked") &&
+        // Joining a Linux device is a later, separate design.
+        !(definition.id === "domain" && device.platform !== "windows") &&
         (definition.id !== "support" ||
           device.permissions.includes("device.read")) &&
         (!definition.remote ||

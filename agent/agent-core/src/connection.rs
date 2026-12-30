@@ -48,6 +48,8 @@ pub struct Settings {
     pub stable_after: Duration,
     /// Present only on the agent the tenant designated as its directory connector.
     pub directory: Option<crate::directory::Credentials>,
+    /// What this agent can tell before a device joins a domain.
+    pub domain: crate::domain::Host,
     /// Samples waiting for upload; they stay until the server acknowledges them.
     pub metrics: Option<crate::metrics::Shared>,
     /// Inventory plan waiting for upload, resumed chunk by chunk after reconnecting.
@@ -79,6 +81,7 @@ impl Settings {
             backoff: BackoffPolicy::default(),
             stable_after: Duration::from_secs(60),
             directory: None,
+            domain: crate::domain::Host::default(),
             metrics: None,
             inventory: None,
             health: None,
@@ -175,6 +178,8 @@ async fn session(
                 midas_protocol::patches::PACKAGES_CAPABILITY,
                 midas_protocol::terminal::CAPABILITY,
                 midas_protocol::tools::CAPABILITY,
+                midas_protocol::domain::CHECK_CAPABILITY,
+                midas_protocol::domain::UNITS_CAPABILITY,
             ]
             .contains(&name.as_str())
         })
@@ -201,6 +206,12 @@ async fn session(
     }
     if settings.tools.is_some() {
         capabilities.push(midas_protocol::tools::CAPABILITY.into());
+    }
+    if settings.domain.target.is_some() {
+        capabilities.push(midas_protocol::domain::CHECK_CAPABILITY.into());
+    }
+    if settings.domain.account.is_some() {
+        capabilities.push(midas_protocol::domain::UNITS_CAPABILITY.into());
     }
     let hello = Body::Hello(Hello {
         min_version: settings.supported.min,
@@ -293,6 +304,7 @@ async fn session(
     let mut tick = tokio::time::interval(keepalive);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     tick.tick().await;
+    let mut domain = crate::domain::Asked::new(settings.domain.clone());
     let mut pending: Option<u64> = None;
     let (session_reports, mut session_results) = tokio::sync::mpsc::channel(1);
     let (reports, mut finished) = tokio::sync::mpsc::channel(1);
@@ -348,6 +360,11 @@ async fn session(
                 }
             }
             message = next_terminal(&mut tools) => {
+                if send(&mut socket, message, keepalive).await.is_err() {
+                    return Outcome::Ended { connected };
+                }
+            }
+            message = domain.next() => {
                 if send(&mut socket, message, keepalive).await.is_err() {
                     return Outcome::Ended { connected };
                 }
@@ -495,6 +512,9 @@ async fn session(
                     {
                         return Outcome::Ended { connected };
                     }
+                }
+                Ok(message @ (Body::DomainCheck(_) | Body::DomainUnits(_))) => {
+                    domain.receive(message);
                 }
                 Ok(Body::SessionRequest(request)) => {
                     if let Some(probe) = &settings.sessions

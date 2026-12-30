@@ -100,6 +100,7 @@ names!(Action {
     FileChange => "files.change",
     ProcessEnd => "process.end",
     ServiceChange => "service.change",
+    DomainCheck => "domain.check",
 });
 names!(Outcome {
     Success => "success",

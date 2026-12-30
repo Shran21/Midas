@@ -535,6 +535,7 @@ export function Shell({
         fail={fail}
         changes={changes}
         onOpen={openDevice}
+        confirmIdentity={confirmIdentity}
       />
     );
   } else if (section === "alerts" && tenantId && context.state === "ready") {

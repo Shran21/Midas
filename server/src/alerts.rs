@@ -280,7 +280,10 @@ pub struct AlertView {
     pub runs: String,
 }
 
-fn json<S: serde::Serializer>(text: &str, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+pub(crate) fn json<S: serde::Serializer>(
+    text: &str,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
     serde_json::from_str::<serde_json::Value>(text)
         .map_err(serde::ser::Error::custom)?
         .serialize(serializer)

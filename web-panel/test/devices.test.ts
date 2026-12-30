@@ -242,6 +242,7 @@ test("the palette finds only accessible devices and runnable actions", () => {
     terminal: "Terminal",
     files: "Files",
     system: "Processes",
+    domain: "Domain",
     scripts: "Scripts",
     updates: "Updates",
     revoke: "Revoke device",

@@ -4,6 +4,7 @@ pub mod applications;
 pub mod backoff;
 pub mod connection;
 pub mod directory;
+pub mod domain;
 pub mod enrollment;
 pub mod health;
 pub mod host;

@@ -70,12 +70,20 @@ pub(crate) struct Offers {
     pub patches: bool,
     pub terminal: bool,
     pub tools: bool,
+    pub domain_check: bool,
+    pub domain_units: bool,
 }
 
 impl Offers {
     /// Whether the agent takes any background work.
     pub const fn any(self) -> bool {
-        self.scripts || self.restarts || self.patches || self.terminal || self.tools
+        self.scripts
+            || self.restarts
+            || self.patches
+            || self.terminal
+            || self.tools
+            || self.domain_check
+            || self.domain_units
     }
 
     pub fn from(capabilities: &[String]) -> Self {
@@ -88,6 +96,8 @@ impl Offers {
             patches: has(midas_protocol::patches::CAPABILITY),
             terminal: has(midas_protocol::terminal::CAPABILITY),
             tools: has(midas_protocol::tools::CAPABILITY),
+            domain_check: has(midas_protocol::domain::CHECK_CAPABILITY),
+            domain_units: has(midas_protocol::domain::UNITS_CAPABILITY),
         }
     }
 }
@@ -344,6 +354,8 @@ impl Registration {
             Body::RestartProgress(m) => (&m.run, 0),
             Body::PatchChallenge(m) => (&m.run, 0),
             Body::PatchProgress(m) => (&m.run, 0),
+            Body::DomainChecked(m) => (&m.run, 0),
+            Body::DomainUnitsFound(m) => (&m.run, 0),
             _ => return,
         };
         if *run != current.run {

@@ -23,6 +23,7 @@ export const actionIcons: Record<ActionId, IconName> = {
   terminal: "terminal",
   files: "folder",
   system: "activity",
+  domain: "building",
   scripts: "script",
   updates: "refresh",
   restart: "refresh",
@@ -42,6 +43,7 @@ export function actionLabel(id: ActionId, t: Copy) {
     terminal: t.actionTerminal,
     files: t.actionFiles,
     system: t.actionSystem,
+    domain: t.actionDomain,
     scripts: t.actionScripts,
     updates: t.actionUpdates,
     restart: t.actionRestart,
@@ -224,6 +226,7 @@ export function useDeviceActions({
       case "terminal":
       case "files":
       case "system":
+      case "domain":
       case "scripts":
       case "restart":
       case "updates":
@@ -302,6 +305,7 @@ export type Tab =
   | "terminal"
   | "files"
   | "system"
+  | "domain"
   | "scripts"
   | "restart"
   | "updates";
