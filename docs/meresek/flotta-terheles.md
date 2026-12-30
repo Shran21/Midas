@@ -88,6 +88,7 @@ Ugyanaz a próba ugyanazon a gépen, a 4. fázis végi szerverrel (`a2c7ad7`), 2
 - A 45. percben leállított szerverhez 2,8 másodperc alatt mind az 1000 agent visszatért. A novemberi 8,4 másodperc akkumulátoros üzemben készült, ezért a különbség nem a program gyorsulását mutatja.
 - A szerver a 2–4. fázis funkcióival (ütemező, frissítések, riasztások, megőrzés, agentkiadások) is egy mag kb. 5–7%-át használja. Az eszközlista 16%-kal nagyobb, mert több adatot mutat, és arányosan lassabb.
 - Az ügyfelek adatai most is elkülönültek: mind a 10 ügyfél csak a saját eszközeit látta, és az API csak a két tagügyfélnél válaszolt 200-zal.
+- A mérés után a szerver kapcsolat- és időkorlátokat kapott (MIDAS-083). Egy 12 perces ismétlés ezzel a változattal (`a0227ff`) ugyanazt mutatta: a szerver CPU-ja 5,4% / 7,2%, a memóriája 180 MiB, a visszakapcsolódás 2,8 másodperc.
 
 ## English
 
@@ -175,3 +176,4 @@ The same trial on the same machine with the server of the end of phase 4 (`a2c7a
 - All 1000 agents returned within 2.8 seconds to the server stopped at minute 45. The 8.4 seconds of November were measured on battery, so the difference does not show a faster program.
 - With the functions of phases 2–4 (scheduler, updates, alerts, retention, agent releases) the server still uses about 5–7% of one core. The device list is 16% larger, because it shows more, and proportionally slower.
 - The customers' data stayed separated: each of the 10 customers saw only its own devices, and the API answered 200 only for the two member customers.
+- After the measurement the server got limits on connections and time (MIDAS-083). A 12-minute repetition with that version (`a0227ff`) showed the same: server CPU 5.4% / 7.2%, memory 180 MiB, reconnection within 2.8 seconds.

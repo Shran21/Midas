@@ -191,6 +191,7 @@ kernel32.dll HeapReAlloc
 kernel32.dll HeapSize
 kernel32.dll InitOnceExecuteOnce
 kernel32.dll InitializeCriticalSectionAndSpinCount
+kernel32.dll InitializeCriticalSectionEx
 kernel32.dll InitializeProcThreadAttributeList
 kernel32.dll InitializeSListHead
 kernel32.dll InitializeSRWLock
