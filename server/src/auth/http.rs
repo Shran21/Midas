@@ -430,6 +430,19 @@ pub fn router(state: Arc<WebAuth>) -> Router {
                 .delete(lift_platform_stop),
         )
         .route("/api/platform/backup", get(platform_backup))
+        .route(
+            "/api/platform/agent-releases",
+            get(agent_releases).post(add_agent_release),
+        )
+        .route(
+            "/api/platform/agent-releases/{version}/stage",
+            post(stage_agent_release),
+        )
+        .route(
+            "/api/platform/agent-releases/{version}/{platform}/parts/{part}",
+            axum::routing::put(add_agent_release_part)
+                .layer(DefaultBodyLimit::max(crate::packages::PART)),
+        )
         .route("/api/tenants/{id}/audit/search", post(tenant_audit))
         .route("/api/tenants/{id}/audit/verify", post(verify_tenant_audit))
         .route("/api/platform/audit/search", post(platform_audit))
@@ -2040,6 +2053,63 @@ async fn platform_stop(
             .platform_stop(&state.sessions, &context.token)
             .await?,
     ))
+}
+
+async fn agent_releases(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+) -> Result<Json<crate::agent_updates::Overview>> {
+    Ok(Json(
+        enrollment(&state)?
+            .agent_releases(&state.sessions, &context.token)
+            .await?,
+    ))
+}
+
+#[derive(Serialize)]
+struct AddedRelease {
+    version: String,
+}
+
+async fn add_agent_release(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Json(signed): Json<midas_release::Signed>,
+) -> Result<(StatusCode, Json<AddedRelease>)> {
+    let version = enrollment(&state)?
+        .add_agent_release(&state.sessions, &context.token, &signed)
+        .await?;
+    Ok((StatusCode::CREATED, Json(AddedRelease { version })))
+}
+
+async fn add_agent_release_part(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(part): Path<(String, String, u32)>,
+    body: axum::body::Bytes,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .add_agent_release_part(&state.sessions, &context.token, part, body)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stage {
+    stage: String,
+}
+
+async fn stage_agent_release(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(version): Path<String>,
+    Json(body): Json<Stage>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .stage_agent_release(&state.sessions, &context.token, &version, &body.stage)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Serialize)]

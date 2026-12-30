@@ -322,6 +322,17 @@ impl Registry {
             .any(|entry| entry.identity == identity && entry.slot.available_permits() == 0)
     }
 
+    /// Keeps remote support off the device until the permits are dropped.
+    pub fn hold(&self, identity: AgentIdentity) -> Result<Vec<OwnedSemaphorePermit>> {
+        let entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        entries
+            .values()
+            .filter(|entry| entry.identity == identity)
+            .map(|entry| entry.slot.clone().try_acquire_owned())
+            .collect::<std::result::Result<_, _>>()
+            .map_err(|_| AccessError::Conflict)
+    }
+
     fn acquire(
         &self,
         identity: AgentIdentity,

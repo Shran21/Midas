@@ -42,6 +42,10 @@ pub struct Settings {
     pub supported: VersionRange,
     pub agent_version: String,
     pub platform: String,
+    /// How this agent was installed; empty when it is not known.
+    pub package: String,
+    /// Present when the agent can replace itself with a release of its publisher.
+    pub update: Option<crate::update::Host>,
     pub handshake_timeout: Duration,
     pub backoff: BackoffPolicy,
     /// A session lasting this long resets the backoff.
@@ -77,6 +81,8 @@ impl Settings {
             supported: midas_protocol::SUPPORTED,
             agent_version: env!("CARGO_PKG_VERSION").into(),
             platform: platform.into(),
+            package: String::new(),
+            update: None,
             handshake_timeout: Duration::from_secs(10),
             backoff: BackoffPolicy::default(),
             stable_after: Duration::from_secs(60),
@@ -217,6 +223,9 @@ async fn session(
     if settings.domain.can_provision() {
         capabilities.push(midas_protocol::domain::PROVISION_CAPABILITY.into());
     }
+    if settings.update.is_some() {
+        capabilities.push(midas_protocol::update::CAPABILITY.into());
+    }
     let hello = Body::Hello(Hello {
         min_version: settings.supported.min,
         max_version: settings.supported.max,
@@ -224,6 +233,7 @@ async fn session(
         platform: settings.platform.clone(),
         capabilities,
         uptime_seconds: settings.uptime.and_then(|uptime| uptime()),
+        package: settings.package.clone(),
     });
     let handshake = async {
         send(&mut socket, hello, settings.handshake_timeout).await?;
@@ -311,6 +321,10 @@ async fn session(
     let Ok(mut domain) = crate::domain::Asked::new(settings.domain.clone(), &welcome) else {
         return Outcome::Failed(Reason::Handshake);
     };
+    let mut update = settings.update.clone().map(crate::update::Engine::new);
+    let proof = tokio::time::sleep(crate::update::PROOF);
+    tokio::pin!(proof);
+    let mut proven = update.is_none();
     let mut pending: Option<u64> = None;
     let (session_reports, mut session_results) = tokio::sync::mpsc::channel(1);
     let (reports, mut finished) = tokio::sync::mpsc::channel(1);
@@ -353,6 +367,20 @@ async fn session(
             message = next_patch(&mut patches) => {
                 if send(&mut socket, message, keepalive).await.is_err() {
                     return Outcome::Ended { connected };
+                }
+            }
+            () = &mut proof, if !proven => {
+                proven = true;
+                if let Some(update) = &update {
+                    update.confirm();
+                }
+            }
+            (message, after) = next_update(&mut update) => {
+                if send(&mut socket, message, keepalive).await.is_err() {
+                    return Outcome::Ended { connected };
+                }
+                if let Some(update) = &update {
+                    update.after(after).await;
                 }
             }
             message = next_restart(&mut restarts) => {
@@ -533,6 +561,11 @@ async fn session(
                         return Outcome::Ended { connected };
                     }
                 }
+                Ok(Body::AgentOffer(offer)) => {
+                    if let Some(update) = &mut update {
+                        update.offered(offer);
+                    }
+                }
                 Ok(Body::SessionRequest(request)) => {
                     if let Some(probe) = &settings.sessions
                         && midas_protocol::sessions::identifier(&request.request_id)
@@ -609,6 +642,16 @@ async fn session(
 /// The next message about updates; without an engine this never resolves.
 async fn next_patch(patches: &mut Option<crate::patches::Engine>) -> Body {
     if let Some(engine) = patches
+        && let Some(message) = engine.next().await
+    {
+        return message;
+    }
+    std::future::pending().await
+}
+
+/// The next message about a new agent; without a way to update this never resolves.
+async fn next_update(update: &mut Option<crate::update::Engine>) -> (Body, crate::update::After) {
+    if let Some(engine) = update
         && let Some(message) = engine.next().await
     {
         return message;

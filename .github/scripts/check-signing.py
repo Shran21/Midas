@@ -67,4 +67,6 @@ exported = subprocess.run(["powershell", "-NoProfile", "-Command",
 if exported.returncode == 0 and (work / "key.pfx").exists():
     raise RuntimeError("the signing key could be exported")
 print("the key cannot be exported")
+# Another machine of the trial has to trust it as well.
+shutil.copy(work / "trial.cer", settings.with_suffix(".cer"))
 shutil.rmtree(work)

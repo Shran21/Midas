@@ -11,6 +11,12 @@ import type {
 import type { NewRestart, RestartView } from "./maintenance/restart";
 import type { NewPackage, PackageView } from "./packages/model";
 import type { Approval, DevicePatches, Overview } from "./patches/model";
+import type {
+  Overview as AgentReleases,
+  PolicyValue,
+  Stage as ReleaseStage,
+  Signed,
+} from "./releases/model";
 import type { Transfer } from "./remote/model";
 import type {
   JobView,
@@ -667,6 +673,56 @@ export const api = {
       { method: "POST", body, csrf },
     ),
   backup: () => request<BackupState>("/api/platform/backup"),
+  agentReleases: () => request<AgentReleases>("/api/platform/agent-releases"),
+  addAgentRelease: (body: Signed, csrf: string) =>
+    request<{ version: string }>("/api/platform/agent-releases", {
+      method: "POST",
+      body,
+      csrf,
+    }),
+  addAgentReleasePart: (
+    version: string,
+    platform: string,
+    part: number,
+    body: Blob,
+    csrf: string,
+  ) =>
+    request<void>(
+      `/api/platform/agent-releases/${version}/${platform}/parts/${part}`,
+      { method: "PUT", body, csrf },
+    ),
+  stageAgentRelease: (version: string, stage: ReleaseStage, csrf: string) =>
+    request<void>(`/api/platform/agent-releases/${version}/stage`, {
+      method: "POST",
+      body: { stage },
+      csrf,
+    }),
+  policies: (tenant: string) =>
+    request<{ values: PolicyValue[] }>(`/api/tenants/${tenant}/policies`),
+  setPolicy: (
+    tenant: string,
+    level: PolicyValue["level"],
+    scope: string,
+    key: string,
+    value: number,
+    csrf: string,
+  ) =>
+    request<void>(`/api/tenants/${tenant}/policies/${level}/${scope}/${key}`, {
+      method: "PUT",
+      body: { value },
+      csrf,
+    }),
+  clearPolicy: (
+    tenant: string,
+    level: PolicyValue["level"],
+    scope: string,
+    key: string,
+    csrf: string,
+  ) =>
+    request<void>(`/api/tenants/${tenant}/policies/${level}/${scope}/${key}`, {
+      method: "DELETE",
+      csrf,
+    }),
   emergencyStops: (tenant: string | null) =>
     request<Stops>(
       `${tenant ? `/api/tenants/${tenant}` : "/api/platform"}/emergency-stop`,

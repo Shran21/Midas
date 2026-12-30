@@ -8,7 +8,6 @@ import json
 import os
 import pathlib
 import secrets
-import shutil
 import subprocess
 import sys
 import time
@@ -23,33 +22,11 @@ args = parser.parse_args()
 root = pathlib.Path(__file__).resolve().parents[2]
 work = root / 'target' / 'msi'
 work.mkdir(parents=True, exist_ok=True)
-wix = pathlib.Path(os.environ.get('WIX', r'C:\Program Files (x86)\WiX Toolset v3.14')) / 'bin'
-if not (wix / 'candle.exe').is_file():
-    raise SystemExit(f'WiX Toolset v3 not found at {wix}')
-agent = root / 'target' / 'release' / 'midas-agent.exe'
-tray = root / 'target' / 'release' / 'midas-tray.exe'
-if not agent.is_file() or not tray.is_file():
-    raise SystemExit('build the release agent first (just release)')
-# CI machines have the Visual C++ runtime, a clean Windows does not; the programs must not need it.
-for program in (agent, tray):
-    if any(library in program.read_bytes().lower() for library in (b'vcruntime140', b'msvcp140')):
-        raise SystemExit(f'{program.name} needs the Visual C++ runtime')
-signer = signing.Signer(args.signing) if args.signing else None
-if signer:
-    # Copies, so that the build's own files stay as they were compiled.
-    agent, tray = (pathlib.Path(shutil.copy(program, work)) for program in (agent, tray))
-    signer.sign(agent, tray)
-version = next(line.split('"')[1] for line in (root / 'Cargo.toml').read_text(encoding='utf-8').splitlines()
-               if line.startswith('version = '))
-source = root / 'agent' / 'agent-windows' / 'installer' / 'midas-agent.wxs'
 package = work / 'midas-agent.msi'
-subprocess.run([wix / 'candle.exe', '-nologo', '-arch', 'x64', '-ext', 'WixUtilExtension', f'-dVersion={version}',
-                f'-dAgentPath={agent}', f'-dTrayPath={tray}', '-out', work / 'midas-agent.wixobj', source], check=True)
-subprocess.run([wix / 'light.exe', '-nologo', '-ext', 'WixUtilExtension', '-out', package,
-                work / 'midas-agent.wixobj'], check=True)
-if signer:
-    signer.sign(package)
-print(f'built {package} ({package.stat().st_size // 1024} KiB)')
+build = [sys.executable, root / '.github/scripts/build-agent-msi.py', '--programs', root / 'target/release',
+         '--source', root, '--output', package]
+subprocess.run(build + (['--signing', args.signing] if args.signing else []), check=True)
+signer = signing.Signer(args.signing) if args.signing else None
 if not args.install:
     sys.exit(0)
 if os.environ.get('GITHUB_ACTIONS') != 'true':

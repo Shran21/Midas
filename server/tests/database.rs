@@ -8,6 +8,8 @@ use uuid::Uuid;
 
 #[path = "support/administration.rs"]
 mod administration;
+#[path = "support/agent_updates.rs"]
+mod agent_updates;
 #[path = "support/audit.rs"]
 mod audit;
 #[path = "support/authentication.rs"]
@@ -396,6 +398,7 @@ async fn postgres_isolates_tenants_and_reused_connections() {
     unattended::verify(&authentication_database, &mut admin).await;
     directory::verify(&authentication_database, &mut admin).await;
     enrollment::verify(&authentication_database, &mut admin).await;
+    agent_updates::verify(&authentication_database, &mut admin).await;
     checkpoints::verify(&authentication_database, &mut admin).await;
     let urls = [url.as_str(), &runtime_url, &migrator_url];
     restored::verify(&authentication_database, &mut admin, urls).await;

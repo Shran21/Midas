@@ -230,6 +230,13 @@ async fn serve(
     {
         tracing::error!("device capabilities could not be recorded");
     }
+    if let (Some(identities), Some(identity)) = (&protocol.identities, identity)
+        && let Err(error) = identities
+            .agent_introduced(identity, &hello.agent_version, &hello.package)
+            .await
+    {
+        tracing::error!(?error, "the agent's version could not be recorded");
+    }
     if let (Some(identities), Some(identity), Some(uptime)) =
         (&protocol.identities, identity, hello.uptime_seconds)
     {
@@ -390,6 +397,14 @@ async fn serve(
                 if let Some(scripts) = &mut scripts {
                     scripts.receive_terminal(message);
                 }
+            }
+            Ok(Ok(Body::AgentReport(report))) if offers.update => {
+                if let (Some(identities), Some(identity)) = (&protocol.identities, identity)
+                    && let Err(error) = identities.agent_reported(identity, &report).await
+                {
+                    tracing::error!(?error, "the agent's report could not be recorded");
+                }
+                continue;
             }
             Ok(Ok(Body::PatchReport(report))) if offers.patches => {
                 if let (Some(identities), Some(identity)) = (&protocol.identities, identity)
@@ -676,6 +691,7 @@ fn valid_capability(name: &str) -> bool {
 
 fn valid_range(hello: &Hello) -> Option<VersionRange> {
     (hello.agent_version.len() <= MAX_AGENT_VERSION_BYTES
+        && hello.package.len() <= MAX_PLATFORM_BYTES
         && hello.platform.len() <= MAX_PLATFORM_BYTES
         && hello.capabilities.len() <= MAX_CAPABILITIES
         && hello.capabilities.iter().all(|name| valid_capability(name)))

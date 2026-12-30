@@ -6,6 +6,6 @@ install -d -m 0700 -o midas-agent -g midas-agent /var/lib/midas-agent
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     systemctl enable midas-agent.service >/dev/null
-    systemctl enable --now midas-updates.socket >/dev/null
+    systemctl enable --now midas-updates.socket midas-agent-update.socket >/dev/null
     systemctl try-restart midas-agent.service
 fi

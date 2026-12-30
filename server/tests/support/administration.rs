@@ -46,6 +46,23 @@ impl Client {
     }
 }
 
+/// Sends a part of a file.
+pub async fn put(app: &Router, path: &str, client: &Client, bytes: Vec<u8>) -> StatusCode {
+    let request = Request::builder()
+        .method("PUT")
+        .uri(path)
+        .extension(ConnectInfo(
+            "198.51.100.93:40000".parse::<SocketAddr>().unwrap(),
+        ))
+        .header("origin", ORIGIN)
+        .header("cookie", &client.cookie)
+        .header("x-csrf-token", &client.csrf)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(bytes))
+        .unwrap();
+    app.clone().oneshot(request).await.unwrap().status()
+}
+
 pub async fn call(
     app: &Router,
     method: &str,

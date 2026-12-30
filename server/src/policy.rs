@@ -187,6 +187,20 @@ pub(crate) async fn effective(
     Ok(Some(resolve(&layers)))
 }
 
+/// One effective setting of a device.
+pub(crate) async fn value(
+    tx: &mut PgConnection,
+    tenant: Uuid,
+    device: Uuid,
+    setting: &midas_protocol::policy::Setting,
+) -> std::result::Result<i64, sqlx::Error> {
+    let values = effective(tx, tenant, device).await?.unwrap_or_default();
+    Ok(values
+        .iter()
+        .find(|value| value.key == setting.key)
+        .map_or(setting.default, |value| value.value))
+}
+
 impl Enrollment {
     pub(crate) async fn policy_operator(
         &self,

@@ -19,6 +19,7 @@ import tempfile
 import time
 
 import trial_certificates
+import trial_releases
 import trial_versions
 from download import fetch
 
@@ -57,6 +58,9 @@ def run(*command, check=True, **options):
 def build_packages():
     """The current version, one with a further migration and one whose migration fails."""
     packages = work / "packages"
+    publisher, stranger = (trial_releases.Publisher(work / name) for name in ("publisher", "stranger"))
+    os.environ["MIDAS_RELEASE_KEYS"] = publisher.public
+    run("cargo", "build", "--locked", "-p", "midas-release")
     build = [sys.executable, root / ".github/scripts/build-packages.py", "--output", packages,
              "--target", root / "target/portable"]
     subprocess.run([str(part) for part in build], check=True)
@@ -65,6 +69,12 @@ def build_packages():
         source = trial_versions.make(version, work / f"source-{version}")
         subprocess.run([str(part) for part in build + ["--source", source]], check=True)
         yield version, packages
+    # The agents take their updates from here.
+    tool = root / "target/debug/midas-release"
+    for version in ["0.1.0", *trial_versions.LATER]:
+        agents = [next(packages.glob(f"midas-agent{mark}{version}-1*")) for mark in ("_", "-")]
+        publisher.release(tool, version, agents, packages / f"{version}.release")
+    stranger.release(tool, "0.2.0", agents, packages / "foreign.release")
 
 
 def make_repositories():
@@ -105,7 +115,7 @@ class Machine:
             (work / f"audit-{first}").mkdir()
         run("docker", "run", "-d", "--name", self.name, "--privileged", "--cgroupns=private",
             "-v", f"{work}/backup-{first}:/mnt/backup", "-v", f"{work}/audit-{first}:/srv/midas-audit",
-            "-v", f"{work}/age:/age:ro",
+            "-v", f"{work}/age:/age:ro", "-v", f"{work}/packages:/packages:ro",
             "--tmpfs", "/run", "--tmpfs", "/run/lock", "-e", "container=docker",
             *(f"--add-host={host}:127.0.0.1" for host in NAMES),
             "-v", f"{self.repository}:/repository:ro", "-v", f"{certificates}:/tls:ro", first)
@@ -167,15 +177,44 @@ class Machine:
                 f'[relay]\nhost = "{NAMES[2]}"\naddress = "{address}"\n'
                 '[audit]\nfolder = "/srv/midas-audit"\n[backup]\nfolder = "/mnt/backup"\n')
 
-    def enroll(self, name):
-        """A real agent with a token of its own; returns its device."""
+    def update_agent(self):
+        """The installed agent, as its package leaves it, goes through good and bad releases."""
+        self.shell("export DEBIAN_FRONTEND=noninteractive; "
+                   + ("apt-get install -y --allow-downgrades /packages/midas-agent_0.1.0-1_amd64.deb" if self.family == "apt"
+                      else "rpm -U --oldpackage /packages/midas-agent-0.1.0-1.x86_64.rpm"))
+        config = json.dumps(self.agent_config("updating"))
+        self.shell("cat > /etc/midas-agent/config.json && chgrp midas-agent /etc/midas-agent/config.json "
+                   "&& chmod 640 /etc/midas-agent/config.json", text=config)
+        self.shell("runuser -u midas-agent -- midas-agent enroll", text=self.token() + "\n")
+        self.shell("systemctl restart midas-agent")
+        folder = "/var/lib/midas/packages/agent-releases"
+
+        def store(file, sha256):
+            self.shell(f"install -o midas -g midas -m 600 '/packages/{file.name}' {folder}/{sha256}")
+
+        # The other two devices of this trial have no package and stay out of it.
+        trial_releases.follow(work / "packages", work / "packages/foreign.release", "updating", self.sql, store, self.say)
+        query = ("dpkg-query -W -f '${Version}' midas-agent" if self.family == "apt"
+                 else "rpm -q --qf '%{VERSION}-%{RELEASE}' midas-agent")
+        assert self.shell(query).stdout.startswith("0.1.1"), "another agent is installed"
+        assert self.shell("ls /etc/systemd/system/midas-agent-return.timer", check=False).returncode, "the timer stayed"
+        self.shell("systemctl disable --now midas-agent")
+
+    def agent_config(self, name):
+        return {"server": NAMES[1], "port": 8444, "enrollment_port": 443, "kind": "server", "name": name,
+                "server_ca": pathlib.Path(self.certificates, "ca.pem").read_text(encoding="utf-8")}
+
+    def token(self):
         token = "midas-enroll-" + secrets.token_hex(32)
         digest = hashlib.sha256(b"enrollment-token\0" + token.encode()).hexdigest()
         self.sql("INSERT INTO midas.enrollment_tokens (digest, id, tenant_id, platform, kind, preapproved, expires_at) "
                  f"SELECT '\\x{digest}', gen_random_uuid(), id, 'linux', 'server', true, now() + interval '1 hour' "
                  "FROM midas.tenants")
-        config = {"server": NAMES[1], "port": 8444, "enrollment_port": 443, "kind": "server", "name": name,
-                  "server_ca": pathlib.Path(self.certificates, "ca.pem").read_text(encoding="utf-8")}
+        return token
+
+    def enroll(self, name):
+        """A real agent with a token of its own; returns its device."""
+        token, config = self.token(), self.agent_config(name)
         self.shell(f"install -d -m 700 /srv/{name}/state && cat > /srv/{name}/config.json", text=json.dumps(config))
         self.shell(f"midas-agent enroll --config /srv/{name}/config.json --state /srv/{name}/state", text=token + "\n")
         return self.sql(f"SELECT id FROM midas.devices WHERE name = '{name}'")
@@ -336,6 +375,7 @@ class Machine:
         assert self.shell("sha256sum /etc/midas/agent-ca.pem /etc/midas/secrets/*").stdout == authority
         self.say("upgraded with a migration and a backup")
         self.move(script + self.fingerprint, recovery, server_key, authority)
+        self.update_agent()
 
         self.offer("0.1.2")
         broken = self.shell("export DEBIAN_FRONTEND=noninteractive; " + upgrade, check=False)
@@ -359,6 +399,8 @@ class Machine:
 
     def diagnose(self):
         for command in ["systemctl --failed --no-pager", "ls -la /mnt/backup /mnt/backup/revoked",
+                        "journalctl -b --no-pager -n 60 -u midas-agent -u midas-agent-install -u midas-agent-return",
+                        "ls -la /var/lib/midas-agent-update /usr/local/libexec",
                         "journalctl -b --no-pager -n 120",
                         "ls -la /etc/midas /etc/midas/secrets /etc/eturnal.yml"]:
             result = self.shell(command, check=False)

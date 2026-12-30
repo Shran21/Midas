@@ -108,6 +108,19 @@ pub struct Config {
     /// this device turns it on.
     #[serde(default)]
     pub domain_join: bool,
+    /// Lets the server replace this agent with a newer one of its publisher. On unless an
+    /// administrator of this device turns it off. Only written down when it is off, because an
+    /// earlier agent does not know it.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub agent_updates: bool,
+}
+
+fn on() -> bool {
+    true
+}
+
+fn is_on(value: &bool) -> bool {
+    *value
 }
 
 impl Config {
@@ -219,6 +232,7 @@ mod tests {
             terminal: false,
             tools: false,
             domain_join: false,
+            agent_updates: true,
             restarts: false,
             updates: false,
             applications: false,

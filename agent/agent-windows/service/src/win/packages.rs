@@ -37,7 +37,7 @@ const ANOTHER_INSTALLATION: i32 = 1618;
 pub struct Packages;
 
 /// The name of whoever validly signed the file, or the error of the verification.
-fn signer(file: &Path) -> Result<String, i32> {
+pub(super) fn signer(file: &Path) -> Result<String, i32> {
     let path = wide(&file.to_string_lossy());
     let mut info = WINTRUST_FILE_INFO {
         cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,

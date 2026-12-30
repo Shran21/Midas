@@ -279,7 +279,7 @@ fn product_code(path: &Path) -> Option<String> {
     Some(code.to_uppercase())
 }
 
-fn digest(path: &Path) -> io::Result<Vec<u8>> {
+pub(crate) fn digest(path: &Path) -> io::Result<Vec<u8>> {
     let mut context = Sha256::new();
     let mut file = std::fs::File::open(path)?;
     let mut buffer = vec![0; 1024 * 1024];
@@ -291,7 +291,7 @@ fn digest(path: &Path) -> io::Result<Vec<u8>> {
     }
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> Result<T> {
     tokio::task::spawn_blocking(work)
@@ -641,16 +641,15 @@ impl Enrollment {
             matches!(part, Body::PackageAssignment(part)
                 if part.packages.iter().any(|package| package.sha256 == sha256))
         });
-        if !approved {
-            return Err(AccessError::Denied);
-        }
+        let path = match approved {
+            true => store.file(identity.tenant, sha256),
+            false => self.open_release_file(identity, sha256).await?,
+        };
         let failed = |error: io::Error| {
             tracing::error!(%error, "package file not readable");
             AccessError::Unavailable
         };
-        let mut file = tokio::fs::File::open(store.file(identity.tenant, sha256))
-            .await
-            .map_err(failed)?;
+        let mut file = tokio::fs::File::open(path).await.map_err(failed)?;
         let size = file.metadata().await.map_err(failed)?.len();
         if start >= size {
             return Err(AccessError::InvalidInput);

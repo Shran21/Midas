@@ -73,6 +73,7 @@ pub(crate) struct Offers {
     pub domain_check: bool,
     pub domain_units: bool,
     pub domain_provision: bool,
+    pub update: bool,
 }
 
 impl Offers {
@@ -86,6 +87,7 @@ impl Offers {
             || self.domain_check
             || self.domain_units
             || self.domain_provision
+            || self.update
     }
 
     pub fn from(capabilities: &[String]) -> Self {
@@ -101,6 +103,7 @@ impl Offers {
             domain_check: has(midas_protocol::domain::CHECK_CAPABILITY),
             domain_units: has(midas_protocol::domain::UNITS_CAPABILITY),
             domain_provision: has(midas_protocol::domain::PROVISION_CAPABILITY),
+            update: has(midas_protocol::update::CAPABILITY),
         }
     }
 }

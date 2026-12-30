@@ -287,6 +287,9 @@ pub type OpenConsoles = fn() -> std::io::Result<Arc<dyn crate::terminal::Console
 pub type OpenUpdater =
     fn(std::path::PathBuf, updates: bool, applications: bool) -> Arc<dyn crate::patches::Updater>;
 
+type OpenReplacer =
+    fn(std::path::PathBuf) -> std::io::Result<Option<Arc<dyn crate::update::Backend>>>;
+
 /// What a platform adds to the shared agent logic.
 #[derive(Clone, Default)]
 pub struct Probes {
@@ -312,6 +315,10 @@ pub struct Probes {
     pub updater: Option<OpenUpdater>,
     /// Runs installers of the package library; used only when the configuration turns it on.
     pub installer: Option<Arc<dyn crate::packages::Installer>>,
+    /// How this agent was installed, in the words of a release; empty when unknown.
+    pub package: &'static str,
+    /// Opens the way to replace this agent, unless it was built without a publisher's key.
+    pub replacer: Option<OpenReplacer>,
     pub inventory: Option<crate::inventory::Collector>,
     pub health: Option<crate::health::Checker>,
     /// Health check ids the platform implements; each becomes a `health.<id>` capability.
@@ -517,6 +524,27 @@ pub async fn serve(
                 })
                 .ok()
         });
+    let update = probes
+        .replacer
+        .filter(|_| config.agent_updates)
+        .and_then(|open| match open(paths.root.join("agent-update")) {
+            Ok(backend) => {
+                let server = crate::enrollment::Server {
+                    host: config.server.clone(),
+                    port: config.port,
+                    tls: tls.clone(),
+                    timeout: std::time::Duration::from_secs(60),
+                };
+                backend.map(|backend| crate::update::Host {
+                    backend,
+                    fetch: crate::packages::fetcher(server),
+                })
+            }
+            Err(error) => {
+                tracing::error!(%error, "agent updates disabled: no place to keep them");
+                None
+            }
+        });
     let searching = patches.clone().map(|host| {
         tracing::info!("updates are on");
         tokio::spawn(host.schedule(crate::inventory::staggered(), shutdown.clone()))
@@ -528,6 +556,8 @@ pub async fn serve(
         tools,
         restarts,
         patches,
+        update,
+        package: probes.package.into(),
         uptime: probes.uptime,
         sessions: probes.sessions,
         directory,
@@ -576,6 +606,8 @@ mod tests {
             uptime: None,
             updater: None,
             installer: None,
+            package: "",
+            replacer: None,
             inventory: Some(Arc::new(crate::inventory::Snapshot::new)),
             health: Some(Arc::new(|_: &crate::health::Thresholds| Vec::new())),
             checks: vec![crate::health::SERVICES, crate::health::STORAGE],

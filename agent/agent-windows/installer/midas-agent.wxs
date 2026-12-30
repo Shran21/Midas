@@ -6,7 +6,16 @@
            UpgradeCode="C6C24014-452F-4B41-B57F-CB24C0AE7F71">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"
              Description="MIDAS monitoring and remote support agent" />
-    <MajorUpgrade DowngradeErrorMessage="A newer MIDAS agent is already installed." />
+    <!-- A major upgrade in both directions; the older one only for a return the agent asked for. -->
+    <Property Id="MIDAS_RETURN" Secure="yes" />
+    <Upgrade Id="C6C24014-452F-4B41-B57F-CB24C0AE7F71">
+      <UpgradeVersion Property="OLDERAGENT" Minimum="0.0.0" IncludeMinimum="yes" Maximum="$(var.Version)"
+                      IncludeMaximum="no" MigrateFeatures="yes" />
+      <UpgradeVersion Property="NEWERAGENT" Minimum="$(var.Version)" IncludeMinimum="no" MigrateFeatures="yes" />
+    </Upgrade>
+    <Condition Message="A newer MIDAS agent is already installed.">
+      <![CDATA[Installed OR NOT NEWERAGENT OR MIDAS_RETURN = "1"]]>
+    </Condition>
     <MediaTemplate EmbedCab="yes" />
 
     <Property Id="MIDAS_SERVER" Secure="yes" />
@@ -16,8 +25,14 @@
     <Property Id="MIDAS_KIND" Value="workstation" Secure="yes" />
     <Property Id="MIDAS_TOKEN_FILE" Secure="yes" />
 
+    <!-- An upgrade keeps the configuration it finds. -->
+    <Property Id="CONFIGURED">
+      <DirectorySearch Id="AgentData" Path="[CommonAppDataFolder]MIDAS\agent" Depth="0">
+        <FileSearch Id="AgentConfiguration" Name="config.json" />
+      </DirectorySearch>
+    </Property>
     <Condition Message="Set MIDAS_SERVER and MIDAS_SERVER_CA (a PEM file path).">
-      <![CDATA[Installed OR REMOVE OR (MIDAS_SERVER AND MIDAS_SERVER_CA)]]>
+      <![CDATA[Installed OR REMOVE OR CONFIGURED OR (MIDAS_SERVER AND MIDAS_SERVER_CA)]]>
     </Condition>
     <Condition Message="MIDAS_KIND must be workstation or server.">
       <![CDATA[Installed OR REMOVE OR MIDAS_KIND = "workstation" OR MIDAS_KIND = "server"]]>
@@ -59,9 +74,12 @@
                   Impersonate="no" Return="check" />
 
     <InstallExecuteSequence>
-      <Custom Action="SetConfigureWithToken" Before="ConfigureAgent"><![CDATA[NOT REMOVE AND MIDAS_TOKEN_FILE]]></Custom>
-      <Custom Action="SetConfigure" Before="ConfigureAgent"><![CDATA[NOT REMOVE AND NOT MIDAS_TOKEN_FILE]]></Custom>
-      <Custom Action="ConfigureAgent" After="InstallFiles"><![CDATA[NOT REMOVE]]></Custom>
+      <Custom Action="SetConfigureWithToken" Before="ConfigureAgent"><![CDATA[NOT REMOVE AND MIDAS_SERVER AND MIDAS_TOKEN_FILE]]></Custom>
+      <Custom Action="SetConfigure" Before="ConfigureAgent"><![CDATA[NOT REMOVE AND MIDAS_SERVER AND NOT MIDAS_TOKEN_FILE]]></Custom>
+      <Custom Action="ConfigureAgent" After="InstallFiles"><![CDATA[NOT REMOVE AND MIDAS_SERVER]]></Custom>
+      <FindRelatedProducts Before="LaunchConditions" />
+      <!-- Inside the transaction, so that the old agent returns when the new one cannot be installed. -->
+      <RemoveExistingProducts After="InstallInitialize" />
     </InstallExecuteSequence>
 
     <Feature Id="Main" Level="1">

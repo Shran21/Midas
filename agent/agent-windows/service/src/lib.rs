@@ -49,6 +49,13 @@ pub async fn run_agent(
             restarter: Some(std::sync::Arc::new(win::restart::Windows)),
             uptime: Some(win::restart::uptime),
             installer: Some(std::sync::Arc::new(win::packages::Packages)),
+            package: "windows-x64-msi",
+            replacer: Some(|folder| {
+                let updates = win::update::open(folder)?;
+                Ok(updates.map(|updates| {
+                    updates as std::sync::Arc<dyn midas_agent_core::update::Backend>
+                }))
+            }),
             updater: Some(|root, windows, applications| {
                 std::sync::Arc::new(win::patches::Sources {
                     windows,

@@ -7,10 +7,12 @@
 The first setup carries the previous PostgreSQL and eturnal, so that all parts are upgraded.
 """
 
+import hashlib
 import json
 import os
 import pathlib
 import re
+import secrets
 import shutil
 import ssl
 import subprocess
@@ -20,12 +22,14 @@ import time
 import urllib.request
 
 import trial_certificates
+import trial_releases
 import trial_versions
 
 NAMES = ["midas.example.test", "agents.example.test", "relay.example.test"]
 DATA = pathlib.Path(os.environ["ProgramData"], "MIDAS")
 PROGRAMS = pathlib.Path(os.environ["ProgramFiles"], "MIDAS")
 SETUP = PROGRAMS / "Server/midas-setup.exe"
+OPENSSL = pathlib.Path(os.environ["ProgramFiles"], "Git/usr/bin/openssl.exe")
 OUTSIDE = pathlib.Path(r"C:\midas-audit")
 BACKUPS = pathlib.Path(r"C:\midas-backup")
 work = pathlib.Path(tempfile.mkdtemp(prefix="midas-trial-"))
@@ -51,9 +55,15 @@ def powershell(script):
 def build():
     target = pathlib.Path("target").resolve()
     signing = target / "signing.json"
+    folder.mkdir(parents=True, exist_ok=True)
+    publisher, stranger = (trial_releases.Publisher(work / name, OPENSSL) for name in ("publisher", "stranger"))
+    os.environ["MIDAS_RELEASE_KEYS"] = publisher.public
+    os.environ["MIDAS_RELEASE_SIGNER"] = trial_releases.SIGNER
+    subprocess.run(["cargo", "build", "--locked", "-p", "midas-release"], check=True)
+    tool = target / "debug/midas-release.exe"
     for version, components in [("0.1.0", "previous"), *((later, "current") for later in trial_versions.LATER)]:
         source = pathlib.Path.cwd() if version == "0.1.0" else trial_versions.make(version, work / version)
-        subprocess.run(["cargo", "build", "--release", "--locked", "-p", "midas-server", "--bins",
+        subprocess.run(["cargo", "build", "--release", "--locked", "-p", "midas-server", "-p", "midas-agent-windows", "--bins",
                         "--target-dir", str(target)], cwd=source, check=True)
         if version == "0.1.0":
             subprocess.run([sys.executable, ".github/scripts/check-signing.py", str(signing),
@@ -61,6 +71,12 @@ def build():
         subprocess.run([sys.executable, ".github/scripts/build-windows-setup.py", "--programs", str(target / "release"),
                         "--source", str(source), "--output", str(folder / f"setup-{version}.exe"),
                         "--components", components, "--signing", str(signing)], check=True)
+        agent = folder / f"agent-{version}.msi"
+        subprocess.run([sys.executable, ".github/scripts/build-agent-msi.py", "--programs", str(target / "release"),
+                        "--source", str(source), "--output", str(agent), "--signing", str(signing)], check=True)
+        publisher.release(tool, version, [agent], folder / f"{version}.release")
+    stranger.release(tool, "0.2.0", [agent], folder / "foreign.release")
+    shutil.copy(signing.with_suffix(".cer"), folder)
 
 
 def say(text):
@@ -188,11 +204,33 @@ def back_up():
     return new.pop()
 
 
+def update_agent(authority):
+    """An installed agent goes through good and bad releases, signed by somebody this machine trusts."""
+    run("powershell", "-NoProfile", "-Command", f"Import-Certificate -FilePath '{folder / 'signing.cer'}' "
+        "-CertStoreLocation Cert:\\LocalMachine\\Root | Out-Null")
+    token = "midas-enroll-" + secrets.token_hex(32)
+    digest = hashlib.sha256(b"enrollment-token\0" + token.encode()).hexdigest()
+    sql("INSERT INTO midas.enrollment_tokens (digest, id, tenant_id, platform, kind, preapproved, expires_at) "
+        f"SELECT '\\x{digest}', gen_random_uuid(), id, 'windows', 'server', true, now() + interval '1 hour' FROM midas.tenants")
+    (work / "token").write_text(token, encoding="ascii")
+    installed = run("msiexec", "/i", folder / "agent-0.1.0.msi", "/qn", "/l*v", work / "agent.log", f"MIDAS_SERVER={NAMES[1]}",
+                    f"MIDAS_SERVER_CA={authority}", f"MIDAS_TOKEN_FILE={work / 'token'}", "MIDAS_KIND=server", check=False)
+    assert installed.returncode == 0, read(work / "agent.log")[-6000:]
+    files = DATA / "server/data/packages/agent-releases"
+    name = os.environ["COMPUTERNAME"]
+    trial_releases.follow(folder, folder / "foreign.release", name, sql, lambda file, sha256: shutil.copy(file, files / sha256), say)
+    assert run("schtasks", "/query", "/tn", r"\MIDAS\Agent return", check=False).returncode, "the task stayed"
+    code = powershell("(Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | "
+                      "Where-Object DisplayName -eq 'MIDAS Agent').PSChildName")
+    assert len(code) == 1, code
+    run("msiexec", "/x", code[0], "/qn")
+    sql("DELETE FROM midas.agent_updates; UPDATE midas.devices SET agent_package = NULL")
+
+
 def trial():
     with open(r"C:\Windows\System32\drivers\etc\hosts", "a", encoding="ascii") as hosts:
         hosts.write("\n" + "".join(f"127.0.0.1 {name}\n" for name in NAMES))
-    openssl = pathlib.Path(os.environ["ProgramFiles"], "Git/usr/bin/openssl.exe")
-    tls = trial_certificates.make(work / "tls", NAMES[:2], openssl)
+    tls = trial_certificates.make(work / "tls", NAMES[:2], OPENSSL)
     address = powershell("(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | "
                          "Select-Object -First 1).IPv4Address.IPAddress")[0]
     settings = work / "setup.toml"
@@ -255,6 +293,8 @@ def trial():
     assert len(list((DATA / "server/backups").glob("midas-*.dump"))) == 1
     assert (DATA / "server/agent-ca.pem").read_bytes() == authority
     say("upgraded with PostgreSQL, the relay, a migration and a backup")
+
+    update_agent(tls / "ca.pem")
 
     code = setup("0.1.2", check=False)
     assert code not in (0, 3010), "the broken upgrade was accepted"
@@ -319,6 +359,9 @@ def trial():
 
 
 def diagnose():
+    for file in [DATA / "agent/agent-update/install.log", DATA / "agent/logs/agent.log"]:
+        if file.is_file():
+            print(f"--- {file}\n{read(file)[-9000:]}", flush=True)
     found = services()
     print(json.dumps(found, indent=1), flush=True)
     relay = pathlib.Path(os.environ["ProgramFiles"], "eturnal")

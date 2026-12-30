@@ -69,7 +69,16 @@ pub const OFFLINE_ALERT_MINUTES: Setting = Setting {
     default: 5,
 };
 
-pub const SETTINGS: [Setting; 7] = [
+/// Server-side: 0 for test devices, 1 for the pilot, 2 for the rest. Lower ones get a new agent
+/// earlier.
+pub const AGENT_RING: Setting = Setting {
+    key: "agent.ring",
+    minimum: 0,
+    maximum: 2,
+    default: 2,
+};
+
+pub const SETTINGS: [Setting; 8] = [
     LOW_SPACE_PERCENT,
     CRITICAL_SPACE_PERCENT,
     UPDATE_WARNING_DAYS,
@@ -77,6 +86,7 @@ pub const SETTINGS: [Setting; 7] = [
     SIGNATURE_WARNING_DAYS,
     SIGNATURE_CRITICAL_DAYS,
     OFFLINE_ALERT_MINUTES,
+    AGENT_RING,
 ];
 
 pub fn find(key: &str) -> Option<&'static Setting> {

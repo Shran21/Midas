@@ -339,6 +339,9 @@ pub struct Enrollment {
     pub(crate) turn: std::sync::OnceLock<crate::turn::Relay>,
     /// The package library, when a directory is configured for it.
     pub(crate) packages: std::sync::OnceLock<Arc<crate::packages::Store>>,
+    /// Releases of the agent, when this server was built for their publisher.
+    pub(crate) releases: std::sync::OnceLock<crate::agent_updates::Releases>,
+    pub(crate) update_busy: crate::agent_updates::Busy,
 }
 
 impl Enrollment {
@@ -361,6 +364,8 @@ impl Enrollment {
             webhooks: std::sync::OnceLock::new(),
             turn: std::sync::OnceLock::new(),
             packages: std::sync::OnceLock::new(),
+            releases: std::sync::OnceLock::new(),
+            update_busy: Default::default(),
         }
     }
 

@@ -74,6 +74,7 @@ pub async fn verify(ctx: Context<'_>, admin: &mut PgConnection) {
                 platform: "windows".into(),
                 capabilities: vec![CAPABILITY.into()],
                 uptime_seconds: None,
+                package: String::new(),
             }))
             .into(),
         ))

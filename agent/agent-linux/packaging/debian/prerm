@@ -1,6 +1,6 @@
 #!/bin/sh
 set -e
 if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
-    systemctl disable --now midas-agent.service midas-updates.socket midas-terminal.socket || true
+    systemctl disable --now midas-agent.service midas-updates.socket midas-agent-update.socket midas-terminal.socket || true
 fi
 exit 0

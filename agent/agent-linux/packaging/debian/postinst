@@ -10,7 +10,7 @@ if [ "$1" = "configure" ]; then
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload
         systemctl enable midas-agent.service >/dev/null
-        systemctl enable --now midas-updates.socket >/dev/null
+        systemctl enable --now midas-updates.socket midas-agent-update.socket >/dev/null
         systemctl try-restart midas-agent.service
     fi
 fi

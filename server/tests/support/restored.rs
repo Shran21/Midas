@@ -44,24 +44,24 @@ use super::{
 const RESTORED: &str = "midas_test_restored";
 
 /// What the backup's keys are to the real server: the same on both sides.
-struct World {
+pub(super) struct World {
     agent_ca: String,
     agent_key: String,
-    server_ca: rcgen::Certificate,
+    pub(super) server_ca: rcgen::Certificate,
     leaf: (String, String),
     key: [u8; 32],
 }
 
-struct Running {
-    app: Router,
-    web: Arc<WebAuth>,
-    enrollment: Arc<Enrollment>,
+pub(super) struct Running {
+    pub(super) app: Router,
+    pub(super) web: Arc<WebAuth>,
+    pub(super) enrollment: Arc<Enrollment>,
     server: Server,
-    agents: u16,
+    pub(super) agents: u16,
 }
 
 impl World {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let (agent_ca, _, agent_key) = authority("MIDAS agent CA");
         let (server_ca, issuer, _) = authority("MIDAS restored server CA");
         let key = KeyPair::generate().unwrap();
@@ -78,7 +78,7 @@ impl World {
         }
     }
 
-    async fn serve(&self, database: &Database) -> Running {
+    pub(super) async fn serve(&self, database: &Database) -> Running {
         let resolver = || pem_resolver(self.leaf.0.as_bytes(), self.leaf.1.as_bytes()).unwrap();
         let enrollment = Arc::new(Enrollment::new(
             database,
@@ -134,7 +134,7 @@ impl World {
 }
 
 impl Running {
-    async fn token(&self, manager: &Client, tenant: Uuid) -> String {
+    pub(super) async fn token(&self, manager: &Client, tenant: Uuid) -> String {
         let (status, created, _) = call(
             &self.app,
             "POST",
@@ -148,7 +148,7 @@ impl Running {
         created["token"].as_str().unwrap().to_owned()
     }
 
-    async fn enroll(
+    pub(super) async fn enroll(
         &self,
         token: String,
         identity: &Identity,

@@ -1,0 +1,21 @@
+[Unit]
+Description=MIDAS agent update helper
+Documentation=https://github.com/Shran21/Midas/blob/main/docs/agentfrissites.md
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/bin/midas-agent update-helper
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStopSec=infinity
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictRealtime=yes
+LockPersonality=yes
+NoNewPrivileges=yes

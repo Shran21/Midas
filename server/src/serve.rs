@@ -88,6 +88,17 @@ pub async fn run(
                 }
             }
         });
+        let updating = enrollment.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                if let Err(error) = updating.update_tick().await {
+                    tracing::error!(?error, "agent updates failed");
+                }
+            }
+        });
         let scheduling = enrollment.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(crate::script_jobs::TICK);
@@ -137,6 +148,10 @@ pub async fn run(
                     args.package_max_mib << 20,
                     args.package_total_mib << 20,
                 )?);
+                let publishers = midas_release::publishers();
+                if !publishers.is_empty() {
+                    enrollment.set_releases(publishers, directory)?;
+                }
             }
         }
         let mut auth = WebAuth::new(

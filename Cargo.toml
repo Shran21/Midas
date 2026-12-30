@@ -2,6 +2,7 @@
 members = [
   "server",
   "shared/protocol",
+  "shared/release",
   "shared/remote-auth",
   "agent/agent-core",
   "agent/agent-linux",

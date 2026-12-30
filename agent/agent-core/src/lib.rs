@@ -21,3 +21,4 @@ pub mod script;
 pub mod sessions;
 pub mod terminal;
 pub mod tools;
+pub mod update;

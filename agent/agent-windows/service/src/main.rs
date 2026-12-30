@@ -89,6 +89,9 @@ mod windows {
         /// Entry point used by the service control manager.
         #[command(hide = true)]
         Service,
+        /// Puts the previous agent back when a new one did not prove itself.
+        #[command(hide = true)]
+        UpdateReturn,
         #[command(hide = true)]
         RemoteWorker,
         #[command(hide = true)]
@@ -125,6 +128,7 @@ mod windows {
             updates: false,
             applications: false,
             packages: false,
+            agent_updates: true,
         };
         let token = target
             .token_file
@@ -171,6 +175,11 @@ mod windows {
     pub fn main() -> ExitCode {
         let cli = Cli::parse();
         match cli.command {
+            Command::UpdateReturn => report(
+                midas_agent_windows::win::update::undo()
+                    .map(|()| "done".into())
+                    .map_err(|error| error.to_string()),
+            ),
             Command::RemoteWorker => participant(Participant::Worker),
             Command::RemoteBroker => participant(Participant::Broker),
             Command::RemotePrivilegedWorker => participant(Participant::Privileged),

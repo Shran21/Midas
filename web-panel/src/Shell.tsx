@@ -31,6 +31,8 @@ import { Packages } from "./packages/Packages";
 import { Patches } from "./patches/Patches";
 import { permissionNames } from "./permissions";
 import { type Preferences, remember, stored } from "./preferences";
+import { AgentReleases } from "./releases/AgentReleases";
+import { UpdateRings } from "./releases/UpdateRings";
 import { errorText, PreferenceControls } from "./SignIn";
 import { Remediations } from "./scripts/Remediations";
 import { ScriptJobs } from "./scripts/ScriptJobs";
@@ -378,6 +380,13 @@ export function Shell({
           onChanged={() => setChanges((n) => n + 1)}
         />
         <BackupPanel t={t} language={language} changes={changes} fail={fail} />
+        <AgentReleases
+          t={t}
+          language={language}
+          changes={changes}
+          fail={fail}
+          confirmIdentity={confirmIdentity}
+        />
         <CustomersView
           t={t}
           csrf={signedIn.csrf_token}
@@ -689,6 +698,17 @@ export function Shell({
         {context.value.tenant_wide.includes("policy.manage") && (
           <MaintenanceWindows
             key={`maintenance-${tenantId}`}
+            tenant={tenantId}
+            t={t}
+            language={language}
+            changes={changes}
+            fail={fail}
+            confirmIdentity={confirmIdentity}
+          />
+        )}
+        {context.value.tenant_wide.includes("policy.manage") && (
+          <UpdateRings
+            key={`rings-${tenantId}`}
             tenant={tenantId}
             t={t}
             language={language}

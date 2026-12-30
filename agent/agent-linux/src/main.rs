@@ -6,6 +6,7 @@ mod scripts;
 mod terminal;
 #[cfg(unix)]
 mod tools;
+mod update;
 mod updates;
 
 use std::{path::PathBuf, process::ExitCode, sync::Arc};
@@ -46,6 +47,12 @@ enum Command {
     /// Answers one request for package updates; systemd starts it as root for the agent.
     #[command(hide = true)]
     UpdatesHelper,
+    /// Answers one request to replace the agent; systemd starts it as root for the agent.
+    #[command(hide = true)]
+    UpdateHelper,
+    /// Puts the previous agent back when a new one did not prove itself.
+    #[command(hide = true)]
+    UpdateReturn,
     /// Holds one root terminal; systemd starts it for the agent.
     #[command(hide = true)]
     TerminalHelper,
@@ -78,6 +85,8 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let help: Option<Helper> = match cli.command {
         Command::UpdatesHelper => Some(updates::help),
+        Command::UpdateHelper => Some(update::help),
+        Command::UpdateReturn => Some(update::undo),
         #[cfg(unix)]
         Command::TerminalHelper => Some(terminal::help),
         _ => None,
@@ -99,7 +108,10 @@ fn main() -> ExitCode {
         }
     };
     match cli.command {
-        Command::UpdatesHelper | Command::TerminalHelper => ExitCode::FAILURE,
+        Command::UpdatesHelper
+        | Command::UpdateHelper
+        | Command::UpdateReturn
+        | Command::TerminalHelper => ExitCode::FAILURE,
         Command::Enroll { config, state } => {
             let mut token = String::new();
             if std::io::stdin().read_line(&mut token).is_err() || token.trim().is_empty() {
@@ -156,6 +168,11 @@ fn main() -> ExitCode {
                     restarter: None,
                     uptime: Some(uptime),
                     installer: None,
+                    package: update::package(),
+                    #[cfg(unix)]
+                    replacer: Some(update::open),
+                    #[cfg(not(unix))]
+                    replacer: None,
                     #[cfg(unix)]
                     updater: Some(|_, _, _| Arc::new(updates::client::Helper)),
                     #[cfg(not(unix))]

@@ -27,6 +27,7 @@ undocumented_unsafe_blocks = "warn"
 clap.workspace = true
 midas-agent-core = { path = "../../agent-core", version = "0.1.0", features = ["webrtc"] }
 midas-protocol = { path = "../../../shared/protocol", version = "0.1.0" }
+midas-release = { path = "../../../shared/release", version = "0.1.0" }
 midas-remote-auth = { path = "../../../shared/remote-auth", version = "0.1.0" }
 rustls.workspace = true
 serde.workspace = true

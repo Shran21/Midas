@@ -5,6 +5,7 @@ use serde::Serialize;
 
 pub mod administration;
 pub mod agent;
+pub mod agent_updates;
 pub mod alerts;
 pub mod audit;
 pub mod auth;

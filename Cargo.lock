@@ -2022,6 +2022,7 @@ dependencies = [
  "ldap3_proto",
  "md-5",
  "midas-protocol",
+ "midas-release",
  "midas-remote-auth",
  "prost",
  "rcgen 0.14.10",
@@ -2049,6 +2050,7 @@ dependencies = [
  "clap",
  "midas-agent-core",
  "midas-protocol",
+ "midas-release",
  "midas-remote-auth",
  "rustix",
  "serde",
@@ -2067,6 +2069,7 @@ dependencies = [
  "clap",
  "midas-agent-core",
  "midas-protocol",
+ "midas-release",
  "midas-remote-auth",
  "rustls",
  "serde",
@@ -2110,6 +2113,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "midas-release"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "clap",
+ "hex",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "midas-remote-auth"
 version = "0.1.0"
 dependencies = [
@@ -2142,6 +2157,7 @@ dependencies = [
  "lettre",
  "midas-agent-core",
  "midas-protocol",
+ "midas-release",
  "midas-remote-auth",
  "msi",
  "openssl",

@@ -44,6 +44,8 @@ run(
     "-v", f"{target}:/target", "-v", f"{home}/.cargo:/cargo",
     "-v", f"{home}/.rustup/toolchains/{TOOLCHAIN}:/toolchain:ro",
     "-e", "CARGO_HOME=/cargo", "-e", "PATH=/toolchain/bin:/usr/bin:/bin",
+    # The public keys the agents accept releases from; without them they never replace themselves.
+    "-e", "MIDAS_RELEASE_KEYS=" + os.environ.get("MIDAS_RELEASE_KEYS", ""),
     IMAGE, "sh", "-c", script,
 )
 

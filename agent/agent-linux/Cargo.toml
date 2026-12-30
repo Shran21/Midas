@@ -15,6 +15,7 @@ workspace = true
 clap.workspace = true
 midas-agent-core = { path = "../agent-core", version = "0.1.0" }
 midas-protocol = { path = "../../shared/protocol", version = "0.1.0" }
+midas-release = { path = "../../shared/release", version = "0.1.0" }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["sync", "signal"] }
@@ -40,6 +41,8 @@ maintainer-scripts = "packaging/debian"
 assets = [
   ["target/release/midas-agent-linux", "usr/bin/midas-agent", "755"],
   ["packaging/midas-agent.service", "usr/lib/systemd/system/midas-agent.service", "644"],
+  ["packaging/midas-agent-update.socket", "usr/lib/systemd/system/midas-agent-update.socket", "644"],
+  ["packaging/midas-agent-update@.service", "usr/lib/systemd/system/midas-agent-update@.service", "644"],
   ["packaging/midas-updates.socket", "usr/lib/systemd/system/midas-updates.socket", "644"],
   ["packaging/midas-updates@.service", "usr/lib/systemd/system/midas-updates@.service", "644"],
   ["packaging/midas-terminal.socket", "usr/lib/systemd/system/midas-terminal.socket", "644"],
@@ -52,6 +55,8 @@ name = "midas-agent"
 assets = [
   { source = "target/release/midas-agent-linux", dest = "/usr/bin/midas-agent", mode = "755" },
   { source = "packaging/midas-agent.service", dest = "/usr/lib/systemd/system/midas-agent.service", mode = "644" },
+  { source = "packaging/midas-agent-update.socket", dest = "/usr/lib/systemd/system/midas-agent-update.socket", mode = "644" },
+  { source = "packaging/midas-agent-update@.service", dest = "/usr/lib/systemd/system/midas-agent-update@.service", mode = "644" },
   { source = "packaging/midas-updates.socket", dest = "/usr/lib/systemd/system/midas-updates.socket", mode = "644" },
   { source = "packaging/midas-updates@.service", dest = "/usr/lib/systemd/system/midas-updates@.service", mode = "644" },
   { source = "packaging/midas-terminal.socket", dest = "/usr/lib/systemd/system/midas-terminal.socket", mode = "644" },

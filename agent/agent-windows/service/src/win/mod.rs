@@ -22,6 +22,7 @@ pub mod terminal;
 pub mod tools;
 pub mod transfer;
 pub mod tray;
+pub mod update;
 pub mod user_run;
 
 use std::{ffi::c_void, io, os::windows::io::RawHandle, path::PathBuf, ptr};

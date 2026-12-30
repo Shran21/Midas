@@ -181,6 +181,10 @@ export const auditCopy: Record<Language, AuditText> = {
       "emergency.stop": "Vészleállítás indítása",
       "emergency.lift": "Vészleállítás feloldása",
       "server.restore": "Szerver visszaállítása mentésből",
+      "agent.release_add": "Agentkiadás feltöltése",
+      "agent.release_stage": "Agentkiadás továbbléptetése vagy leállítása",
+      "agent.update_offer": "Agentfrissítés felajánlása",
+      "agent.update_end": "Agentfrissítés vége",
     },
   },
   en: {
@@ -321,6 +325,10 @@ export const auditCopy: Record<Language, AuditText> = {
       "emergency.stop": "Emergency stop started",
       "emergency.lift": "Emergency stop lifted",
       "server.restore": "Server restored from a backup",
+      "agent.release_add": "Agent release uploaded",
+      "agent.release_stage": "Agent release moved on or stopped",
+      "agent.update_offer": "Agent update offered",
+      "agent.update_end": "Agent update ended",
     },
   },
 };

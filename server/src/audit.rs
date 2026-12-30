@@ -110,6 +110,10 @@ names!(Action {
     EmergencyStop => "emergency.stop",
     EmergencyLift => "emergency.lift",
     ServerRestore => "server.restore",
+    ReleaseAdd => "agent.release_add",
+    ReleaseStage => "agent.release_stage",
+    AgentUpdateOffer => "agent.update_offer",
+    AgentUpdateEnd => "agent.update_end",
 });
 names!(Outcome {
     Success => "success",
