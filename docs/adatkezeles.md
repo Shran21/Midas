@@ -45,7 +45,7 @@ Az adminisztrátor szerep minden jogot tartalmaz. A technikus az eszközadatokat
 
 ### A megőrzés beállítása
 
-A két időt az ügyfél minden gépére egyszerre a panel **Adatmegőrzés** kártyáján lehet megadni, `policy.manage` joggal és friss passkey-jel. A módosítás auditbejegyzést kap. A szerver óránként töröl, ügyfelenként és fajtánként legfeljebb 5000 sort, így egy nagy lerövidítés több órára oszlik el. A törlés végleges.
+A két időt az ügyfél minden gépére egyszerre a panel **Adatmegőrzés** kártyáján lehet megadni, `policy.manage` joggal és friss passkey-jel. A módosítás auditbejegyzést kap. A szerver óránként töröl, ügyfelenként és fajtánként legfeljebb 5000 sort, így egy nagy lerövidítés több órára oszlik el. A törlés végleges. Amíg egy riasztás nyitott, az általa indított javítófuttatások megmaradnak, mert a szabály ezekből tudja, hányszor próbálkozott már.
 
 A lejárt kimenetű futás megmarad: látszik, ki és mikor futtatta és mi lett az eredménye, a kimenet helyén pedig az, hogy a szerver törölte.
 
@@ -65,7 +65,7 @@ A távsegítés közvetlenül a két gép között vagy az üzemeltető saját T
 
 ### Ha egy ügyfél távozik
 
-A szerveren, rendszergazdaként:
+A szerveren, rendszergazdaként (Windowson emelt PowerShellben, `sudo` nélkül):
 
 ```bash
 sudo midas-setup customer list
@@ -182,7 +182,7 @@ The administrator role has every permission. Technicians see device data and giv
 
 ### Setting the retention
 
-Both times apply to all devices of a customer and are set on the panel's **Data retention** card, with the `policy.manage` permission and a fresh passkey. The change is audited. The server deletes every hour, at most 5000 rows of each kind for each customer, so a large cut is spread over several hours. Deletion is final.
+Both times apply to all devices of a customer and are set on the panel's **Data retention** card, with the `policy.manage` permission and a fresh passkey. The change is audited. The server deletes every hour, at most 5000 rows of each kind for each customer, so a large cut is spread over several hours. Deletion is final. While an alert is open, the remediation runs it started stay, because the rule counts its attempts from them.
 
 A run whose output has expired stays: it shows who ran it, when and how it ended, and in place of the output that the server deleted it.
 
@@ -202,7 +202,7 @@ Remote support goes directly between the two devices or through the operator's o
 
 ### When a customer leaves
 
-On the server, as an administrator:
+On the server, as an administrator (on Windows in an elevated PowerShell, without `sudo`):
 
 ```bash
 sudo midas-setup customer list

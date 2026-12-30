@@ -83,7 +83,7 @@ impl Layout {
         let settings = self.read_settings()?;
         let rows = self.cluster(&settings).sql(
             "midas",
-            "SELECT t.id || ' ' || (SELECT count(*) FROM midas.devices d WHERE d.tenant_id = t.id) || ' ' || t.name FROM midas.tenants t ORDER BY lower(t.name), t.id;",
+            "SELECT t.id || ' ' || (SELECT count(*) FROM midas.devices d WHERE d.tenant_id = t.id) || ' ' || regexp_replace(t.name, '[[:cntrl:]]', ' ', 'g') FROM midas.tenants t ORDER BY lower(t.name), t.id;",
         )?;
         rows.lines()
             .map(|line| {

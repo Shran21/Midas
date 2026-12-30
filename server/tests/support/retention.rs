@@ -115,14 +115,22 @@ pub async fn verify(database: &Database, admin: &mut PgConnection) {
         // What is still going on has no end that could be long ago.
         run(admin, format!("
 INSERT INTO midas.script_runs (tenant_id, id, device_id, script_id, version, parameters, created_at) VALUES ('{tenant}', gen_random_uuid(), '{tenant}', '{tenant}', 1, '[]', clock_timestamp() - interval '900 days');
-INSERT INTO midas.alerts (tenant_id, id, device_id, kind, severity, summary, opened_at) VALUES ('{tenant}', gen_random_uuid(), '{tenant}', 'cpu.high', 'warning', 'Busy', clock_timestamp() - interval '900 days');
+INSERT INTO midas.alerts (tenant_id, id, device_id, kind, severity, summary, opened_at) VALUES ('{tenant}', '{tenant}', '{tenant}', 'health.cpu', 'warning', 'Busy', clock_timestamp() - interval '900 days');
+INSERT INTO midas.remediations (tenant_id, id, alert_kind, severity, level, scope_id, script_id, version, parameters, operator_id, delay_seconds, max_runs, pause_seconds, hourly, outside_window) VALUES ('{tenant}', '{tenant}', 'health.cpu', 'warning', 'tenant', '{tenant}', '{tenant}', 1, '[]', '{tenant}', 0, 3, 600, 1, true);
+INSERT INTO midas.script_runs (tenant_id, id, device_id, script_id, version, parameters, status, remediation_id, alert_id, due_at, expires_at, finished_at) VALUES ('{tenant}', gen_random_uuid(), '{tenant}', '{tenant}', 1, '[]', 'exited', '{tenant}', '{tenant}', clock_timestamp(), clock_timestamp(), clock_timestamp() - interval '800 days');
+INSERT INTO midas.script_runs (tenant_id, id, device_id, script_id, version, parameters, status, settled, output, finished_at) VALUES ('{tenant}', gen_random_uuid(), '{tenant}', '{tenant}', 1, '[]', 'lost', false, 'part', clock_timestamp() - interval '800 days');
 ")).await;
     }
 
     enrollment.retain().await.unwrap();
     enrollment.retain().await.unwrap();
     for table in KINDS {
-        let open = i64::from(["script_runs", "alerts"].contains(&table));
+        // The waiting run and the one an open alert caused; the open alert itself.
+        let open = match table {
+            "script_runs" => 2,
+            "alerts" => 1,
+            _ => 0,
+        };
         assert_eq!(rows(admin, table, short).await, 2 + open, "{table}");
         assert_eq!(rows(admin, table, usual).await, 3 + open, "{table}");
     }

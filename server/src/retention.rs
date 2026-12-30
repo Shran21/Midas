@@ -11,7 +11,8 @@ const BATCH: i64 = 5_000;
 
 /// Whatever refers to something comes before it.
 const HISTORY: [&str; 17] = [
-    "DELETE FROM midas.script_runs WHERE id IN (SELECT id FROM midas.script_runs WHERE settled AND finished_at < clock_timestamp() - make_interval(days => $1) LIMIT $2)",
+    // While an alert is open, the runs it caused still count towards the limit of its rule.
+    "DELETE FROM midas.script_runs WHERE id IN (SELECT r.id FROM midas.script_runs r WHERE r.finished_at < clock_timestamp() - make_interval(days => $1) AND NOT EXISTS (SELECT 1 FROM midas.alerts a WHERE a.id = r.alert_id AND a.resolved_at IS NULL) LIMIT $2)",
     "DELETE FROM midas.script_job_devices WHERE job_id IN (SELECT j.id FROM midas.script_jobs j WHERE j.next_at IS NULL AND j.created_at < clock_timestamp() - make_interval(days => $1) AND NOT EXISTS (SELECT 1 FROM midas.script_runs r WHERE r.job_id = j.id) LIMIT $2)",
     "DELETE FROM midas.script_jobs WHERE id IN (SELECT j.id FROM midas.script_jobs j WHERE j.next_at IS NULL AND j.created_at < clock_timestamp() - make_interval(days => $1) AND NOT EXISTS (SELECT 1 FROM midas.script_runs r WHERE r.job_id = j.id) AND NOT EXISTS (SELECT 1 FROM midas.script_job_devices d WHERE d.job_id = j.id) LIMIT $2)",
     "DELETE FROM midas.device_restarts WHERE id IN (SELECT id FROM midas.device_restarts WHERE finished_at < clock_timestamp() - make_interval(days => $1) LIMIT $2)",
@@ -40,25 +41,47 @@ impl Enrollment {
                 .fetch_all(&self.pool)
                 .await?;
         let (mut outputs, mut entries) = (0, 0);
+        let mut failed = None;
         for tenant in tenants {
-            let mut tx = self.tenant_tx(tenant).await?;
-            let output_days = days(&mut tx, &RETENTION_OUTPUT_DAYS).await?;
-            let history_days = days(&mut tx, &RETENTION_HISTORY_DAYS).await?;
-            outputs += sqlx::query("UPDATE midas.script_runs SET output = '', errors = '', output_removed = true WHERE id IN (SELECT id FROM midas.script_runs WHERE settled AND NOT output_removed AND (output <> '' OR errors <> '') AND finished_at < clock_timestamp() - make_interval(days => $1) LIMIT $2)")
-                .bind(output_days).bind(BATCH).execute(&mut *tx).await?.rows_affected();
-            for statement in HISTORY {
-                entries += sqlx::query(statement)
-                    .bind(history_days)
-                    .bind(BATCH)
-                    .execute(&mut *tx)
-                    .await?
-                    .rows_affected();
+            // Trouble with one customer must not keep the data of the others.
+            match self.retain_for(tenant).await {
+                Ok((emptied, deleted)) => {
+                    outputs += emptied;
+                    entries += deleted;
+                }
+                Err(error) => {
+                    tracing::error!(%tenant, %error, "expired history could not be deleted");
+                    failed = Some(error);
+                }
             }
-            tx.commit().await?;
         }
         if outputs + entries > 0 {
             tracing::info!(outputs, entries, "expired history deleted");
         }
+        failed.map_or(Ok((outputs, entries)), Err)
+    }
+
+    async fn retain_for(&self, tenant: Uuid) -> Result<(u64, u64), sqlx::Error> {
+        let mut tx = self.tenant_tx(tenant).await?;
+        let output_days = days(&mut tx, &RETENTION_OUTPUT_DAYS).await?;
+        let history_days = days(&mut tx, &RETENTION_HISTORY_DAYS).await?;
+        // An agent may still tell the end of a lost run for 30 days.
+        let outputs = sqlx::query("UPDATE midas.script_runs SET output = '', errors = '', output_removed = true WHERE id IN (SELECT id FROM midas.script_runs WHERE NOT output_removed AND (output <> '' OR errors <> '') AND finished_at < clock_timestamp() - make_interval(days => $1) AND (settled OR finished_at < clock_timestamp() - interval '30 days') LIMIT $2)")
+            .bind(output_days)
+            .bind(BATCH)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        let mut entries = 0;
+        for statement in HISTORY {
+            entries += sqlx::query(statement)
+                .bind(history_days)
+                .bind(BATCH)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+        }
+        tx.commit().await?;
         Ok((outputs, entries))
     }
 }
