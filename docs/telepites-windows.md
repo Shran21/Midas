@@ -8,7 +8,7 @@
 
 A `midas-server-setup.exe` egy gépre teszi fel a MIDAS-szervert, a PostgreSQL 18-at és az eturnal TURN-relét. Támogatott rendszerek: Windows Server 2022 és 2025, x64-en. A beállítás parancsai és a kitöltendő fájl ugyanaz, mint [Linuxon](telepites-linux.md).
 
-> Kiadott telepítő még nincs, és a mostani nem aláírt; a kódaláírás a MIDAS-077 része. Addig a [forrásból](../server/packaging/README.md) építhető.
+> Kiadott telepítő még nincs. Az [aláírás](kodalairas.md) lépései készen állnak, a kiadói tanúsítvány még hiányzik. Addig a [forrásból](../server/packaging/README.md) építhető.
 
 ### Előkészítés
 
@@ -81,7 +81,7 @@ December 30, 2026 · MIDAS-076 · SEC-06
 
 `midas-server-setup.exe` puts the MIDAS server, PostgreSQL 18 and the eturnal TURN relay on one machine. Supported systems: Windows Server 2022 and 2025 on x64. The setup commands and the file to fill in are the same as [on Linux](telepites-linux.md#english).
 
-> There is no released installer yet, and the present one is not signed; code signing is part of MIDAS-077. Until then it can be built [from the source](../server/packaging/README.md#english).
+> There is no released installer yet. The steps for [signing](kodalairas.md#english) are ready, the publisher’s certificate is still missing. Until then it can be built [from the source](../server/packaging/README.md#english).
 
 ### Preparation
 

@@ -18,7 +18,7 @@ A natív OpenSSL első fordítása hosszabb. A Rust-függőségek és fordítás
 
 A `Server installation (Linux)` feladat elkészíti a szerver és az agent csomagjait, aláírt próbatárolóba teszi őket, majd hat Linux-rendszeren végigviszi a [telepítést és a frissítést](telepites-linux.md#mit-igazol-a-ci). A tároló kulcsa eldobható, és a gépek konténerek; a próba fejlesztői gépen nem indul el.
 
-A `Server setup (Windows)` három `setup.exe` fájlt készít: a mostani verziót a PostgreSQL és az eturnal előző kiadásával, egy későbbit új migrációval és egyet hibás migrációval. A `Server installation (windows-2022)` és a `(windows-2025)` ezeket [telepíti, frissíti és eltávolítja](telepites-windows.md#mit-igazol-a-ci).
+A `Server setup (Windows)` három `setup.exe` fájlt készít: a mostani verziót a PostgreSQL és az eturnal előző kiadásával, egy későbbit új migrációval és egyet hibás migrációval. A `Server installation (windows-2022)` és a `(windows-2025)` ezeket [telepíti, frissíti és eltávolítja](telepites-windows.md#mit-igazol-a-ci). Az agent és a szerver telepítői mindkét feladatban eldobható tanúsítvánnyal [aláírva](kodalairas.md#mit-igazol-a-ci) készülnek.
 
 ### Helyi futtatás
 
@@ -54,7 +54,7 @@ Initial native OpenSSL compilation takes longer. Rust dependency artifacts are c
 
 The `Server installation (Linux)` job builds the packages of the server and the agent, puts them into a signed trial repository and goes through [installation and upgrade](telepites-linux.md#what-does-ci-verify) on six Linux systems. The repository key is thrown away and the machines are containers; the trial refuses to start on a development machine.
 
-`Server setup (Windows)` builds three `setup.exe` files: the present version with the previous releases of PostgreSQL and eturnal, a later one with a new migration and one with a failing migration. `Server installation (windows-2022)` and `(windows-2025)` [install, upgrade and remove](telepites-windows.md#what-does-ci-verify) them.
+`Server setup (Windows)` builds three `setup.exe` files: the present version with the previous releases of PostgreSQL and eturnal, a later one with a new migration and one with a failing migration. `Server installation (windows-2022)` and `(windows-2025)` [install, upgrade and remove](telepites-windows.md#what-does-ci-verify) them. The installers of the agent and the server are built [signed](kodalairas.md#what-does-ci-verify) with a throwaway certificate in both jobs.
 
 ### Local execution
 

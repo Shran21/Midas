@@ -17,7 +17,7 @@ python .github/scripts/build-repository.py --packages target/packages --output t
 
 A programok Rocky Linux 9 konténerben fordulnak, így legfeljebb a 2.34-es glibc kell hozzájuk. A `build-repository.py` a hívó GnuPG-kulcsával írja alá az apt- és a dnf-tárolót; a titkos kulcs nem hagyja el a GnuPG-t. A korábbi verziók csomagjai maradjanak a mappában, mert a visszalépéshez kellenek.
 
-A Windows-telepítő ([leírás](../../docs/telepites-windows.md)) forrása a `windows/` mappában van. Windowson, a Visual Studio 2022-vel és a WiX Toolset v3-mal készül; a build semmit sem telepít:
+A Windows-telepítő ([leírás](../../docs/telepites-windows.md)) forrása a `windows/` mappában van. Windowson, a Visual Studio 2022-vel és a WiX Toolset v3-mal készül; a build semmit sem telepít. A `--signing` kapcsolóval [aláírva](../../docs/kodalairas.md) készül:
 
 ```powershell
 pnpm build
@@ -31,4 +31,4 @@ This folder has the material of the MIDAS server's Linux packages: the systemd u
 
 Packages and repository are made from the repository root, on Linux with Docker, with the commands above. The programs are compiled in a Rocky Linux 9 container, so they need glibc 2.34 at most. `build-repository.py` signs the apt and dnf repositories with a key from the caller's GnuPG; the private key never leaves GnuPG. Keep the packages of earlier versions in the folder, because going back needs them.
 
-The source of the Windows installer ([description](../../docs/telepites-windows.md#english)) is in `windows/`. It is built on Windows with Visual Studio 2022 and WiX Toolset v3, with the commands above; building installs nothing.
+The source of the Windows installer ([description](../../docs/telepites-windows.md#english)) is in `windows/`. It is built on Windows with Visual Studio 2022 and WiX Toolset v3, with the commands above; building installs nothing. With `--signing` it is built [signed](../../docs/kodalairas.md#english).

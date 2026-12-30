@@ -47,13 +47,17 @@ def powershell(script):
 
 def build():
     target = pathlib.Path("target").resolve()
+    signing = target / "signing.json"
     for version, components in [("0.1.0", "previous"), *((later, "current") for later in trial_versions.LATER)]:
         source = pathlib.Path.cwd() if version == "0.1.0" else trial_versions.make(version, work / version)
         subprocess.run(["cargo", "build", "--release", "--locked", "-p", "midas-server", "--bins",
                         "--target-dir", str(target)], cwd=source, check=True)
+        if version == "0.1.0":
+            subprocess.run([sys.executable, ".github/scripts/check-signing.py", str(signing),
+                            str(target / "release/midas-setup.exe")], check=True)
         subprocess.run([sys.executable, ".github/scripts/build-windows-setup.py", "--programs", str(target / "release"),
                         "--source", str(source), "--output", str(folder / f"setup-{version}.exe"),
-                        "--components", components], check=True)
+                        "--components", components, "--signing", str(signing)], check=True)
 
 
 def say(text):
@@ -141,6 +145,19 @@ def guarded():
             assert file.name == "server.env" or not others, (file, entries)
 
 
+def signed():
+    """Everything of ours carries the signature; here nobody trusts it, but it is there and whole."""
+    ours = [*folder.glob("setup-*.exe"), *(PROGRAMS / "Server").glob("*.exe"),
+            *pathlib.Path(os.environ["ProgramData"], "Package Cache").glob("*/setup-*.exe"),
+            *pathlib.Path(os.environ["ProgramData"], "Package Cache").glob("*/midas-server.msi")]
+    assert len(ours) >= 7, ours
+    for file in ours:
+        about = powershell(f"Get-AuthenticodeSignature -LiteralPath '{file}' | ForEach-Object {{ \"$($_.Status)|"
+                           "$($_.SignerCertificate.Subject)|$([bool]$_.TimeStamperCertificate)\" }")[0]
+        assert about == "UnknownError|CN=MIDAS signing trial|True", (file, about)
+    say(f"{len(ours)} of our files are signed and stamped")
+
+
 def trial():
     with open(r"C:\Windows\System32\drivers\etc\hosts", "a", encoding="ascii") as hosts:
         hosts.write("\n" + "".join(f"127.0.0.1 {name}\n" for name in NAMES))
@@ -160,6 +177,7 @@ def trial():
     install = [SETUP, "install", "--config", settings]
     setup("0.1.0")
     say("setup.exe finished")
+    signed()
     found = services()
     assert {name: entry["State"] for name, entry in found.items()} == {"MidasServer": "Stopped", "MidasPostgres": "Stopped"}, found
     OUTSIDE.mkdir()

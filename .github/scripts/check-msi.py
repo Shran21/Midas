@@ -8,12 +8,16 @@ import json
 import os
 import pathlib
 import secrets
+import shutil
 import subprocess
 import sys
 import time
 
+import signing
+
 parser = argparse.ArgumentParser()
 parser.add_argument('--install', action='store_true', help='install, inspect and remove the package (CI runner only)')
+parser.add_argument('--signing', type=pathlib.Path, help='settings of signing.py; without them nothing is signed')
 args = parser.parse_args()
 
 root = pathlib.Path(__file__).resolve().parents[2]
@@ -30,6 +34,11 @@ if not agent.is_file() or not tray.is_file():
 for program in (agent, tray):
     if any(library in program.read_bytes().lower() for library in (b'vcruntime140', b'msvcp140')):
         raise SystemExit(f'{program.name} needs the Visual C++ runtime')
+signer = signing.Signer(args.signing) if args.signing else None
+if signer:
+    # Copies, so that the build's own files stay as they were compiled.
+    agent, tray = (pathlib.Path(shutil.copy(program, work)) for program in (agent, tray))
+    signer.sign(agent, tray)
 version = next(line.split('"')[1] for line in (root / 'Cargo.toml').read_text(encoding='utf-8').splitlines()
                if line.startswith('version = '))
 source = root / 'agent' / 'agent-windows' / 'installer' / 'midas-agent.wxs'
@@ -38,6 +47,8 @@ subprocess.run([wix / 'candle.exe', '-nologo', '-arch', 'x64', '-ext', 'WixUtilE
                 f'-dAgentPath={agent}', f'-dTrayPath={tray}', '-out', work / 'midas-agent.wixobj', source], check=True)
 subprocess.run([wix / 'light.exe', '-nologo', '-ext', 'WixUtilExtension', '-out', package,
                 work / 'midas-agent.wixobj'], check=True)
+if signer:
+    signer.sign(package)
 print(f'built {package} ({package.stat().st_size // 1024} KiB)')
 if not args.install:
     sys.exit(0)
@@ -104,6 +115,8 @@ startup = subprocess.run(['reg', 'query', run_key, '/v', 'MIDAS Agent'], capture
 assert startup.returncode == 0 and 'midas-tray.exe' in startup.stdout, startup.stdout
 installed = pathlib.Path(os.environ['ProgramFiles']) / 'MIDAS' / 'Agent'
 assert (installed / 'midas-tray.exe').is_file() and (installed / 'midas-agent.exe').is_file()
+if signer:
+    signing.verify(signer.publisher, installed / 'midas-tray.exe', installed / 'midas-agent.exe')
 for role in ('remote-worker', 'remote-broker', 'remote-privileged-worker', 'remote-consent'):
     result = subprocess.run([installed / 'midas-agent.exe', role], capture_output=True, timeout=10)
     # 0x22: identity refused; 0x23: no service-provided startup locator. Neither touches a pipe.

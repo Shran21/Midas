@@ -85,7 +85,10 @@ jobs:
         run: .github/scripts/check-broker-access.ps1
       - name: Agent installer (Windows)
         if: runner.os == 'Windows'
-        run: python .github/scripts/check-msi.py --install
+        run: |
+          python .github/scripts/check-signing.py target/signing.json target/release/midas-tray.exe
+          python .github/scripts/check-msi.py --install --signing target/signing.json
+        shell: bash
       - name: Service hardening (Linux)
         if: runner.os == 'Linux'
         run: python .github/scripts/check-linux-unit.py
