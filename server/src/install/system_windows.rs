@@ -339,7 +339,13 @@ pub fn configure_relay(configuration: &str) -> Result<()> {
     files::write(
         &path,
         configuration
-            .replace("log_dir: stdout", "log_dir: log")
+            .replace(
+                "log_dir: stdout",
+                &format!(
+                    "log_dir: \"{}\"",
+                    home.join("log").to_string_lossy().replace('\\', "/")
+                ),
+            )
             .as_bytes(),
         Access::Relay,
     )?;
@@ -352,8 +358,9 @@ pub fn allow_folder(_: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-/// Erlang keeps a cookie in the home folder of its account and starts a helper that looks up
-/// nodes. The account gets a folder of its own, and the helper stays on this machine.
+/// Whoever knows its cookie can run commands inside an Erlang program, and the relay's installer
+/// gives everybody the same one. It is replaced with a random one in a folder of the account's
+/// own; the helper that looks up nodes stays on this machine.
 fn set_up_erlang(home: &Path, service: &str, account: &str) -> Result<()> {
     let programs = std::fs::read_dir(home)
         .map_err(|error| format!("{}: {error}", home.display()))?
@@ -367,6 +374,16 @@ fn set_up_erlang(home: &Path, service: &str, account: &str) -> Result<()> {
     let data = vendor_data().join("relay");
     std::fs::create_dir_all(&data).map_err(|error| format!("{}: {error}", data.display()))?;
     allow(&data, true, &[format!("{account}:(OI)(CI)M")])?;
+    files::write(
+        &data.join(".erlang.cookie"),
+        hex::encode(super::random::<32>()?).as_bytes(),
+        Access::Relay,
+    )?;
+    allow(
+        &data.join(".erlang.cookie"),
+        false,
+        &[format!("{account}:(R)")],
+    )?;
     let path = data.to_string_lossy();
     let (drive, rest) = path.split_at(path.find('\\').unwrap_or_default());
     // The installer's first start left the helper running with the rights of the system.
@@ -388,6 +405,12 @@ fn set_up_erlang(home: &Path, service: &str, account: &str) -> Result<()> {
             &format!("USERPROFILE={path}"),
             "-env",
             "ERL_EPMD_ADDRESS=127.0.0.1",
+            // Without -setcookie the one in the home folder counts.
+            "-args",
+            &format!(
+                "-kernel inet_dist_use_interface {{127,0,0,1}} ++ -rootdir \"{}\"",
+                home.display()
+            ),
         ],
         None,
     )

@@ -131,11 +131,11 @@ def guarded():
     allowed = {"NT AUTHORITY\\SYSTEM", "BUILTIN\\Administrators"}
     files = [DATA / "server/server.env", *(DATA / "server/secrets").iterdir(), *(DATA / "server/backups").iterdir()]
     for file in [*files, DATA / "postgres/18", DATA / "postgres/18/postgresql.conf",
-                 pathlib.Path(os.environ["ProgramFiles"], "eturnal/etc/eturnal.yml")]:
+                 pathlib.Path(os.environ["ProgramFiles"], "eturnal/etc/eturnal.yml"), DATA / "relay/.erlang.cookie"]:
         entries = powershell(f"(Get-Acl '{file}').Access | ForEach-Object {{ $_.IdentityReference.Value }}")
         others = {name for name in entries if name not in allowed}
         service = {"postgres": "MidasPostgres", "eturnal": "ErlSrv|eturnal"}.get(
-            "postgres" if DATA / "postgres" in file.parents else "eturnal" if file.name == "eturnal.yml" else "", "MidasServer")
+            "postgres" if DATA / "postgres" in file.parents else "eturnal" if file.name in ("eturnal.yml", ".erlang.cookie") else "", "MidasServer")
         assert all(re.search(service, name) and name.startswith("NT SERVICE\\") for name in others), (file, entries)
         if file.name in ("postgres.password", "database.password", "migrate.password", "server.env") or file.suffix == ".dump":
             assert file.name == "server.env" or not others, (file, entries)
@@ -172,6 +172,9 @@ def trial():
     assert links[0] != links[1]
     healthy("0.1.0", "18.6", "1.12.2")
     guarded()
+    commands = powershell("Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'erl' } | "
+                          "ForEach-Object { \"$($_.CommandLine)\" }")
+    assert commands and not any("setcookie" in command for command in commands), commands
     rules = run("netsh", "advfirewall", "firewall", "show", "rule", "name=MIDAS web panel").stdout
     assert "443" in rules, rules
     sql("INSERT INTO midas.tenants (id, name) VALUES (gen_random_uuid(), 'Trial')")
