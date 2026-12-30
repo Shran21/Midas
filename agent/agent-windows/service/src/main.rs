@@ -120,6 +120,7 @@ mod windows {
             scripts: false,
             restarts: false,
             updates: false,
+            applications: false,
         };
         let token = target
             .token_file

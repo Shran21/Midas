@@ -1,18 +1,35 @@
-# Windows-frissítések / Windows updates
+# Windows- és alkalmazásfrissítések / Windows and application updates
 
 [English](#english)
 
 ## Magyar
 
-2026. december 30. · MIDAS-064 · SERVER-01, SERVER-04
+2026. december 30. · MIDAS-064, MIDAS-065 · SERVER-01, SERVER-04
 
-Az agent jelenti, milyen Windows-frissítések hiányoznak a gépről. A kezelő jóváhagyja őket, a gép pedig a karbantartási ablakában telepíti. A telepítés akkor számít késznek, ha egy későbbi keresés már nem találja hiányzónak a frissítést.
+Az agent jelenti, milyen Windows- és alkalmazásfrissítések hiányoznak a gépről. A kezelő jóváhagyja őket, a gép pedig a karbantartási ablakában telepíti. A telepítés akkor számít késznek, ha egy későbbi keresés már nem találja hiányzónak a frissítést.
 
 ### Bekapcsolás
 
-A frissítéskezelés alapból ki van kapcsolva. A gép rendszergazdája az agent `config.json` fájljában az `updates` értékét `true`-ra állítja, majd újraindítja a szolgáltatást.
+A frissítéskezelés alapból ki van kapcsolva. A gép rendszergazdája az agent `config.json` fájljában az `updates` értékét (Windows), illetve az `applications` értékét (alkalmazások) `true`-ra állítja, majd újraindítja a szolgáltatást.
 
 Az agent a Windows Update saját felületét és a gépen beállított forrást használja, WSUS esetén azt. A Windows automatikus frissítését nem kapcsolja ki: ha az be van állítva, a jóváhagyástól függetlenül is telepíthet. Illesztőprogramokat az agent nem kezel. Linuxon a frissítéskezelés a MIDAS-066 része.
+
+### Alkalmazások
+
+Az alkalmazásokat az agent a WinGet `winget` forrásából frissíti, a Microsoft `Microsoft.WinGet.Client` moduljával. A környezetet az dönti el, kié a telepítés:
+
+| Alkalmazás | Környezet | Feltétel a gépen |
+| --- | --- | --- |
+| Gépszintű | a szolgáltatás fiókja | PowerShell 7 és a minden felhasználónak telepített modul |
+| A felhasználóé | a bejelentkezett felhasználó munkamenete, az ő szokásos jogaival | a modul a felhasználó számára is elérhető, valaki be van jelentkezve |
+
+- A [WinGet parancssora rendszerfiókból nem támogatott](https://learn.microsoft.com/en-us/windows/package-manager/winget/troubleshooting), ezért nem azt használjuk. A modul rendszerfiókból csak PowerShell 7-ben fut.
+- Az eszközoldal és az összesítő kiírja, ha a WinGet nem érhető el, és az okát: nincs PowerShell 7, modul vagy WinGet, a Windows-kiadás nem támogatott, vagy csoportházirend tiltja. A hiányzó részt az agent nem telepíti. Ezeken a gépeken az alkalmazás így nem frissíthető; a jóváhagyott MSI- és EXE-csomagok a MIDAS-067 részei.
+- Ha a gépszintű lista nem olvasható, a felhasználó alkalmazásai sem jelennek meg, mert nem különböztethetők meg biztosan a gépszintűektől.
+- A jóváhagyás a csomagot, a célverziót és a környezetet együtt rögzíti. Újabb verzió új jóváhagyást kér.
+- A csomag feltételeit az agent nem fogadja el. A WinGet forrásának feltételeit a modul felügyelet nélküli futásnál magától elfogadja; az `applications` bekapcsolása ehhez való hozzájárulás.
+- Bejelentkezett felhasználó nélkül a felhasználói alkalmazás frissítése egy óra múlva újra próbálkozik. Több bejelentkezett felhasználó közül az első aktív munkamenet számít.
+- Ismeretlen telepített verziójú alkalmazás nem jelenik meg, mert a frissítése nem ellenőrizhető.
 
 ### Keresés
 
@@ -55,19 +72,36 @@ Auditesemények: `patches.approve`, `patches.withdraw`, `patches.install`, `patc
 
 ### Ellenőrzés
 
-Az adatbázisos teszt valódi agentkapcsolaton, helyettesített Windows Update-tel vizsgálja a próbacsoportra szűkített jóváhagyást, a telepítést, az újraindítást, az utólagos igazolást, a hamisan sikeresnek jelentett telepítést, a jogvesztést és a megszakadt kapcsolatot. Valódi frissítést egyik teszt sem keres és nem telepít. A tesztgépes próba a [végső ellenőrzés](vegso-ellenorzes.md) része.
+Az adatbázisos teszt valódi agentkapcsolaton, helyettesített Windows Update-tel vizsgálja a próbacsoportra szűkített jóváhagyást, a telepítést, az újraindítást, az utólagos igazolást, a hamisan sikeresnek jelentett telepítést, a jogvesztést és a megszakadt kapcsolatot. Valódi frissítést egyik teszt sem keres és nem telepít. A WinGet-szkripteket a tesztek valódi PowerShellben, helyettesített modullal futtatják. A tesztgépes próba a [végső ellenőrzés](vegso-ellenorzes.md) része.
 
 ## English
 
-December 30, 2026 · MIDAS-064 · SERVER-01, SERVER-04
+December 30, 2026 · MIDAS-064, MIDAS-065 · SERVER-01, SERVER-04
 
-The agent reports which Windows updates a device is missing. An operator approves them, and the device installs them in its maintenance window. An installation counts as done when a later search no longer finds the update missing.
+The agent reports which Windows and application updates a device is missing. An operator approves them, and the device installs them in its maintenance window. An installation counts as done when a later search no longer finds the update missing.
 
 ### Turning it on
 
-Update management is off by default. An administrator of the device sets `updates` to `true` in the agent's `config.json` and restarts the service.
+Update management is off by default. An administrator of the device sets `updates` (Windows) or `applications` (applications) to `true` in the agent's `config.json` and restarts the service.
 
 The agent uses Windows Update's own interface and the source configured on the device, WSUS included. It does not turn off Windows' automatic updates: where those are configured, they may install regardless of approvals. The agent does not handle drivers. Updates on Linux belong to MIDAS-066.
+
+### Applications
+
+The agent updates applications from WinGet's `winget` source, through Microsoft's `Microsoft.WinGet.Client` module. The context follows whose installation it is:
+
+| Application | Context | Needed on the device |
+| --- | --- | --- |
+| Machine-wide | the service's account | PowerShell 7 and the module installed for all users |
+| The user's | the signed-in user's session, with their ordinary rights | the module available to the user as well, and somebody signed in |
+
+- [The WinGet command line is not supported in system context](https://learn.microsoft.com/en-us/windows/package-manager/winget/troubleshooting), so it is not used. With the system account the module runs only in PowerShell 7.
+- The device page and the overview say when WinGet is not available, and why: no PowerShell 7, module or WinGet, an unsupported edition of Windows, or a group policy. The agent does not install the missing part. Applications on these devices cannot be updated this way; approved MSI and EXE packages belong to MIDAS-067.
+- When the machine-wide list cannot be read, the user's applications are not shown either, because the two cannot be told apart reliably.
+- An approval fixes the package, the target version and the context together. A newer version needs a new approval.
+- The agent does not accept a package's terms. In an unattended run the module accepts the terms of WinGet's source by itself; turning on `applications` is the consent to that.
+- Without a signed-in user, the update of a user's application is tried again in an hour. With several users signed in, the first active session counts.
+- An application whose installed version is unknown is not shown, because its update could not be checked.
 
 ### Searching
 
@@ -110,4 +144,4 @@ Audit events: `patches.approve`, `patches.withdraw`, `patches.install`, `patches
 
 ### Verification
 
-The database test uses a real agent connection with a stand-in for Windows Update. It covers an approval limited to a trial group, the installation, the restart, the later confirmation, an installation falsely reported as successful, a lost right and a broken connection. No test searches for or installs a real update. The trial on test computers is part of the [final verification](vegso-ellenorzes.md#english).
+The database test uses a real agent connection with a stand-in for Windows Update. It covers an approval limited to a trial group, the installation, the restart, the later confirmation, an installation falsely reported as successful, a lost right and a broken connection. No test searches for or installs a real update; the WinGet scripts run in real PowerShell with a stand-in for the module. The trial on test computers is part of the [final verification](vegso-ellenorzes.md#english).

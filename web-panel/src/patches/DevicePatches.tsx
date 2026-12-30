@@ -88,17 +88,33 @@ export function DevicePatches({
         </p>
       ) : null}
       {!view && !live.error && <p className="loading-line">{t.loading}</p>}
-      {view && offered && (
-        <p className="muted">
-          {view.searched_at === null
-            ? c.notSearched
-            : c.searched(moment(view.searched_at, language) ?? "")}
-        </p>
+      {view && offered && view.sources.length === 0 && (
+        <p className="muted">{c.notSearched}</p>
       )}
-      {view && view.error !== null && (
-        <p className="notice">{c.searchFailed(hex(view.error))}</p>
+      {view && view.sources.length > 0 && (
+        <ul className="plain-list">
+          {view.sources.map((source) => (
+            <li key={source.kind}>
+              <strong>{c.source[source.kind]}</strong>:{" "}
+              {[
+                source.access !== "available" &&
+                  (c.access[source.access] ?? source.access),
+                source.access === "failed" &&
+                  source.code !== 0 &&
+                  hex(source.code),
+                source.searched_at !== null &&
+                  c.searched(moment(source.searched_at, language) ?? ""),
+                source.access !== "available" &&
+                  source.searched_at !== null &&
+                  c.stale,
+              ]
+                .filter(Boolean)
+                .join(", ")}
+            </li>
+          ))}
+        </ul>
       )}
-      {view && view.searched_at !== null && (
+      {view?.sources.some((source) => source.searched_at !== null) && (
         <>
           <h3>{c.missing}</h3>
           {view.missing.length === 0 ? (

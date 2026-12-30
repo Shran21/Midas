@@ -1,4 +1,4 @@
-//! Updates of the operating system. The agent reports what is missing; the server delivers a
+//! Updates of the operating system and of applications. The agent reports what is missing; the server delivers a
 //! signed grant naming exactly the approved updates, and the agent installs those and no others.
 //! An installation goes on when the connection breaks, so the server asks for its result later.
 
@@ -6,12 +6,14 @@ use prost::Message;
 
 pub const CAPABILITY: &str = "patches.install";
 /// Updates in one report message; a longer list continues in the next one.
-pub const REPORTED: usize = 50;
+pub const REPORTED: usize = 40;
 pub const MAX_MISSING: usize = 500;
 /// Updates one grant may name.
 pub const MAX_ITEMS: usize = 100;
 pub const MAX_TITLE: usize = 300;
 pub const MAX_ARTICLES: usize = 8;
+pub const MAX_PACKAGE: usize = 255;
+pub const MAX_VERSION: usize = 128;
 
 /// One exact revision of an update.
 #[derive(Clone, PartialEq, Eq, Message)]
@@ -44,6 +46,55 @@ pub struct Missing {
     /// It may ask questions while installing, so it cannot be installed unattended.
     #[prost(bool, tag = "8")]
     pub interactive: bool,
+    #[prost(enumeration = "Kind", tag = "9")]
+    pub kind: i32,
+    /// For an application: its package, the version installed now and the one offered. The item's
+    /// id is derived from kind, package and offered version, so a grant names all three.
+    #[prost(string, tag = "10")]
+    pub package: String,
+    #[prost(string, tag = "11")]
+    pub installed: String,
+    #[prost(string, tag = "12")]
+    pub version: String,
+}
+
+/// Where an update comes from and in whose name it is installed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, prost::Enumeration)]
+#[repr(i32)]
+pub enum Kind {
+    Windows = 0,
+    /// A machine-wide application, with the service's account.
+    Machine = 1,
+    /// An application of the signed-in user, in their session.
+    User = 2,
+}
+
+/// Whether a kind of update could be searched for, and what is missing when not.
+#[derive(Clone, PartialEq, Message)]
+pub struct Source {
+    #[prost(enumeration = "Kind", tag = "1")]
+    pub kind: i32,
+    #[prost(enumeration = "Access", tag = "2")]
+    pub access: i32,
+    /// The system's error with `Failed`.
+    #[prost(int32, tag = "3")]
+    pub code: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
+#[repr(i32)]
+pub enum Access {
+    Failed = 0,
+    Available = 1,
+    /// WinGet's module needs PowerShell 7 with the service's account.
+    NoPowershell7 = 2,
+    NoModule = 3,
+    /// App Installer is missing or not registered.
+    NoWinget = 4,
+    UnsupportedWindows = 5,
+    Policy = 6,
+    /// Nobody is signed in.
+    NoUser = 7,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
@@ -66,9 +117,9 @@ pub struct Report {
     /// Seconds since the search ended.
     #[prost(uint64, tag = "3")]
     pub age_seconds: u64,
-    /// Set when the search failed; the list is then empty and says nothing.
-    #[prost(int32, optional, tag = "4")]
-    pub error: Option<i32>,
+    /// The kinds this device handles. The list says nothing about one that was not available.
+    #[prost(message, repeated, tag = "4")]
+    pub sources: Vec<Source>,
     #[prost(message, repeated, tag = "5")]
     pub missing: Vec<Missing>,
 }
@@ -162,6 +213,8 @@ pub enum Outcome {
     Interactive = 5,
     /// The device has to restart before anything can be installed.
     RestartFirst = 6,
+    /// It belongs to a user, and nobody is signed in.
+    NoUser = 7,
 }
 
 #[cfg(test)]
@@ -184,6 +237,10 @@ mod tests {
             restart: Restart::Always as i32,
             terms: true,
             interactive: true,
+            kind: Kind::User as i32,
+            package: "p".repeat(MAX_PACKAGE),
+            installed: "1".repeat(MAX_VERSION),
+            version: "2".repeat(MAX_VERSION),
         };
         let result = ItemResult {
             item: Some(item.clone()),
@@ -195,7 +252,7 @@ mod tests {
                 search: u64::MAX,
                 last: true,
                 age_seconds: u64::MAX,
-                error: None,
+                sources: vec![Source::default(); 3],
                 missing: vec![missing; REPORTED],
             }),
             Body::PatchDeliver(Deliver {

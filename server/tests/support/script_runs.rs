@@ -858,6 +858,8 @@ struct Source {
     installs: Mutex<Vec<Vec<uuid::Uuid>>>,
     /// Claims success but changes nothing.
     lies: AtomicBool,
+    /// Nobody is signed in, so the user's applications stay as they are.
+    away: AtomicBool,
     restart: AtomicBool,
     held: Mutex<()>,
 }
@@ -877,14 +879,52 @@ impl Source {
                 restart: midas_protocol::patches::Restart::Possible as i32,
                 terms,
                 interactive: false,
+                ..Default::default()
             });
         id
     }
 }
 
+impl Source {
+    /// An application of the signed-in user.
+    fn application(&self) -> uuid::Uuid {
+        let application = midas_agent_core::applications::Application {
+            id: "My.Tool".into(),
+            name: "Eszköz".into(),
+            installed: "1.0".into(),
+            available: "2.0".into(),
+        };
+        self.missing
+            .lock()
+            .unwrap()
+            .push(application.missing(midas_protocol::patches::Kind::User));
+        midas_remote_auth::patches::application_id(true, "My.Tool", "2.0")
+    }
+}
+
 impl midas_agent_core::patches::Updater for Source {
-    fn search(&self) -> Result<Vec<midas_protocol::patches::Missing>, i32> {
-        Ok(self.missing.lock().unwrap().clone())
+    fn search(&self) -> midas_agent_core::patches::Searched {
+        use midas_protocol::patches::{Access, Kind, Source};
+        let source = |kind: Kind, access: Access| Source {
+            kind: kind as i32,
+            access: access as i32,
+            code: 0,
+        };
+        midas_agent_core::patches::Searched {
+            sources: vec![
+                source(Kind::Windows, Access::Available),
+                source(Kind::Machine, Access::NoPowershell7),
+                source(
+                    Kind::User,
+                    if self.away.load(Ordering::Acquire) {
+                        Access::NoUser
+                    } else {
+                        Access::Available
+                    },
+                ),
+            ],
+            missing: self.missing.lock().unwrap().clone(),
+        }
     }
     fn install(
         &self,
@@ -895,7 +935,8 @@ impl midas_agent_core::patches::Updater for Source {
             .unwrap()
             .push(items.iter().map(|(id, _)| *id).collect());
         drop(self.held.lock().unwrap());
-        if !self.lies.load(Ordering::Acquire) {
+        let away = self.away.load(Ordering::Acquire);
+        if !away && !self.lies.load(Ordering::Acquire) {
             self.missing.lock().unwrap().retain(|missing| {
                 let id = &missing.item.as_ref().unwrap().id;
                 !items.iter().any(|(item, _)| item.as_bytes()[..] == id[..])
@@ -906,7 +947,11 @@ impl midas_agent_core::patches::Updater for Source {
                 .iter()
                 .map(|(id, revision)| midas_protocol::patches::ItemResult {
                     item: Some(midas_agent_core::patches::item(*id, *revision)),
-                    outcome: midas_protocol::patches::Outcome::Installed as i32,
+                    outcome: if away {
+                        midas_protocol::patches::Outcome::NoUser as i32
+                    } else {
+                        midas_protocol::patches::Outcome::Installed as i32
+                    },
                     code: 0,
                 })
                 .collect(),
@@ -1111,6 +1156,67 @@ pub async fn patches(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Ech
         send("DELETE", &approval(last, &everyone), None).await.0,
         StatusCode::NOT_FOUND
     );
+    // A user's application: visible with its package, waiting for its user, then updated.
+    let tool = source.application();
+    let agent = connect_as(ctx, echo, None, Some(host.clone()));
+    apart().await;
+    host.refresh();
+    seen(3).await;
+    let shown = view().await;
+    let row = shown["missing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["update_id"] == tool.to_string())
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (
+            &row["kind"],
+            &row["package"],
+            &row["installed"],
+            &row["version"]
+        ),
+        (
+            &json!("user"),
+            &json!("My.Tool"),
+            &json!("1.0"),
+            &json!("2.0")
+        )
+    );
+    assert_eq!(
+        shown["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|source| (source["kind"].clone(), source["access"].clone()))
+            .collect::<Vec<_>>(),
+        [
+            (json!("windows"), json!("available")),
+            (json!("machine"), json!("no_powershell7")),
+            (json!("user"), json!("available")),
+        ]
+    );
+    let (_, overview) = send("GET", &format!("{base}/patches"), None).await;
+    assert_eq!(
+        overview["unavailable"],
+        json!([{ "kind": "machine", "access": "no_powershell7", "devices": 1 }])
+    );
+    source.away.store(true, Ordering::Release);
+    let path = format!("{base}/patches/{tool}/0/{everyone}");
+    assert_eq!(
+        send("PUT", &path, restart(false)).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(until("failed").await["reason"], "no_user");
+    source.away.store(false, Ordering::Release);
+    apart().await;
+    sqlx::query("UPDATE midas.patch_runs SET finished_at = finished_at - interval '2 hours' WHERE tenant_id = $1 AND reason = 'no_user'")
+        .bind(ctx.tenant).execute(&mut *admin).await.unwrap();
+    until("done").await;
+    agent.cut().await;
+    assert_eq!(source.installs.lock().unwrap().len(), 5);
+    assert_eq!(source.installs.lock().unwrap()[4], [tool]);
     stop.send_replace(true);
     searching.await.unwrap();
     for sql in [

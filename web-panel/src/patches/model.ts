@@ -1,3 +1,11 @@
+/** Windows itself, a machine-wide application, or one of the signed-in user. */
+export type Kind = "windows" | "machine" | "user";
+export type Source = {
+  kind: Kind;
+  access: string;
+  code: number;
+  searched_at: number | null;
+};
 export type Missing = {
   update_id: string;
   revision: number;
@@ -10,6 +18,10 @@ export type Missing = {
   interactive: boolean;
   devices: number;
   approved: boolean;
+  kind: Kind;
+  package: string;
+  installed: string;
+  version: string;
 };
 export type ApprovalLevel = "tenant" | "group";
 export type Approval = {
@@ -28,6 +40,7 @@ export type Overview = {
   approvals: Approval[];
   groups: { id: string; name: string }[];
   devices: number;
+  unavailable: { kind: Kind; access: string; devices: number }[];
 };
 export type PatchStatus =
   | "waiting"
@@ -50,8 +63,7 @@ export type PatchRun = {
   finished_at: number | null;
 };
 export type DevicePatches = {
-  searched_at: number | null;
-  error: number | null;
+  sources: Source[];
   missing: Missing[];
   runs: PatchRun[];
 };

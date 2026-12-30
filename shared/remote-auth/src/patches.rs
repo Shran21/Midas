@@ -21,6 +21,25 @@ pub fn items_digest(items: &[(Uuid, i32)]) -> [u8; 32] {
     context.finish().as_ref().try_into().expect("SHA-256")
 }
 
+/// The id of an application update: whoever knows the package, the offered version and in whose
+/// name it is installed derives the same one, so an id in a grant stands for exactly these.
+pub fn application_id(user: bool, package: &str, version: &str) -> Uuid {
+    let mut context = Context::new(&SHA256);
+    context.update(b"MIDAS/application-update/v1\0");
+    context.update(&[u8::from(user)]);
+    for part in [package.to_lowercase().as_str(), version] {
+        context.update(&(part.len() as u64).to_le_bytes());
+        context.update(part.as_bytes());
+    }
+    let digest = context.finish();
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest.as_ref()[..16]);
+    // Version 8 leaves the content to its maker.
+    bytes[6] = bytes[6] & 0x0f | 0x80;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    Uuid::from_bytes(bytes)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Claims {
     pub id: Uuid,
@@ -132,6 +151,20 @@ pub fn verify(key: &[u8; 32], grant: &SignedGrant) -> Result<Claims, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_application_id_stands_for_context_package_and_version() {
+        let id = application_id(false, "Mozilla.Firefox", "1.2");
+        assert_eq!(id, application_id(false, "mozilla.firefox", "1.2"));
+        for other in [
+            application_id(true, "Mozilla.Firefox", "1.2"),
+            application_id(false, "Mozilla.Firefox", "1.3"),
+            application_id(false, "Mozilla.Firefox1", ".2"),
+        ] {
+            assert_ne!(id, other);
+        }
+        assert_eq!(id.get_version_num(), 8);
+    }
 
     #[test]
     fn a_grant_names_exact_updates_and_is_no_other_grant() {

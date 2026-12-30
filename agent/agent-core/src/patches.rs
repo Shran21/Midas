@@ -1,4 +1,4 @@
-//! Updates of this device's operating system. The agent searches once a day and on request, and
+//! Updates of this device's operating system and applications. The agent searches once a day and on request, and
 //! reports what is missing. It installs only what a grant signed for this connection names. An
 //! installation cannot be cut off safely, so it outlives the connection that started it: its
 //! result is kept on the disk and given to whoever asks later.
@@ -14,8 +14,8 @@ use std::{
 use midas_protocol::{
     Body, Welcome,
     patches::{
-        Challenge, Deliver, Item, ItemResult, MAX_ITEMS, MAX_MISSING, Missing, Phase, Prepare,
-        Progress, Query, REPORTED, Report,
+        Access, Challenge, Deliver, Item, ItemResult, MAX_ITEMS, MAX_MISSING, Missing, Phase,
+        Prepare, Progress, Query, REPORTED, Report, Source,
     },
     script,
 };
@@ -39,15 +39,22 @@ pub struct Installed {
     pub restart: bool,
 }
 
-/// The platform's own update mechanism. Both calls may take long and run on their own threads.
+/// What one search found. The list covers only the sources that were available.
+#[derive(Default)]
+pub struct Searched {
+    pub sources: Vec<Source>,
+    pub missing: Vec<Missing>,
+}
+
+/// The platform's own update mechanisms. Both calls may take long and run on their own threads.
 pub trait Updater: Send + Sync + 'static {
-    /// What the device's configured source offers and is not installed, or the system's error.
-    fn search(&self) -> Result<Vec<Missing>, i32>;
+    /// What the device's configured sources offer and is not installed.
+    fn search(&self) -> Searched;
     /// Downloads and installs exactly these.
     fn install(&self, items: &[(Uuid, i32)]) -> Result<Installed, i32>;
 }
 
-type Found = Option<Arc<(u64, Instant, Result<Vec<Missing>, i32>)>>;
+type Found = Option<Arc<(u64, Instant, Searched)>>;
 
 #[derive(Clone)]
 pub struct Host {
@@ -91,13 +98,17 @@ impl Host {
     fn search(&self) {
         let _working = self.working.lock().unwrap_or_else(|e| e.into_inner());
         let mut result = self.updater.search();
-        if let Ok(missing) = &mut result {
-            missing.truncate(MAX_MISSING);
-        }
-        match &result {
-            Ok(missing) => tracing::info!(missing = missing.len(), "update search finished"),
-            Err(code) => tracing::warn!(code, "update search failed"),
-        }
+        result.missing.truncate(MAX_MISSING);
+        let sources: Vec<_> = result
+            .sources
+            .iter()
+            .map(|source| (source.kind(), source.access(), source.code))
+            .collect();
+        tracing::info!(
+            missing = result.missing.len(),
+            ?sources,
+            "update search finished"
+        );
         self.found.send_modify(|found| {
             let number = found.as_ref().map_or(0, |found| found.0) + 1;
             *found = Some(Arc::new((number, Instant::now(), result)));
@@ -119,11 +130,12 @@ impl Host {
                 _ = searched => {}
                 _ = shutdown.wait_for(|stop| *stop) => return,
             }
-            let failed = self
-                .found
-                .borrow()
-                .as_ref()
-                .is_none_or(|found| found.2.is_err());
+            let failed = self.found.borrow().as_ref().is_none_or(|found| {
+                let sources = &found.2.sources;
+                sources
+                    .iter()
+                    .any(|source| source.access() == Access::Failed)
+            });
             wait = if failed { RETRY_EVERY } else { SEARCH_EVERY };
         }
     }
@@ -363,27 +375,24 @@ impl Engine {
     }
 }
 
-fn reports(found: &(u64, Instant, Result<Vec<Missing>, i32>)) -> VecDeque<Report> {
+fn reports(found: &(u64, Instant, Searched)) -> VecDeque<Report> {
     let (search, at, result) = found;
-    let report = |last, error, missing| Report {
+    let report = |last, missing| Report {
         search: *search,
         last,
         age_seconds: at.elapsed().as_secs(),
-        error,
+        sources: result.sources.clone(),
         missing,
     };
-    match result {
-        Err(code) => VecDeque::from([report(true, Some(*code), Vec::new())]),
-        Ok(missing) if missing.is_empty() => VecDeque::from([report(true, None, Vec::new())]),
-        Ok(missing) => {
-            let parts = missing.chunks(REPORTED);
-            let count = parts.len();
-            parts
-                .enumerate()
-                .map(|(index, part)| report(index + 1 == count, None, part.to_vec()))
-                .collect()
-        }
+    if result.missing.is_empty() {
+        return VecDeque::from([report(true, Vec::new())]);
     }
+    let parts = result.missing.chunks(REPORTED);
+    let count = parts.len();
+    parts
+        .enumerate()
+        .map(|(index, part)| report(index + 1 == count, part.to_vec()))
+        .collect()
 }
 
 #[cfg(test)]
@@ -402,8 +411,11 @@ mod tests {
     }
 
     impl Updater for Fake {
-        fn search(&self) -> Result<Vec<Missing>, i32> {
-            Ok(self.missing.lock().unwrap().clone())
+        fn search(&self) -> Searched {
+            Searched {
+                sources: vec![Source::default()],
+                missing: self.missing.lock().unwrap().clone(),
+            }
         }
         fn install(&self, items: &[(Uuid, i32)]) -> Result<Installed, i32> {
             self.installed.lock().unwrap().push(items.to_vec());

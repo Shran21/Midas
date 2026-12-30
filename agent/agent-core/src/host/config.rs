@@ -84,6 +84,10 @@ pub struct Config {
     /// server. Off unless an administrator of this device turns it on.
     #[serde(default)]
     pub updates: bool,
+    /// The same for applications, through WinGet. Off unless an administrator of this device
+    /// turns it on; doing so also consents to the terms of WinGet's package source.
+    #[serde(default)]
+    pub applications: bool,
 }
 
 impl Config {
@@ -194,6 +198,7 @@ mod tests {
             scripts: false,
             restarts: false,
             updates: false,
+            applications: false,
         }
     }
 
@@ -231,6 +236,11 @@ mod tests {
         assert!(!serde_json::from_str::<Config>(earlier).unwrap().scripts);
         assert!(!serde_json::from_str::<Config>(earlier).unwrap().restarts);
         assert!(!serde_json::from_str::<Config>(earlier).unwrap().updates);
+        assert!(
+            !serde_json::from_str::<Config>(earlier)
+                .unwrap()
+                .applications
+        );
         let enabled = earlier.replace('}', r#","remote_support":true}"#);
         assert!(
             serde_json::from_str::<Config>(&enabled)

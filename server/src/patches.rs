@@ -1,4 +1,4 @@
-//! Operating system updates. Agents report what is missing, an operator approves exact revisions
+//! Updates of the operating system and of applications. Agents report what is missing, an operator approves exact revisions
 //! for a group or the whole customer, and each device installs its approved ones within its
 //! maintenance window. An installation counts as done only when a later search no longer finds
 //! the updates missing.
@@ -8,13 +8,14 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 use midas_protocol::{
     Body,
     patches::{
-        Deliver, Item, MAX_ARTICLES, MAX_ITEMS, MAX_MISSING, MAX_TITLE, Missing,
-        Outcome as Installation, Phase, Prepare, Progress, Query, Report, Restart,
+        Access, Deliver, Item, Kind, MAX_ARTICLES, MAX_ITEMS, MAX_MISSING, MAX_PACKAGE, MAX_TITLE,
+        MAX_VERSION, Missing, Outcome as Installation, Phase, Prepare, Progress, Query, Report,
+        Restart, Source,
     },
 };
 use midas_remote_auth::{
     Connection,
-    patches::{Claims, MAX_LIFETIME_SECONDS, items_digest},
+    patches::{Claims, MAX_LIFETIME_SECONDS, application_id, items_digest},
 };
 use prost::Message;
 use serde::{Deserialize, Serialize};
@@ -64,7 +65,7 @@ impl Inbox {
         }
         report.last.then(|| Search {
             age: report.age_seconds,
-            error: report.error,
+            sources: report.sources,
             missing: std::mem::take(&mut self.missing),
         })
     }
@@ -72,7 +73,7 @@ impl Inbox {
 
 pub(crate) struct Search {
     age: u64,
-    error: Option<i32>,
+    sources: Vec<Source>,
     missing: Vec<Missing>,
 }
 
@@ -82,8 +83,51 @@ fn identity(item: Option<&Item>) -> Option<(Uuid, i32)> {
     Some((id, item.revision))
 }
 
+const fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Windows => "windows",
+        Kind::Machine => "machine",
+        Kind::User => "user",
+    }
+}
+
+const fn access_name(access: Access) -> &'static str {
+    match access {
+        Access::Available => "available",
+        Access::Failed => "failed",
+        Access::NoPowershell7 => "no_powershell7",
+        Access::NoModule => "no_module",
+        Access::NoWinget => "no_winget",
+        Access::UnsupportedWindows => "unsupported_windows",
+        Access::Policy => "policy",
+        Access::NoUser => "no_user",
+    }
+}
+
+/// An application's id has to be the one its kind, package and version give; otherwise an
+/// approval would not stand for what the operator saw.
+fn application_valid(missing: &Missing) -> bool {
+    let short =
+        |text: &str, longest: usize| text.len() <= longest && !text.chars().any(char::is_control);
+    match missing.kind() {
+        Kind::Windows => missing.package.is_empty(),
+        kind => {
+            !missing.package.is_empty()
+                && short(&missing.package, MAX_PACKAGE)
+                && short(&missing.installed, MAX_VERSION)
+                && short(&missing.version, MAX_VERSION)
+                && identity(missing.item.as_ref())
+                    == Some((
+                        application_id(kind == Kind::User, &missing.package, &missing.version),
+                        0,
+                    ))
+        }
+    }
+}
+
 fn valid(missing: &Missing) -> bool {
-    missing.title.chars().count() <= MAX_TITLE
+    application_valid(missing)
+        && missing.title.chars().count() <= MAX_TITLE
         && !missing.title.chars().any(char::is_control)
         && missing.articles.len() <= MAX_ARTICLES
         && missing.articles.iter().all(|number| {
@@ -108,13 +152,21 @@ pub struct Named {
     pub id: Uuid,
     pub revision: i32,
     pub title: String,
+    /// `windows`, `machine` or `user`.
+    #[serde(default = "windows")]
+    pub kind: String,
+}
+
+fn windows() -> String {
+    kind_name(Kind::Windows).into()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Installed {
     pub id: Uuid,
     pub revision: i32,
-    /// `installed`, `failed`, `not_offered`, `terms`, `interactive` or `restart_first`.
+    /// `installed`, `failed`, `not_offered`, `terms`, `interactive`, `restart_first` or
+    /// `no_user`.
     pub outcome: String,
     pub code: i32,
 }
@@ -132,6 +184,7 @@ fn results(progress: &Progress) -> Vec<Installed> {
                 Installation::Terms => "terms",
                 Installation::Interactive => "interactive",
                 Installation::RestartFirst => "restart_first",
+                Installation::NoUser => "no_user",
             };
             Some(Installed {
                 id,
@@ -155,6 +208,18 @@ fn verdict(
         .all(|item| !missing.contains(&(item.id, item.revision)))
     {
         return Ok(());
+    }
+    // Nothing else is left than what waits for its user.
+    let absent = |item: &&Named| {
+        results.iter().any(|result| {
+            (result.id, result.revision) == (item.id, item.revision) && result.outcome == "no_user"
+        })
+    };
+    let mut left = items
+        .iter()
+        .filter(|item| missing.contains(&(item.id, item.revision)));
+    if left.all(|item| absent(&item)) {
+        return Err("no_user");
     }
     let claimed = results.iter().any(|result| {
         result.outcome == "installed" && missing.contains(&(result.id, result.revision))
@@ -182,6 +247,11 @@ pub struct MissingView {
     /// Devices that miss it; for one device, 1.
     pub devices: i64,
     pub approved: bool,
+    pub kind: String,
+    /// For an application; on one device also the version installed there.
+    pub package: String,
+    pub installed: String,
+    pub version: String,
 }
 crate::database::postgres_row!(MissingView {
     update_id,
@@ -194,7 +264,11 @@ crate::database::postgres_row!(MissingView {
     terms,
     interactive,
     devices,
-    approved
+    approved,
+    kind,
+    package,
+    installed,
+    version
 });
 
 #[derive(Debug, Serialize)]
@@ -228,7 +302,35 @@ pub struct Overview {
     pub groups: Vec<Group>,
     /// Devices whose agent handles updates.
     pub devices: i64,
+    /// Kinds that some devices cannot search for, and why.
+    pub unavailable: Vec<Unavailable>,
 }
+
+#[derive(Debug, Serialize)]
+pub struct Unavailable {
+    pub kind: String,
+    pub access: String,
+    pub devices: i64,
+}
+crate::database::postgres_row!(Unavailable {
+    kind,
+    access,
+    devices
+});
+
+#[derive(Debug, Serialize)]
+pub struct SourceView {
+    pub kind: String,
+    pub access: String,
+    pub code: i32,
+    pub searched_at: Option<i64>,
+}
+crate::database::postgres_row!(SourceView {
+    kind,
+    access,
+    code,
+    searched_at
+});
 
 #[derive(Debug, Serialize)]
 pub struct Group {
@@ -293,8 +395,7 @@ impl RunRow {
 
 #[derive(Debug, Serialize)]
 pub struct DevicePatches {
-    pub searched_at: Option<i64>,
-    pub error: Option<i32>,
+    pub sources: Vec<SourceView>,
     pub missing: Vec<MissingView>,
     pub runs: Vec<RunView>,
 }
@@ -310,6 +411,7 @@ struct Approved {
     update_id: Uuid,
     revision: i32,
     title: String,
+    kind: String,
     operator: Uuid,
     restart: bool,
 }
@@ -317,6 +419,7 @@ crate::database::postgres_row!(Approved {
     update_id,
     revision,
     title,
+    kind,
     operator,
     restart
 });
@@ -328,10 +431,11 @@ macro_rules! covering {
     };
 }
 
-/// Installable without anybody at the device, and not tried in vain within the last day.
+/// Installable without anybody at the device, and not tried in vain within the last day,
+/// or the last hour when only the user was missing.
 macro_rules! installable {
     () => {
-        "NOT p.terms AND NOT p.interactive AND NOT EXISTS (SELECT 1 FROM midas.patch_runs f WHERE f.tenant_id = p.tenant_id AND f.device_id = p.device_id AND f.status IN ('failed', 'refused') AND f.finished_at > clock_timestamp() - interval '1 day' AND f.items @> jsonb_build_array(jsonb_build_object('id', p.update_id, 'revision', p.revision)))"
+        "NOT p.terms AND NOT p.interactive AND NOT EXISTS (SELECT 1 FROM midas.patch_runs f WHERE f.tenant_id = p.tenant_id AND f.device_id = p.device_id AND f.status IN ('failed', 'refused') AND f.finished_at > clock_timestamp() - CASE WHEN f.reason = 'no_user' THEN interval '1 hour' ELSE interval '1 day' END AND f.items @> jsonb_build_array(jsonb_build_object('id', p.update_id, 'revision', p.revision)))"
     };
 }
 
@@ -376,43 +480,43 @@ impl Enrollment {
     ) -> Result<()> {
         let age = i64::try_from(search.age).unwrap_or(i64::MAX).min(1 << 32);
         let mut tx = self.tenant_tx(identity.tenant).await?;
-        // The same search arrives again on every connection; only a newer one changes anything.
-        let newer: bool = sqlx::query_scalar("SELECT patches_searched_at IS NULL OR patches_searched_at < clock_timestamp() - make_interval(secs => $2::bigint) - interval '2 seconds' FROM midas.devices WHERE id = $1 FOR UPDATE")
-            .bind(identity.device).bind(age).fetch_one(&mut *tx).await?;
-        if !newer {
-            return Ok(());
-        }
-        if let Some(error) = search.error {
-            sqlx::query("UPDATE midas.devices SET patches_error = $2 WHERE id = $1")
+        let locked: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM midas.devices WHERE id = $1 FOR UPDATE")
                 .bind(identity.device)
-                .bind(error)
-                .execute(&mut *tx)
+                .fetch_optional(&mut *tx)
                 .await?;
-            tx.commit().await?;
-            return Ok(());
-        }
-        let mut found = HashSet::new();
-        for missing in search.missing.iter().filter(|missing| valid(missing)) {
-            let Some((id, revision)) = self::identity(missing.item.as_ref()) else {
-                continue;
-            };
-            if !found.insert((id, revision)) {
+        locked.ok_or(AccessError::Denied)?;
+        let mut handled = Vec::new();
+        for source in &search.sources {
+            let (kind, access) = (source.kind(), source.access());
+            let name = kind_name(kind);
+            if handled.contains(&name) {
                 continue;
             }
-            sqlx::query("INSERT INTO midas.device_patches (tenant_id, device_id, update_id, revision, title, articles, severity, bytes, restart, terms, interactive) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (tenant_id, device_id, update_id, revision) DO UPDATE SET title = EXCLUDED.title, articles = EXCLUDED.articles, severity = EXCLUDED.severity, bytes = EXCLUDED.bytes, restart = EXCLUDED.restart, terms = EXCLUDED.terms, interactive = EXCLUDED.interactive")
-                .bind(identity.tenant).bind(identity.device).bind(id).bind(revision)
-                .bind(&missing.title).bind(&missing.articles).bind(&missing.severity)
-                .bind(i64::try_from(missing.bytes).unwrap_or(i64::MAX)).bind(restart_name(missing))
-                .bind(missing.terms).bind(missing.interactive).execute(&mut *tx).await?;
+            handled.push(name);
+            // The same search arrives again on every connection; only a newer one counts.
+            let newer = sqlx::query("INSERT INTO midas.device_patch_sources (tenant_id, device_id, kind, access, code, checked_at, searched_at) VALUES ($1, $2, $3, $4, $5, clock_timestamp() - make_interval(secs => $6::bigint), CASE WHEN $4 = 'available' THEN clock_timestamp() - make_interval(secs => $6::bigint) END) ON CONFLICT (tenant_id, device_id, kind) DO UPDATE SET access = EXCLUDED.access, code = EXCLUDED.code, checked_at = EXCLUDED.checked_at, searched_at = coalesce(EXCLUDED.searched_at, midas.device_patch_sources.searched_at) WHERE midas.device_patch_sources.checked_at < EXCLUDED.checked_at - interval '2 seconds'")
+                .bind(identity.tenant).bind(identity.device).bind(name).bind(access_name(access))
+                .bind(source.code).bind(age).execute(&mut *tx).await?.rows_affected() > 0;
+            if newer && access == Access::Available {
+                let missing = search
+                    .missing
+                    .iter()
+                    .filter(|missing| missing.kind() == kind);
+                store(&mut tx, identity, name, missing).await?;
+            }
         }
-        let keys: Vec<String> = found
-            .iter()
-            .map(|(id, revision)| format!("{id}.{revision}"))
-            .collect();
-        sqlx::query("DELETE FROM midas.device_patches WHERE device_id = $1 AND NOT (update_id::text || '.' || revision::text = ANY($2))")
-            .bind(identity.device).bind(&keys).execute(&mut *tx).await?;
-        sqlx::query("UPDATE midas.devices SET patches_error = NULL, patches_searched_at = clock_timestamp() - make_interval(secs => $2::bigint) WHERE id = $1")
-            .bind(identity.device).bind(age).execute(&mut *tx).await?;
+        // A kind that was turned off on the device leaves nothing behind.
+        for sql in [
+            "DELETE FROM midas.device_patches WHERE device_id = $1 AND NOT (kind = ANY($2))",
+            "DELETE FROM midas.device_patch_sources WHERE device_id = $1 AND NOT (kind = ANY($2))",
+        ] {
+            sqlx::query(sql)
+                .bind(identity.device)
+                .bind(&handled)
+                .execute(&mut *tx)
+                .await?;
+        }
         confirm(&mut tx, identity).await?;
         tx.commit().await?;
         self.changed(identity.tenant);
@@ -435,9 +539,9 @@ impl Enrollment {
             .authorize_view(&identity, target, Permission::UpdatesManage)
             .await?;
         let mut tx = self.tenant_tx(tenant).await?;
-        let (searched_at, error): (Option<i64>, Option<i32>) = sqlx::query_as("SELECT extract(epoch FROM patches_searched_at)::bigint, patches_error FROM midas.devices WHERE id = $1")
-            .bind(device).fetch_optional(&mut *tx).await?.ok_or(AccessError::Denied)?;
-        let missing = sqlx::query_as(concat!("SELECT p.update_id, p.revision, p.title, p.articles, p.severity, p.bytes, p.restart, p.terms, p.interactive, 1::bigint AS devices, EXISTS (SELECT 1 ", covering!(), ") AS approved FROM midas.device_patches p WHERE p.device_id = $1 ORDER BY p.title, p.update_id, p.revision"))
+        let sources = sqlx::query_as("SELECT kind, access, code, extract(epoch FROM searched_at)::bigint AS searched_at FROM midas.device_patch_sources WHERE device_id = $1 ORDER BY kind = 'windows' DESC, kind")
+            .bind(device).fetch_all(&mut *tx).await?;
+        let missing = sqlx::query_as(concat!("SELECT p.update_id, p.revision, p.title, p.articles, p.severity, p.bytes, p.restart, p.terms, p.interactive, 1::bigint AS devices, EXISTS (SELECT 1 ", covering!(), ") AS approved, p.kind, p.package, p.installed, p.version FROM midas.device_patches p WHERE p.device_id = $1 ORDER BY p.kind = 'windows' DESC, p.title, p.update_id, p.revision"))
             .bind(device).fetch_all(&mut *tx).await?;
         let rows: Vec<RunRow> = sqlx::query_as(run_columns!("SELECT", "FROM midas.patch_runs WHERE device_id = $1 AND (status <> 'cancelled') ORDER BY created_at DESC, id LIMIT $2"))
             .bind(device).bind(LISTED).fetch_all(&mut *tx).await?;
@@ -458,8 +562,7 @@ impl Enrollment {
             })
             .collect::<Result<_>>()?;
         Ok(DevicePatches {
-            searched_at,
-            error,
+            sources,
             missing,
             runs,
         })
@@ -474,7 +577,7 @@ impl Enrollment {
         self.policy_operator(sessions, token, tenant, Permission::UpdatesManage, false)
             .await?;
         let mut tx = self.tenant_tx(tenant).await?;
-        let missing = sqlx::query_as("SELECT p.update_id, p.revision, min(p.title) AS title, (array_agg(p.articles::text))[1]::text[] AS articles, min(p.severity) AS severity, max(p.bytes) AS bytes, min(p.restart) AS restart, bool_or(p.terms) AS terms, bool_or(p.interactive) AS interactive, count(*) AS devices, EXISTS (SELECT 1 FROM midas.patch_approvals a WHERE a.update_id = p.update_id AND a.revision = p.revision) AS approved FROM midas.device_patches p JOIN midas.devices d ON d.tenant_id = p.tenant_id AND d.id = p.device_id AND d.enrollment = 'active' GROUP BY p.update_id, p.revision ORDER BY count(*) DESC, min(p.title), p.update_id, p.revision")
+        let missing = sqlx::query_as("SELECT p.update_id, p.revision, min(p.title) AS title, (array_agg(p.articles::text))[1]::text[] AS articles, min(p.severity) AS severity, max(p.bytes) AS bytes, min(p.restart) AS restart, bool_or(p.terms) AS terms, bool_or(p.interactive) AS interactive, count(*) AS devices, EXISTS (SELECT 1 FROM midas.patch_approvals a WHERE a.update_id = p.update_id AND a.revision = p.revision) AS approved, min(p.kind) AS kind, min(p.package) AS package, '' AS installed, min(p.version) AS version FROM midas.device_patches p JOIN midas.devices d ON d.tenant_id = p.tenant_id AND d.id = p.device_id AND d.enrollment = 'active' GROUP BY p.update_id, p.revision ORDER BY min(p.kind) = 'windows' DESC, count(*) DESC, min(p.title), p.update_id, p.revision")
             .fetch_all(&mut *tx).await?;
         let approvals = sqlx::query_as("SELECT a.update_id, a.revision, a.title, a.level, a.scope_id, g.name AS scope, a.restart, o.display_name AS operator, extract(epoch FROM a.approved_at)::bigint AS approved_at FROM midas.patch_approvals a JOIN midas.operators o ON o.id = a.approved_by LEFT JOIN midas.device_groups g ON a.level = 'group' AND g.tenant_id = a.tenant_id AND g.id = a.scope_id ORDER BY a.approved_at DESC, a.update_id, a.scope_id")
             .fetch_all(&mut *tx).await?;
@@ -484,12 +587,15 @@ impl Enrollment {
                 .await?;
         let devices: i64 = sqlx::query_scalar("SELECT count(*) FROM midas.devices WHERE enrollment = 'active' AND $1 = ANY(capabilities)")
             .bind(midas_protocol::patches::CAPABILITY).fetch_one(&mut *tx).await?;
+        let unavailable = sqlx::query_as("SELECT s.kind, s.access, count(*) AS devices FROM midas.device_patch_sources s JOIN midas.devices d ON d.tenant_id = s.tenant_id AND d.id = s.device_id AND d.enrollment = 'active' WHERE s.access NOT IN ('available', 'no_user') GROUP BY s.kind, s.access ORDER BY s.kind, count(*) DESC, s.access")
+            .fetch_all(&mut *tx).await?;
         tx.commit().await?;
         Ok(Overview {
             missing,
             approvals,
             groups,
             devices,
+            unavailable,
         })
     }
 
@@ -579,6 +685,12 @@ impl Enrollment {
         let mut tx = self.tenant_tx(tenant).await?;
         sqlx::query(concat!("INSERT INTO midas.patch_runs (tenant_id, id, device_id) SELECT d.tenant_id, gen_random_uuid(), d.id FROM midas.devices d WHERE d.enrollment = 'active' AND $1 = ANY(d.capabilities) AND NOT EXISTS (SELECT 1 FROM midas.patch_runs o WHERE o.tenant_id = d.tenant_id AND o.device_id = d.id AND o.status IN ('waiting', 'pending', 'installing', 'restart', 'verifying')) AND EXISTS (SELECT 1 FROM midas.device_patches p WHERE p.tenant_id = d.tenant_id AND p.device_id = d.id AND ", installable!(), " AND EXISTS (SELECT 1 ", covering!(), ")) ON CONFLICT DO NOTHING"))
             .bind(midas_protocol::patches::CAPABILITY).execute(&mut *tx).await?;
+        // Without a search, as when its user stays away, the result is never confirmed.
+        let unconfirmed: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM midas.patch_runs WHERE status = 'verifying' AND installed_at < clock_timestamp() - interval '1 day'")
+            .fetch_all(&mut *tx).await?;
+        for run in unconfirmed {
+            finish(&mut tx, tenant, run, "failed", Some("unconfirmed")).await?;
+        }
         let open: Vec<RunRow> = sqlx::query_as(run_columns!("SELECT", "FROM midas.patch_runs WHERE status IN ('waiting', 'pending', 'installing') ORDER BY created_at, id"))
             .fetch_all(&mut *tx).await?;
         tx.commit().await?;
@@ -642,7 +754,7 @@ impl Enrollment {
         reserved: Reserved,
     ) -> Result<()> {
         let mut tx = self.tenant_tx(tenant).await?;
-        let approved: Vec<Approved> = sqlx::query_as(concat!("SELECT p.update_id, p.revision, p.title, c.approved_by AS operator, c.restart FROM midas.device_patches p JOIN LATERAL (SELECT a.approved_by, a.restart ", covering!(), " ORDER BY a.level, a.approved_at DESC LIMIT 1) c ON true WHERE p.device_id = $1 AND ", installable!(), " ORDER BY p.first_seen_at, p.update_id, p.revision LIMIT $2"))
+        let approved: Vec<Approved> = sqlx::query_as(concat!("SELECT p.update_id, p.revision, p.title, p.kind, c.approved_by AS operator, c.restart FROM midas.device_patches p JOIN LATERAL (SELECT a.approved_by, a.restart ", covering!(), " ORDER BY a.level, a.approved_at DESC LIMIT 1) c ON true WHERE p.device_id = $1 AND ", installable!(), " ORDER BY p.first_seen_at, p.update_id, p.revision LIMIT $2"))
             .bind(run.device).bind(MAX_ITEMS as i64).fetch_all(&mut *tx).await?;
         tx.commit().await?;
         // An approval counts only while its operator still holds the right for this device.
@@ -690,6 +802,7 @@ impl Enrollment {
                 id: approval.update_id,
                 revision: approval.revision,
                 title: approval.title.clone(),
+                kind: approval.kind.clone(),
             })
             .collect();
         run.items = serde_json::to_string(&items).map_err(|_| AccessError::Unavailable)?;
@@ -857,8 +970,10 @@ impl Enrollment {
             }
             Phase::Finished | Phase::Interrupted => {}
         }
-        let kept =
-            serde_json::to_string(&results(progress)).map_err(|_| AccessError::Unavailable)?;
+        let ended = results(progress);
+        // Nothing was touched, so there is nothing a search could confirm.
+        let away = !ended.is_empty() && ended.iter().all(|result| result.outcome == "no_user");
+        let kept = serde_json::to_string(&ended).map_err(|_| AccessError::Unavailable)?;
         let status = if progress.restart {
             "restart"
         } else {
@@ -875,6 +990,8 @@ impl Enrollment {
         };
         if progress.error.is_some() {
             finish(&mut tx, tenant, run, "failed", Some("system")).await?;
+        } else if away {
+            finish(&mut tx, tenant, run, "failed", Some("no_user")).await?;
         } else if progress.restart
             && may_restart
             && !server
@@ -907,10 +1024,41 @@ impl Enrollment {
     }
 }
 
-/// Settles installations that ended before the device's latest search.
+/// Replaces what the device misses of one kind.
+async fn store(
+    tx: &mut Tx<'_>,
+    identity: AgentIdentity,
+    kind: &str,
+    missing: impl Iterator<Item = &Missing>,
+) -> Result<()> {
+    let mut found = HashSet::new();
+    for missing in missing.filter(|missing| valid(missing)) {
+        let Some((id, revision)) = self::identity(missing.item.as_ref()) else {
+            continue;
+        };
+        if !found.insert((id, revision)) {
+            continue;
+        }
+        sqlx::query("INSERT INTO midas.device_patches (tenant_id, device_id, update_id, revision, title, articles, severity, bytes, restart, terms, interactive, kind, package, installed, version) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ON CONFLICT (tenant_id, device_id, update_id, revision) DO UPDATE SET title = EXCLUDED.title, articles = EXCLUDED.articles, severity = EXCLUDED.severity, bytes = EXCLUDED.bytes, restart = EXCLUDED.restart, terms = EXCLUDED.terms, interactive = EXCLUDED.interactive, installed = EXCLUDED.installed")
+            .bind(identity.tenant).bind(identity.device).bind(id).bind(revision)
+            .bind(&missing.title).bind(&missing.articles).bind(&missing.severity)
+            .bind(i64::try_from(missing.bytes).unwrap_or(i64::MAX)).bind(restart_name(missing))
+            .bind(missing.terms).bind(missing.interactive).bind(kind).bind(&missing.package)
+            .bind(&missing.installed).bind(&missing.version).execute(&mut **tx).await?;
+    }
+    let keys: Vec<String> = found
+        .iter()
+        .map(|(id, revision)| format!("{id}.{revision}"))
+        .collect();
+    sqlx::query("DELETE FROM midas.device_patches WHERE device_id = $1 AND kind = $2 AND NOT (update_id::text || '.' || revision::text = ANY($3))")
+        .bind(identity.device).bind(kind).bind(&keys).execute(&mut **tx).await?;
+    Ok(())
+}
+
+/// Settles installations that ended before the latest search of every kind they touched.
 async fn confirm(tx: &mut Tx<'_>, identity: AgentIdentity) -> Result<()> {
     // Both times are whole seconds away from the agent's; a search never overlaps an installation.
-    let verifying: Vec<RunRow> = sqlx::query_as(run_columns!("SELECT", "FROM midas.patch_runs WHERE device_id = $1 AND status = 'verifying' AND installed_at - interval '2 seconds' < (SELECT d.patches_searched_at FROM midas.devices d WHERE d.id = $1) FOR UPDATE"))
+    let verifying: Vec<RunRow> = sqlx::query_as(run_columns!("SELECT", "FROM midas.patch_runs WHERE device_id = $1 AND status = 'verifying' AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(items) i LEFT JOIN midas.device_patch_sources s ON s.device_id = $1 AND s.kind = coalesce(i->>'kind', 'windows') WHERE s.searched_at IS NULL OR s.searched_at <= installed_at - interval '2 seconds') FOR UPDATE"))
         .bind(identity.device).fetch_all(&mut **tx).await?;
     if verifying.is_empty() {
         return Ok(());
@@ -960,7 +1108,7 @@ mod tests {
             search,
             last,
             age_seconds: 1,
-            error: None,
+            sources: Vec::new(),
             missing: vec![Missing::default(); count],
         }
     }
@@ -975,11 +1123,36 @@ mod tests {
     }
 
     #[test]
+    fn an_application_must_carry_the_id_of_its_content() {
+        let mut missing = Missing {
+            item: Some(Item {
+                id: application_id(true, "My.Tool", "2.0").as_bytes().to_vec(),
+                revision: 0,
+            }),
+            title: "Eszköz 2.0".into(),
+            kind: Kind::User as i32,
+            package: "My.Tool".into(),
+            installed: "1.0".into(),
+            version: "2.0".into(),
+            ..Missing::default()
+        };
+        assert!(valid(&missing));
+        missing.version = "3.0".into();
+        assert!(!valid(&missing), "another version under an approved id");
+        missing.version = "2.0".into();
+        missing.kind = Kind::Machine as i32;
+        assert!(!valid(&missing));
+        missing.kind = Kind::Windows as i32;
+        assert!(!valid(&missing));
+    }
+
+    #[test]
     fn only_a_search_without_the_updates_confirms_them() {
         let named = |id| Named {
             id,
             revision: 1,
             title: String::new(),
+            kind: windows(),
         };
         let result = |id, outcome: &str| Installed {
             id,
@@ -1001,5 +1174,7 @@ mod tests {
             Err("some_failed")
         );
         assert_eq!(verdict(&items, &[], &missing(&[a])), Err("interrupted"));
+        let away = [result(a, "installed"), result(b, "no_user")];
+        assert_eq!(verdict(&items, &away, &missing(&[b])), Err("no_user"));
     }
 }

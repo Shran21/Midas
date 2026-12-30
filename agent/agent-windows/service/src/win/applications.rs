@@ -2,22 +2,27 @@
 //! user's session for theirs.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Mutex, atomic::AtomicBool},
     time::Duration,
 };
 
 use midas_agent_core::{
-    applications::{self, Access, Application},
+    applications::{self, Application},
+    patches::{Installed, item},
     script::{Event, Job, Runner},
 };
-use midas_protocol::script::Refusal;
-use midas_remote_auth::script::Language;
+use midas_protocol::{
+    patches::{Access, ItemResult, Kind, Outcome},
+    script::Refusal,
+};
+use midas_remote_auth::{patches::application_id, script::Language};
+use uuid::Uuid;
 
 use super::scripts::Scripts;
 
-/// The first use downloads the source's index.
-const LIMIT: Duration = Duration::from_secs(10 * 60);
+/// The first use downloads the source's index, and an installer may be large.
+const LIMIT: Duration = Duration::from_secs(60 * 60);
 const MAX_OUTPUT: usize = 1024 * 1024;
 
 /// Runs one of the agent's own scripts and returns what it printed.
@@ -45,34 +50,116 @@ fn run(root: PathBuf, language: Language, body: String) -> Result<String, Refusa
     Ok(String::from_utf8_lossy(&output).into_owned())
 }
 
-/// Machine-wide applications with an update, or what keeps WinGet from telling.
-pub fn machine(root: PathBuf) -> (Access, Vec<Application>) {
-    match run(root, Language::Powershell7, applications::LIST.into()) {
-        Ok(output) => applications::read(&output),
-        Err(Refusal::Interpreter) => (Access::NoPowershell7, Vec::new()),
-        Err(_) => (Access::Failed(0), Vec::new()),
+/// What one context sees.
+pub struct Listed {
+    pub access: Access,
+    pub code: i32,
+    pub found: Vec<Application>,
+}
+
+impl Listed {
+    fn none(access: Access, code: i32) -> Self {
+        Self {
+            access,
+            code,
+            found: Vec::new(),
+        }
+    }
+
+    fn read(output: &str) -> Self {
+        let (access, code, found) = applications::read(output);
+        Self {
+            access,
+            code,
+            found,
+        }
     }
 }
 
-/// The applications of the signed-in user, machine-wide ones included. With several users signed
-/// in, the first active session counts; the others get their turn when they are active alone.
-pub fn user() -> (Access, Vec<Application>) {
-    let Some(session) = super::restart::active().first().copied() else {
-        return (Access::NoUser, Vec::new());
-    };
-    let output = super::scripts::windows().and_then(|windows| {
-        super::user_run::in_session(session, &windows, applications::LIST, LIMIT)
-    });
-    match output {
-        Ok(output) => applications::read(&output),
-        Err(error) => {
-            tracing::warn!(session, %error, "WinGet could not run for the signed-in user");
-            (
-                Access::Failed(error.raw_os_error().unwrap_or(0)),
-                Vec::new(),
-            )
-        }
+/// A script as the service's own account; WinGet's module needs PowerShell 7 there.
+fn as_machine(root: &Path, script: String) -> Result<String, Refusal> {
+    run(root.to_owned(), Language::Powershell7, script)
+}
+
+/// A script as the signed-in user; `None` when nobody is. With several users signed in, the
+/// first active session counts; the others get their turn when they are active alone.
+fn as_user(script: &str) -> Option<std::io::Result<String>> {
+    let session = super::restart::active().first().copied()?;
+    let output = super::scripts::windows()
+        .and_then(|windows| super::user_run::in_session(session, &windows, script, LIMIT));
+    if let Err(error) = &output {
+        tracing::warn!(session, %error, "WinGet could not run for the signed-in user");
     }
+    Some(output)
+}
+
+/// Applications with an update, for the machine and for the signed-in user, each with what
+/// keeps WinGet from telling. An application both contexts see belongs to the machine; while the
+/// machine's cannot be read, nobody can tell them apart and the user's are not offered.
+pub fn both(root: &Path) -> [(Kind, Listed); 2] {
+    let machine = match as_machine(root, applications::LIST.into()) {
+        Ok(output) => Listed::read(&output),
+        Err(Refusal::Interpreter) => Listed::none(Access::NoPowershell7, 0),
+        Err(_) => Listed::none(Access::Failed, 0),
+    };
+    let user = match as_user(applications::LIST) {
+        None => Listed::none(Access::NoUser, 0),
+        Some(Err(error)) => Listed::none(Access::Failed, error.raw_os_error().unwrap_or(0)),
+        Some(Ok(output)) => {
+            let mut user = Listed::read(&output);
+            if user.access == Access::Available {
+                if machine.access == Access::Available {
+                    user.found = applications::own(user.found, &machine.found);
+                } else {
+                    user = Listed::none(machine.access, machine.code);
+                }
+            }
+            user
+        }
+    };
+    [(Kind::Machine, machine), (Kind::User, user)]
+}
+
+/// Installs exactly these updates, each in the context that offers it now.
+pub fn update(root: &Path, items: &[(Uuid, i32)]) -> Installed {
+    let offered = both(root);
+    let nobody = offered[1].1.access == Access::NoUser;
+    let mut installed = Installed {
+        results: Vec::new(),
+        restart: false,
+    };
+    for (id, revision) in items {
+        let found = offered.iter().find_map(|(kind, listed)| {
+            let named = |one: &&Application| {
+                application_id(*kind == Kind::User, &one.id, &one.available) == *id
+            };
+            listed.found.iter().find(named).map(|one| (*kind, one))
+        });
+        let (outcome, code, restart) = match found {
+            // It may be an application of whoever is not signed in now.
+            None if nobody => (Outcome::NoUser, 0, false),
+            None => (Outcome::NotOffered, 0, false),
+            Some((kind, application)) => {
+                tracing::info!(package = %application.id, version = %application.available, ?kind, "updating an application");
+                let script = application.update(kind);
+                let output = if kind == Kind::User {
+                    as_user(&script).and_then(Result::ok)
+                } else {
+                    as_machine(root, script).ok()
+                };
+                output.map_or((Outcome::Failed, 0, false), |output| {
+                    applications::updated(&output)
+                })
+            }
+        };
+        installed.restart |= restart;
+        installed.results.push(ItemResult {
+            item: Some(item(*id, *revision)),
+            outcome: outcome as i32,
+            code,
+        });
+    }
+    installed
 }
 
 #[cfg(test)]
@@ -85,7 +172,8 @@ mod tests {
         let body = format!("{module}\n{}", applications::LIST);
         let output = run(root.clone(), Language::Powershell51, body).unwrap();
         let _ = std::fs::remove_dir_all(&root);
-        applications::read(&output)
+        let listed = Listed::read(&output);
+        (listed.access, listed.found)
     }
 
     #[test]
@@ -141,7 +229,49 @@ mod tests {
         );
         assert_eq!(
             failing(coded, "(New-Object Coded (-1978335138))"),
-            Access::Failed(-1978335138)
+            Access::Failed
         );
+    }
+
+    #[test]
+    fn an_update_names_exactly_its_package_and_version() {
+        let application = Application {
+            id: "Mozilla.Firefox".into(),
+            name: "Tűzróka".into(),
+            installed: "1.0".into(),
+            available: "1.2".into(),
+        };
+        let update = |kind, stub: &str| {
+            let root = std::env::temp_dir().join(format!("midas-apps-{}", uuid::Uuid::new_v4()));
+            let module = format!(
+                "function Import-Module {{ }}\nfunction Update-WinGetPackage([switch]$Confirm, $Id, $MatchOption, $Version, $Source, $Scope, $Mode) {{\n{stub}\n}}\n"
+            );
+            let body = module + &application.update(kind);
+            let output = run(root.clone(), Language::Powershell51, body).unwrap();
+            let _ = std::fs::remove_dir_all(&root);
+            applications::updated(&output)
+        };
+        let expects = |scope: &str| {
+            format!(
+                "if (\"$Id|$MatchOption|$Version|$Source|$Scope|$Mode\" -ne 'Mozilla.Firefox|EqualsCaseInsensitive|1.2|winget|{scope}|Silent') {{ throw 'odd call' }}\n[pscustomobject]@{{ Status='Ok'; RebootRequired=$true; InstallerErrorCode=0; ExtendedErrorCode=$null }}"
+            )
+        };
+        assert_eq!(
+            update(Kind::Machine, &expects("SystemOrUnknown")),
+            (Outcome::Installed, 0, true)
+        );
+        assert_eq!(
+            update(Kind::User, &expects("UserOrUnknown")),
+            (Outcome::Installed, 0, true)
+        );
+        assert_eq!(
+            update(
+                Kind::Machine,
+                "[pscustomobject]@{ Status='InstallError'; RebootRequired=$false; InstallerErrorCode=[uint32]1603; ExtendedErrorCode=$null }"
+            ),
+            (Outcome::Failed, 1603, false)
+        );
+        assert_eq!(update(Kind::User, "").0, Outcome::NotOffered);
+        assert_eq!(update(Kind::User, "throw 'broken'").0, Outcome::Failed);
     }
 }

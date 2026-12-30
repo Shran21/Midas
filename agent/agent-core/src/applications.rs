@@ -3,39 +3,23 @@
 //! through Microsoft's WinGet module, because the command line does not run as the system account
 //! and has no output for programs. What keeps WinGet from working is a result of its own.
 
+use base64::Engine;
+use midas_protocol::patches::{Access, Kind, MAX_PACKAGE, MAX_VERSION, Missing, Outcome, Restart};
+use midas_remote_auth::patches::application_id;
 use serde::Deserialize;
 
 /// Reads installed applications with an update from the `winget` source. It starts no
 /// installation, installs no missing part and answers with one marked line of JSON.
-pub const LIST: &str = include_str!("applications/list.ps1");
+pub const LIST: &str = concat!(
+    include_str!("applications/common.ps1"),
+    include_str!("applications/list.ps1")
+);
+const COMMON: &str = include_str!("applications/common.ps1");
+const UPDATE: &str = include_str!("applications/update.ps1");
 /// The answer's line starts with this; everything else a script prints is ignored.
 const MARK: &str = "MIDAS-APPLICATIONS:";
 pub const MAX_APPLICATIONS: usize = 300;
-const MAX_ID: usize = 255;
 const MAX_NAME: usize = 200;
-const MAX_VERSION: usize = 128;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Context {
-    Machine,
-    User,
-}
-
-/// Whether WinGet can be used from a context, and what is missing when it cannot.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Access {
-    Available,
-    /// The module does not run as the system account in Windows PowerShell.
-    NoPowershell7,
-    NoModule,
-    /// App Installer is not installed or not registered for this account.
-    NoWinget,
-    UnsupportedWindows,
-    Policy,
-    /// Nobody is signed in, so there is no user context.
-    NoUser,
-    Failed(i32),
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Application {
@@ -66,7 +50,7 @@ struct Row {
 pub fn valid_id(id: &str) -> bool {
     let parts = id.split('.').count();
     (2..=8).contains(&parts)
-        && id.len() <= MAX_ID
+        && id.len() <= MAX_PACKAGE
         && id.split('.').all(|part| !part.is_empty())
         && !id
             .chars()
@@ -100,14 +84,9 @@ impl Row {
 }
 
 /// The answer among what the script printed. Without one the script failed.
-pub fn read(output: &str) -> (Access, Vec<Application>) {
-    let answer = output
-        .lines()
-        .rev()
-        .find_map(|line| line.trim().strip_prefix(MARK))
-        .and_then(|json| serde_json::from_str::<Answer>(json).ok());
-    let Some(answer) = answer else {
-        return (Access::Failed(0), Vec::new());
+pub fn read(output: &str) -> (Access, i32, Vec<Application>) {
+    let Some(answer) = marked::<Answer>(output) else {
+        return (Access::Failed, 0, Vec::new());
     };
     let access = match answer.access.as_str() {
         "available" => Access::Available,
@@ -116,7 +95,7 @@ pub fn read(output: &str) -> (Access, Vec<Application>) {
         "no_winget" => Access::NoWinget,
         "unsupported_windows" => Access::UnsupportedWindows,
         "policy" => Access::Policy,
-        _ => Access::Failed(answer.code),
+        _ => Access::Failed,
     };
     let mut applications = Vec::new();
     if access == Access::Available {
@@ -127,7 +106,80 @@ pub fn read(output: &str) -> (Access, Vec<Application>) {
             .take(MAX_APPLICATIONS)
             .collect();
     }
-    (access, applications)
+    (access, answer.code, applications)
+}
+
+/// The JSON of the last marked line a script printed.
+fn marked<T: serde::de::DeserializeOwned>(output: &str) -> Option<T> {
+    let json = output
+        .lines()
+        .rev()
+        .find_map(|line| line.trim().strip_prefix(MARK))?;
+    serde_json::from_str(json).ok()
+}
+
+impl Application {
+    /// The update as the server sees it.
+    pub fn missing(&self, kind: Kind) -> Missing {
+        let id = application_id(kind == Kind::User, &self.id, &self.available);
+        Missing {
+            item: Some(crate::patches::item(id, 0)),
+            title: format!("{} {}", self.name, self.available),
+            restart: Restart::Unknown as i32,
+            kind: kind as i32,
+            package: self.id.clone(),
+            installed: self.installed.clone(),
+            version: self.available.clone(),
+            ..Missing::default()
+        }
+    }
+
+    /// The script that installs exactly this version in the given kind's own scope. The values
+    /// arrive encoded, so none of their characters means anything to the shell.
+    pub fn update(&self, kind: Kind) -> String {
+        let text = |name: &str, value: &str| {
+            let encoded = base64::engine::general_purpose::STANDARD.encode(value);
+            format!(
+                "${name} = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded}'))\n"
+            )
+        };
+        let scope = match kind {
+            Kind::User => "UserOrUnknown",
+            Kind::Machine | Kind::Windows => "SystemOrUnknown",
+        };
+        [
+            COMMON,
+            &text("id", &self.id),
+            &text("version", &self.available),
+            &text("scope", scope),
+            UPDATE,
+        ]
+        .concat()
+    }
+}
+
+#[derive(Deserialize)]
+struct Updated {
+    status: String,
+    #[serde(default)]
+    restart: bool,
+    #[serde(default)]
+    code: i32,
+}
+
+/// How an update ended: its outcome, the installer's or WinGet's code, and whether the device
+/// has to restart.
+pub fn updated(output: &str) -> (Outcome, i32, bool) {
+    let Some(answer) = marked::<Updated>(output) else {
+        return (Outcome::Failed, 0, false);
+    };
+    let outcome = match answer.status.as_str() {
+        "Ok" => Outcome::Installed,
+        "NoApplicableUpgrade" | "NoApplicableInstallers" => Outcome::NotOffered,
+        "PackageAgreementsNotAccepted" => Outcome::Terms,
+        _ => Outcome::Failed,
+    };
+    (outcome, answer.code, answer.restart)
 }
 
 /// The user's own applications: the user also sees every machine-wide one, and an application
@@ -169,7 +221,7 @@ mod tests {
         );
         assert_eq!(
             read(&output),
-            (Access::Available, vec![application("Mozilla.Firefox")])
+            (Access::Available, 0, vec![application("Mozilla.Firefox")])
         );
     }
 
@@ -179,13 +231,35 @@ mod tests {
             ("no_module", Access::NoModule),
             ("no_winget", Access::NoWinget),
             ("policy", Access::Policy),
-            ("something_new", Access::Failed(-5)),
+            ("something_new", Access::Failed),
         ] {
             let line = format!(r#"{MARK}{{"access":"{name}","code":-5}}"#);
-            assert_eq!(read(&line), (access, Vec::new()));
+            assert_eq!(read(&line), (access, -5, Vec::new()));
         }
-        assert_eq!(read("nothing").0, Access::Failed(0));
-        assert_eq!(read(&format!("{MARK}{{broken")).0, Access::Failed(0));
+        assert_eq!(read("nothing").0, Access::Failed);
+        assert_eq!(read(&format!("{MARK}{{broken")).0, Access::Failed);
+    }
+
+    #[test]
+    fn an_updates_end_is_read_from_the_answer() {
+        let ended = |json: &str| updated(&format!("{MARK}{json}"));
+        assert_eq!(
+            ended(r#"{"status":"Ok","restart":true,"code":0}"#),
+            (Outcome::Installed, 0, true)
+        );
+        assert_eq!(
+            ended(r#"{"status":"InstallError","code":1603}"#),
+            (Outcome::Failed, 1603, false)
+        );
+        assert_eq!(
+            ended(r#"{"status":"PackageAgreementsNotAccepted"}"#).0,
+            Outcome::Terms
+        );
+        assert_eq!(
+            ended(r#"{"status":"NoApplicableUpgrade"}"#).0,
+            Outcome::NotOffered
+        );
+        assert_eq!(updated("").0, Outcome::Failed);
     }
 
     #[test]

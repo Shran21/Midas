@@ -44,7 +44,12 @@ pub async fn run_agent(
             scripts: Some(|root| Ok(std::sync::Arc::new(win::scripts::Scripts::new(root)?))),
             restarter: Some(std::sync::Arc::new(win::restart::Windows)),
             uptime: Some(win::restart::uptime),
-            updater: Some(std::sync::Arc::new(win::patches::WindowsUpdate)),
+            updater: Some(|root, windows, applications| {
+                std::sync::Arc::new(win::patches::Sources {
+                    windows,
+                    applications: applications.then_some(root),
+                })
+            }),
             sessions,
             inventory: Some(std::sync::Arc::new(win::inventory::collect)),
             health: Some(std::sync::Arc::new(win::health::check)),

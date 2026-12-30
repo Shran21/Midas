@@ -1,11 +1,13 @@
 //! Windows Update through its own agent and the source the device is configured for, WSUS
 //! included. Only software updates are handled; drivers are left to Windows and the operator.
+//! Applications come from WinGet, in the context that installed them.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 
-use midas_agent_core::patches::{Installed, Updater, item};
+use midas_agent_core::patches::{Installed, Searched, Updater, item};
 use midas_protocol::patches::{
-    ItemResult, MAX_ARTICLES, MAX_MISSING, MAX_TITLE, Missing, Outcome, Restart,
+    Access, ItemResult, Kind, MAX_ARTICLES, MAX_MISSING, MAX_TITLE, Missing, Outcome, Restart,
+    Source,
 };
 use uuid::Uuid;
 use windows::{
@@ -25,7 +27,12 @@ use windows::{
 
 const CRITERIA: &str = "IsInstalled=0 and IsHidden=0 and Type='Software'";
 
-pub struct WindowsUpdate;
+/// What the configuration turned on.
+pub struct Sources {
+    pub windows: bool,
+    /// Where WinGet is run from.
+    pub applications: Option<PathBuf>,
+}
 
 /// COM for the length of one operation on its thread.
 struct Com;
@@ -150,6 +157,7 @@ fn missing(update: &IUpdate) -> Result<Option<Missing>> {
             restart: restart(update.InstallationBehavior()?.RebootBehavior()?) as i32,
             terms,
             interactive,
+            ..Missing::default()
         }))
     }
 }
@@ -259,12 +267,77 @@ fn install(items: &[(Uuid, i32)]) -> Result<Installed> {
     }
 }
 
-impl Updater for WindowsUpdate {
-    fn search(&self) -> std::result::Result<Vec<Missing>, i32> {
-        search().map_err(|error| error.code().0)
+impl Updater for Sources {
+    fn search(&self) -> Searched {
+        let mut found = Searched::default();
+        if self.windows {
+            let (access, code) = match search() {
+                Ok(missing) => {
+                    found.missing = missing;
+                    (Access::Available, 0)
+                }
+                Err(error) => (Access::Failed, error.code().0),
+            };
+            found.sources.push(Source {
+                kind: Kind::Windows as i32,
+                access: access as i32,
+                code,
+            });
+        }
+        if let Some(root) = &self.applications {
+            for (kind, listed) in super::applications::both(root) {
+                found.sources.push(Source {
+                    kind: kind as i32,
+                    access: listed.access as i32,
+                    code: listed.code,
+                });
+                found
+                    .missing
+                    .extend(listed.found.iter().map(|one| one.missing(kind)));
+            }
+        }
+        found
     }
+
     fn install(&self, items: &[(Uuid, i32)]) -> std::result::Result<Installed, i32> {
-        install(items).map_err(|error| error.code().0)
+        // Application ids are derived, not Windows Update's own, and carry no revision.
+        let (applications, updates): (Vec<_>, Vec<_>) = items
+            .iter()
+            .copied()
+            .partition(|(id, _)| id.get_version_num() == 8);
+        let mut installed = Installed {
+            results: Vec::new(),
+            restart: false,
+        };
+        let mut failure = None;
+        if self.windows && !updates.is_empty() {
+            match install(&updates) {
+                Ok(done) => installed = done,
+                Err(error) => failure = Some(error.code().0),
+            }
+        }
+        if let Some(root) = &self.applications
+            && !applications.is_empty()
+        {
+            let done = super::applications::update(root, &applications);
+            installed.results.extend(done.results);
+            installed.restart |= done.restart;
+        }
+        match failure {
+            // The applications' results count, even when Windows Update failed as a whole.
+            Some(code) if installed.results.is_empty() => Err(code),
+            Some(code) => {
+                installed
+                    .results
+                    .extend(updates.iter().map(|(id, revision)| ItemResult {
+                        item: Some(item(*id, *revision)),
+                        outcome: Outcome::Failed as i32,
+                        code,
+                    }));
+                Ok(installed)
+            }
+            None => Ok(installed),
+        }
     }
 }
 

@@ -3,12 +3,35 @@ import type { PatchRun } from "./model";
 type State = Pick<PatchRun, "status" | "reason">;
 
 const hu = {
-  title: "Windows-frissítések",
+  title: "Frissítések",
+  kind: {
+    windows: "Windows",
+    machine: "gépszintű alkalmazás",
+    user: "a felhasználó alkalmazása",
+  },
+  source: {
+    windows: "Windows-frissítések",
+    machine: "Gépszintű alkalmazások (WinGet)",
+    user: "A bejelentkezett felhasználó alkalmazásai (WinGet)",
+  },
+  access: {
+    failed: "a keresés nem sikerült",
+    no_powershell7: "nem elérhető, a gépen nincs PowerShell 7",
+    no_module: "nem elérhető, hiányzik a WinGet PowerShell-modulja",
+    no_winget: "nem elérhető, a WinGet nincs telepítve",
+    unsupported_windows: "nem elérhető ezen a Windows-kiadáson",
+    policy: "csoportházirend tiltja",
+    no_user: "nincs bejelentkezett felhasználó",
+  } as Record<string, string>,
+  route:
+    "Ahol a WinGet nem érhető el, ott az alkalmazás ezen az úton nem frissíthető.",
+  onDevices: (count: number) => `${count} gépen`,
+  installedNow: (version: string) => `most: ${version}`,
   hint: "A jóváhagyott frissítés a gép karbantartási ablakában települ. Kezdd egy próbacsoporttal, és csak utána hagyd jóvá mindenkinek. A jóváhagyás egy pontos verzióra szól.",
   handled: (count: number) => `${count} gép kezeli innen a frissítéseit.`,
   none: "Egyik gép sem jelentett hiányzó frissítést.",
   noDevices:
-    "Még egyik gépen sincs bekapcsolva a frissítéskezelés. A gép rendszergazdája az agent „updates” beállításával kapcsolhatja be.",
+    "Még egyik gépen sincs bekapcsolva a frissítéskezelés. A gép rendszergazdája az agent „updates” (Windows) és „applications” (alkalmazások) beállításával kapcsolhatja be.",
   missingOn: (count: number) => `${count} gépen hiányzik`,
   severity: {
     critical: "kritikus",
@@ -44,12 +67,11 @@ const hu = {
     "A jóváhagyás visszavonva. A már megkezdett telepítés nem szakad meg.",
   past: "Korábbi jóváhagyások",
   device: "Frissítések",
-  off: "Ezen a gépen nincs bekapcsolva a frissítéskezelés. A gép rendszergazdája az agent „updates” beállításával kapcsolhatja be.",
+  off: "Ezen a gépen nincs bekapcsolva a frissítéskezelés. A gép rendszergazdája az agent „updates” (Windows) és „applications” (alkalmazások) beállításával kapcsolhatja be.",
   linux: "Linux-gépek frissítését a rendszer még nem kezeli.",
-  searched: (time: string) => `Utolsó sikeres keresés: ${time}`,
-  notSearched: "Még nem futott sikeres keresés.",
-  searchFailed: (code: string) =>
-    `A legutóbbi keresés nem sikerült (${code}); a lista a korábbi állapotot mutatja.`,
+  searched: (time: string) => `utolsó sikeres keresés: ${time}`,
+  notSearched: "Még nem érkezett keresési eredmény.",
+  stale: "a lista a korábbi állapotot mutatja",
   search: "Keresés most",
   searching: "Keresés kérve. Az eredmény percekig is eltarthat.",
   current: "Nem hiányzik frissítés.",
@@ -64,6 +86,7 @@ const hu = {
     terms: "licencfeltétel elfogadására vár",
     interactive: "felhasználót igényel",
     restart_first: "előbb újraindítás kell",
+    no_user: "nem volt bejelentkezett felhasználó",
   } as Record<string, string>,
   status: ({ status, reason }: State): string => {
     switch (status) {
@@ -100,6 +123,9 @@ const hu = {
             some_failed: "Nem minden frissítés települt",
             interrupted: "A telepítés megszakadt",
             system: "A Windows Update hibát jelzett",
+            no_user:
+              "Nem volt bejelentkezett felhasználó; egy óra múlva újra próbáljuk",
+            unconfirmed: "Egy napon belül nem lehetett ellenőrizni",
           }[reason ?? ""] ?? "Sikertelen"
         );
     }
@@ -111,7 +137,30 @@ const en: {
     ? string
     : (typeof hu)[Key];
 } = {
-  title: "Windows updates",
+  title: "Updates",
+  kind: {
+    windows: "Windows",
+    machine: "machine-wide application",
+    user: "the user's application",
+  },
+  source: {
+    windows: "Windows updates",
+    machine: "Machine-wide applications (WinGet)",
+    user: "Applications of the signed-in user (WinGet)",
+  },
+  access: {
+    failed: "the search failed",
+    no_powershell7: "not available, the device has no PowerShell 7",
+    no_module: "not available, WinGet's PowerShell module is missing",
+    no_winget: "not available, WinGet is not installed",
+    unsupported_windows: "not available on this edition of Windows",
+    policy: "blocked by group policy",
+    no_user: "nobody is signed in",
+  },
+  route:
+    "Where WinGet is not available, applications cannot be updated this way.",
+  onDevices: (count) => (count === 1 ? "on 1 device" : `on ${count} devices`),
+  installedNow: (version) => `now: ${version}`,
   hint: "An approved update is installed in the device's maintenance window. Start with a trial group and approve it for everyone afterwards. An approval is for one exact revision.",
   handled: (count) =>
     count === 1
@@ -119,7 +168,7 @@ const en: {
       : `${count} devices get their updates from here.`,
   none: "No device reported a missing update.",
   noDevices:
-    'Update management is not turned on for any device yet. An administrator of the device turns it on with the agent\'s "updates" setting.',
+    'Update management is not turned on for any device yet. An administrator of the device turns it on with the agent\'s "updates" (Windows) and "applications" settings.',
   missingOn: (count) =>
     count === 1 ? "missing on 1 device" : `missing on ${count} devices`,
   severity: {
@@ -156,12 +205,11 @@ const en: {
     "The approval is withdrawn. An installation that already started is not interrupted.",
   past: "Earlier approvals",
   device: "Updates",
-  off: 'Update management is not turned on for this device. An administrator of the device turns it on with the agent\'s "updates" setting.',
+  off: 'Update management is not turned on for this device. An administrator of the device turns it on with the agent\'s "updates" (Windows) and "applications" settings.',
   linux: "Updates of Linux devices are not managed yet.",
-  searched: (time) => `Last successful search: ${time}`,
-  notSearched: "No search has succeeded yet.",
-  searchFailed: (code) =>
-    `The latest search failed (${code}); the list shows the earlier state.`,
+  searched: (time) => `last successful search: ${time}`,
+  notSearched: "No search result has arrived yet.",
+  stale: "the list shows the earlier state",
   search: "Search now",
   searching: "Search requested. The result may take minutes.",
   current: "No update is missing.",
@@ -176,6 +224,7 @@ const en: {
     terms: "waits for consent to its terms",
     interactive: "needs a user",
     restart_first: "needs a restart first",
+    no_user: "nobody was signed in",
   },
   status: ({ status, reason }) => {
     switch (status) {
@@ -212,6 +261,8 @@ const en: {
             some_failed: "Not every update was installed",
             interrupted: "The installation was interrupted",
             system: "Windows Update reported an error",
+            no_user: "Nobody was signed in; it is tried again in an hour",
+            unconfirmed: "It could not be checked within a day",
           }[reason ?? ""] ?? "Failed"
         );
     }

@@ -34,7 +34,11 @@ export function UpdateFacts({
   language: Language;
 }) {
   const c = patchCopy[language];
+  const application = update.kind !== "windows";
   const facts = [
+    application && c.kind[update.kind],
+    application && update.package,
+    update.installed && c.installedNow(update.installed),
     ...update.articles.map((number) => `KB${number}`),
     c.severity[update.severity] ?? update.severity,
     size(update.bytes, language),
@@ -145,6 +149,23 @@ export function Patches(props: Props) {
         <p className="muted">
           {overview.devices === 0 ? c.noDevices : c.handled(overview.devices)}
         </p>
+      )}
+      {overview && overview.unavailable.length > 0 && (
+        <div className="notice">
+          <div>
+            <ul className="plain-list">
+              {overview.unavailable.map((source) => (
+                <li key={`${source.kind}-${source.access}`}>
+                  {c.source[source.kind]}: {c.onDevices(source.devices)}{" "}
+                  {c.access[source.access] ?? source.access}
+                </li>
+              ))}
+            </ul>
+            {overview.unavailable.some((one) => one.kind !== "windows") && (
+              <p>{c.route}</p>
+            )}
+          </div>
+        </div>
       )}
       {overview && overview.devices > 0 && overview.missing.length === 0 && (
         <p className="muted">{c.none}</p>

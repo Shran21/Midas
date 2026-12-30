@@ -282,6 +282,9 @@ async fn collect(paths: &Paths, config: &Config, state: &watch::Sender<State>) {
 /// Keeps the agent enrolled and connected until `shutdown` becomes true.
 pub type OpenScripts = fn(std::path::PathBuf) -> std::io::Result<Arc<dyn crate::script::Runner>>;
 
+pub type OpenUpdater =
+    fn(std::path::PathBuf, updates: bool, applications: bool) -> Arc<dyn crate::patches::Updater>;
+
 /// What a platform adds to the shared agent logic.
 #[derive(Clone, Default)]
 pub struct Probes {
@@ -294,8 +297,9 @@ pub struct Probes {
     /// Restarts this platform; offered only when the configuration turns restarts on.
     pub restarter: Option<Arc<dyn crate::restart::Restarter>>,
     pub uptime: Option<fn() -> Option<u64>>,
-    /// The platform's update mechanism; used only when the configuration turns updates on.
-    pub updater: Option<Arc<dyn crate::patches::Updater>>,
+    /// Opens the platform's update mechanisms on a working directory, for those of the operating
+    /// system and of applications the configuration turns on.
+    pub updater: Option<OpenUpdater>,
     pub inventory: Option<crate::inventory::Collector>,
     pub health: Option<crate::health::Checker>,
     /// Health check ids the platform implements; each becomes a `health.<id>` capability.
@@ -434,10 +438,12 @@ pub async fn serve(
         });
     let patches = probes
         .updater
-        .filter(|_| config.updates)
-        .and_then(|updater| {
+        .filter(|_| config.updates || config.applications)
+        .and_then(|open| {
             let (tenant, device) = crate::enrollment::device_identity(&certificate)?;
-            crate::patches::Host::open(updater, paths.root.join("updates"), tenant, device)
+            let root = paths.root.join("updates");
+            let updater = open(root.join("work"), config.updates, config.applications);
+            crate::patches::Host::open(updater, root, tenant, device)
                 .inspect_err(|error| {
                     tracing::error!(%error, "updates disabled: no place to write them down");
                 })
