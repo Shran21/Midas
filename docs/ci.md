@@ -16,6 +16,8 @@ Az eszközök verziója és archívumának SHA-256 összege a telepítőszkriptb
 
 A natív OpenSSL első fordítása hosszabb. A Rust-függőségek és fordítási eredményeik gyorsítótára platformhoz, toolchainhez, függőséglistához és fordítási beállításokhoz kötött. Csak sikeres main-feltöltés menthet gyorsítótárat; a projekt saját csomagjait nem mentjük bele. A lint, teszt, adatbázispróba és kiadási build gyorsítótár-találat esetén is lefut.
 
+A `Server installation (Linux)` feladat elkészíti a szerver és az agent csomagjait, aláírt próbatárolóba teszi őket, majd hat Linux-rendszeren végigviszi a [telepítést és a frissítést](telepites-linux.md#mit-igazol-a-ci). A tároló kulcsa eldobható, és a gépek konténerek; a próba fejlesztői gépen nem indul el.
+
 ### Helyi futtatás
 
 Windows/Linux x86_64 rendszeren a projekt gyökeréből:
@@ -47,6 +49,8 @@ The `Foundations` workflow runs formatting, lint, tests and release builds on fr
 Tool versions and archive SHA-256 hashes are pinned in the installer. Workflows have read-only permissions, checkout does not retain credentials, and external actions are pinned to commits. Dependency updates require a separately reviewed change.
 
 Initial native OpenSSL compilation takes longer. Rust dependency artifacts are cached by platform, toolchain, dependency manifests and compiler settings. Only successful main pushes save caches; workspace crates are excluded. Lint, tests, database checks and release builds still run on cache hits.
+
+The `Server installation (Linux)` job builds the packages of the server and the agent, puts them into a signed trial repository and goes through [installation and upgrade](telepites-linux.md#what-does-ci-verify) on six Linux systems. The repository key is thrown away and the machines are containers; the trial refuses to start on a development machine.
 
 ### Local execution
 

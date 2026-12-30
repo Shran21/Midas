@@ -161,6 +161,27 @@ impl Mailer {
             from,
         })
     }
+
+    /// Signs in to the mail server and, when an address is given, sends it a test message.
+    pub async fn test(&self, to: Option<&str>) -> std::result::Result<(), String> {
+        let Self::Smtp { transport, from } = self else {
+            return Err("no mail server is set up".into());
+        };
+        let failed = |error: lettre::transport::smtp::Error| error.to_string();
+        let Some(to) = to else {
+            return match transport.test_connection().await.map_err(failed)? {
+                true => Ok(()),
+                false => Err("the mail server does not accept messages".into()),
+            };
+        };
+        let message = Message::builder()
+            .from(from.clone())
+            .to(to.parse().map_err(|_| "invalid e-mail address")?)
+            .subject("MIDAS: próbalevél / test message")
+            .body("A MIDAS-szerver riasztási levelei megérkeznek erre a címre.\n\nAlert e-mails of the MIDAS server reach this address.\n".to_owned())
+            .map_err(|error| error.to_string())?;
+        transport.send(message).await.map(|_| ()).map_err(failed)
+    }
 }
 
 type DueRow = (

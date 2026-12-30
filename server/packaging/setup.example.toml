@@ -1,0 +1,40 @@
+# Copy this file, fill it in, then run: midas-setup install --config <file>
+# Description: https://github.com/Shran21/Midas/blob/main/docs/telepites-linux.md
+
+# Name of the web panel. Passkeys are bound to it, so it cannot be changed later.
+web_host = "midas.example.com"
+# Name the agents connect to, on port 8444. It may be the same as web_host.
+agent_host = "midas.example.com"
+# listen = "::"            # also answer on IPv6
+# web_port = 443
+# agent_port = 8444
+
+# Either your own certificate: PEM files, the server's certificate first, then the intermediates.
+[certificate]
+cert = "/root/midas-tls/fullchain.pem"
+key = "/root/midas-tls/privkey.pem"
+# ca = "/root/midas-tls/root.pem"   # your own root, when it is not a public one
+
+# Or Let's Encrypt: both names have to lead to this machine on port 443.
+# [acme]
+# contact = "admin@example.com"
+# accept_terms = true               # after reading https://letsencrypt.org/repository/
+# production = true                 # false: the test issuer, which browsers do not trust
+
+# Relay for remote support, for devices that cannot be reached directly.
+[relay]
+host = "midas.example.com"
+address = "203.0.113.10"            # this machine's public IPv4 address
+# address6 = "2001:db8::10"
+
+# Mail server for alerts.
+# [mail]
+# host = "smtp.example.com"
+# port = 587
+# security = "starttls"             # or "tls"
+# from = "MIDAS <midas@example.com>"
+# user = "midas@example.com"
+# password_file = "/root/midas-smtp-password"
+
+# [database]
+# port = 5432                       # of the PostgreSQL 18 cluster on this machine

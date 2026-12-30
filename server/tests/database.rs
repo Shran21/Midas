@@ -18,6 +18,8 @@ mod authorization;
 mod directory;
 #[path = "support/enrollment.rs"]
 mod enrollment;
+#[path = "support/install.rs"]
+mod install;
 #[path = "support/remote_decisions.rs"]
 mod remote_decisions;
 #[path = "support/remote_grants.rs"]
@@ -166,6 +168,7 @@ async fn postgres_isolates_tenants_and_reused_connections() {
         applied,
         midas_server::database::MIGRATIONS.iter().count() as i64
     );
+    install::installer_accounts_and_atomic_updates(&options, &mut admin).await;
     assert!(Database::connect(&url, true, 1).await.is_err());
     assert!(Database::connect(&migrator_url, true, 1).await.is_err());
     assert!(migrate(&runtime_url, true).await.is_err());

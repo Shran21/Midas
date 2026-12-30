@@ -4,7 +4,11 @@
 
 ## Magyar
 
-A `just dev` továbbra is csak loopback HTTP-kiszolgálót indít. A HTTPS külön bekapcsolható, TLS 1.3 protokollal. A szerver egyelőre állapotvégpontot és elkülönített agentútvonalakat ad; nincs bejelentkezés, beiratkoztatás vagy távoli művelet.
+A `just dev` csak loopback HTTP-kiszolgálót indít. A HTTPS külön bekapcsolható, TLS 1.3 protokollal. Éles szerverhez a [telepítő](telepites-linux.md) állítja be az itt leírtakat. Minden indítási beállítás környezeti változóból is megadható (`midas-server --help`).
+
+### Webpanel
+
+A `--web-dir` (`MIDAS_WEB_DIR`) a `pnpm build` eredményét (`web-panel/dist`) adja ki. A szerver induláskor a memóriába tölti, ezért kérés soha nem ér a fájlrendszerhez, és új panelhez újraindítás kell. Szokatlan nevű vagy típusú fájl esetén az indítás leáll. A böngésző csak a saját címről futtathat programot (`Content-Security-Policy`), más oldal nem ágyazhatja be a panelt, és a gzipet ismerő böngésző tömörített fájlt kap. Enélkül csak az API működik.
 
 ### Saját tanúsítvány
 
@@ -60,7 +64,11 @@ A tesztek valódi helyi TLS-kapcsolatot, HTTPS-állapotválaszt, helyes/idegen/h
 
 ## English
 
-`just dev` remains loopback-only HTTP. HTTPS uses TLS 1.3 and is explicitly enabled with `--tls-cert` and `--tls-key`. The chain starts with the server certificate; its private key must match. Invalid configuration fails startup without falling back to HTTP. Clients must trust the chain and verify the hostname.
+`just dev` is loopback-only HTTP. For a real server the [installer](telepites-linux.md#english) sets up what is described here. Every startup option can also come from an environment variable (`midas-server --help`).
+
+`--web-dir` (`MIDAS_WEB_DIR`) serves the result of `pnpm build` (`web-panel/dist`). The server loads it into memory at startup, so no request ever reaches the file system and a new panel needs a restart. A file with an unusual name or kind stops the startup. The browser may run programs only from the server's own address (`Content-Security-Policy`), no other site can embed the panel, and browsers that accept gzip get compressed files. Without it only the API works.
+
+HTTPS uses TLS 1.3 and is explicitly enabled with `--tls-cert` and `--tls-key`. The chain starts with the server certificate; its private key must match. Invalid configuration fails startup without falling back to HTTP. Clients must trust the chain and verify the hostname.
 
 Add `--agent-bind` and `--agent-ca` for a separate mandatory-client-certificate listener; `--agent-ca-key` is the agent CA private key that enables enrollment, and the agent listener requires a database and that key. Optional `--agent-crl` loads PEM revocation lists and rejects invalid or expired revocation data. CA/CRL changes require restart. Both listeners share the server certificate, which must cover their hostnames.
 

@@ -1,27 +1,31 @@
-"""Fails when the Linux agent unit's systemd exposure score rises above the limit."""
+"""Fails when the exposure score of a MIDAS systemd unit rises above its limit."""
 
 import pathlib
 import re
 import subprocess
 import sys
 
-LIMIT = 3.0
-UNIT = pathlib.Path("agent/agent-linux/packaging/midas-agent.service")
+# The server may bind port 443, which its unit has to pay for with a capability.
+UNITS = {
+    "agent/agent-linux/packaging/midas-agent.service": 3.0,
+    "server/packaging/midas-server.service": 3.0,
+}
 
-result = subprocess.run(
-    ["systemd-analyze", "security", "--offline=yes", "--no-pager", str(UNIT)],
-    capture_output=True,
-    text=True,
-)
-print(result.stdout)
-print(result.stderr, file=sys.stderr)
-match = re.search(r"Overall exposure level for \S+: (\d+(?:\.\d+)?)", result.stdout + result.stderr)
-if not match:
-    raise SystemExit("systemd-analyze did not report an exposure level")
-score = float(match.group(1))
-print(f"exposure {score} (limit {LIMIT})")
-if score > LIMIT:
-    raise SystemExit(f"unit exposure {score} exceeds {LIMIT}")
+for unit, limit in UNITS.items():
+    result = subprocess.run(
+        ["systemd-analyze", "security", "--offline=yes", "--no-pager", unit],
+        capture_output=True,
+        text=True,
+    )
+    print(result.stdout)
+    print(result.stderr, file=sys.stderr)
+    match = re.search(r"Overall exposure level for \S+: (\d+(?:\.\d+)?)", result.stdout + result.stderr)
+    if not match:
+        raise SystemExit(f"systemd-analyze did not report an exposure level for {unit}")
+    score = float(match.group(1))
+    print(f"{unit}: exposure {score} (limit {limit})")
+    if score > limit:
+        raise SystemExit(f"{unit}: exposure {score} exceeds {limit}")
 binary = pathlib.Path("target/release/midas-agent-linux")
 started = subprocess.run([str(binary), "--help"], capture_output=True, text=True)
 if started.returncode != 0 or "enroll" not in started.stdout:

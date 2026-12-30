@@ -1,0 +1,12 @@
+getent group midas >/dev/null || groupadd -r midas
+getent passwd midas >/dev/null || useradd -r -g midas -d /var/lib/midas \
+    -s /sbin/nologin -c "MIDAS server" midas
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    if [ -f /etc/midas/setup.toml ]; then
+        midas-setup upgrade
+    else
+        echo "To set up the server: midas-setup install --config <file>"
+        echo "Sample: /usr/share/midas/setup.example.toml"
+    fi
+fi

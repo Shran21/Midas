@@ -6,7 +6,7 @@ A MIDAS fejlesztés alatt álló, saját szerveren üzemeltethető, nyílt forr�
 
 ## Állapot
 
-Az agent- és monitorozási fázis kapuja lezárult; a távsegítés fejlesztése folyamatban van. A szerver, a Windows/Linux agent, az eszközleltár, a monitorozás és a magyar–angol, világos/sötét webpanel megvalósítása elérhető. A Windows-munkamenetek lekérdezése és a hozzáférési feltételek ellenőrzése működik; a tényleges távoli kép- és beviteli kapcsolat még nincs bekötve az adminpanelbe. A 0–5. fázis feladatai a [GitHub Projectben](https://github.com/users/Shran21/projects/4) követhetők: 97 ütemezett tétel és 6 külön javaslat. A [kézi elfogadási próbák](docs/vegso-ellenorzes.md) a fejlesztés végén következnek.
+A monitorozás, a [távsegítés](docs/fazisok/2-fazis.md) és az [automatizált karbantartás](docs/fazisok/3-fazis.md) fejlesztése elkészült és automatizáltan ellenőrzött; a kézi elfogadás hátravan. A megerősítés és a pilot előkészítése folyik, elsőként a [szerver telepítője](docs/telepites-linux.md). Kiadás még nincs. A 0–5. fázis feladatai a [GitHub Projectben](https://github.com/users/Shran21/projects/4) követhetők: 97 ütemezett tétel és 6 külön javaslat. A [kézi elfogadási próbák](docs/vegso-ellenorzes.md) a fejlesztés végén következnek.
 
 - A [rendszerterv](docs/rendszerterv.md) tartalmazza az architektúrát, a platformokat, a biztonsági modellt és az ütemtervet.
 - A [működési követelmények](docs/kovetelmenyek.md) írják le az agent és az adminpanel használatát, a jogosultságokat és az elfogadási próbákat.
@@ -55,7 +55,7 @@ MIDAS is a self-hosted, open-source remote monitoring and management platform un
 
 ### Status
 
-The agent and monitoring phase gate is closed; remote support is under development. Implementations of the server, Windows/Linux agents, inventory, monitoring and Hungarian/English light/dark web panel are available. Windows session discovery and access checks work; actual remote video and input are not connected to the admin panel yet. Phases 0–5 are tracked in the [GitHub Project](https://github.com/users/Shran21/projects/4): 97 scheduled items and 6 separate proposals. [Manual acceptance trials](docs/vegso-ellenorzes.md#english) are deferred until the end of development.
+Monitoring, [remote support](docs/fazisok/2-fazis.md#english) and [automated maintenance](docs/fazisok/3-fazis.md#english) are developed and automatically verified; manual acceptance is still ahead. Hardening and the preparation of the pilot are under way, starting with the [server installer](docs/telepites-linux.md#english). There is no release yet. Phases 0–5 are tracked in the [GitHub Project](https://github.com/users/Shran21/projects/4): 97 scheduled items and 6 separate proposals. [Manual acceptance trials](docs/vegso-ellenorzes.md#english) are deferred until the end of development.
 
 - The [system plan](docs/rendszerterv.md#english) covers architecture, platforms, security and delivery.
 - The [operating requirements](docs/kovetelmenyek.md#english) describe the agent and admin panel, permissions and acceptance trials.

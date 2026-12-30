@@ -23,7 +23,7 @@ A migrációs fiók kapcsolatát a `MIDAS_MIGRATION_DATABASE_URL` környezeti v�
 cargo run --locked -p midas-server --bin midas-db
 ```
 
-A migrációk a binárisba kerülnek, sorszámuk és ellenőrzőösszegük nyilvántartott. Az újrafuttatás a már alkalmazott változást nem ismétli meg. A futó szerver nem futtat migrációt, és nem igényli a migrációs fiók titkát.
+A migrációk a binárisba kerülnek, sorszámuk és ellenőrzőösszegük nyilvántartott. Az újrafuttatás a már alkalmazott változást nem ismétli meg. A hiányzó migrációk egyetlen tranzakcióban futnak: hiba esetén egyik sem marad érvényben. Telepített szerveren mindezt a [telepítő](telepites-linux.md#frissítés) végzi, mentéssel együtt. A futó szerver nem futtat migrációt, és nem igényli a migrációs fiók titkát.
 
 A szerver közvetlenül az SQLx PostgreSQL-meghajtóját és közös magját használja; SQLite-, MySQL- és SQLx-makrófüggőség nincs. A build az SQLx saját migrációfeloldójával ágyazza be az SQL-fájlokat, az eredeti verzióval, leírással, tranzakciós beállítással és ellenőrzőösszeggel. A név szerinti sorleképezés csak PostgreSQL-re készül. Az integrációs próba a szokásos SQLx-feloldóval létrehozott adatbázison is ellenőrzi a beágyazott migrációk újrafuttatását.
 
@@ -55,7 +55,7 @@ The server uses PostgreSQL 18 and embedded SQLx migrations. The initial schema s
 
 Create a dedicated empty `midas` database and run `server/database/bootstrap.sql` as its administrator. It creates the no-login `midas_owner` and `midas_runtime` roles, a dedicated schema and revokes general CREATE access to `public`. Use a separate login for each role. Runtime credentials must not own the database or schema, be a superuser, bypass RLS, create roles/databases, replicate or hold the owner role, including non-inherited membership. Set passwords through a secret store or interactive `psql \password`, never command-line arguments or Git. The runtime role can only read and append [audit tables](audit.md#english).
 
-Provide migration credentials through `MIDAS_MIGRATION_DATABASE_URL` and run `cargo run --locked -p midas-server --bin midas-db`. Migration versions/checksums are recorded, and rerunning does not repeat applied changes. The running service does not migrate or need migration credentials.
+Provide migration credentials through `MIDAS_MIGRATION_DATABASE_URL` and run `cargo run --locked -p midas-server --bin midas-db`. Migration versions/checksums are recorded, and rerunning does not repeat applied changes. Missing migrations run in a single transaction: after a failure none of them stays. On an installed server the [installer](telepites-linux.md#upgrade) does all this, together with a backup. The running service does not migrate or need migration credentials.
 
 Set `MIDAS_DATABASE_URL` for the runtime login. Without it, the existing preview and liveness endpoint continue to work. An invalid or overprivileged configured database fails startup. `MIDAS_DATABASE_POOL_SIZE` is a positive integer, default 8, with no mandatory idle connections. Startup and new connections validate role attributes and RLS prerequisites.
 

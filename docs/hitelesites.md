@@ -42,7 +42,7 @@ Az első adminisztrátort a kiszolgáló gazdagépén futtatott parancs engedél
 cargo run --locked -p midas-server --bin midas-setup
 ```
 
-A parancs csak akkor ad egyszer használható, alapból 30 perces (`MIDAS_SETUP_MINUTES`, legfeljebb 1440) beállító hivatkozást, ha még nincs platformadminisztrátor. Az új hivatkozás érvényteleníti a korábbi, fel nem használtakat. A titok a hivatkozás `#setup=` részében van, ezért a böngésző nem küldi el kérésként, és a webpanel azonnal törli a címsorból. Az adatbázis csak lenyomatot tárol. A hivatkozást biztonságos csatornán, közvetlenül az első adminisztrátornak add át.
+Telepített szerveren ugyanez a `sudo midas-setup`. A parancs csak akkor ad egyszer használható, alapból 30 perces (`MIDAS_SETUP_MINUTES`, legfeljebb 1440) beállító hivatkozást, ha még nincs platformadminisztrátor. Az új hivatkozás érvényteleníti a korábbi, fel nem használtakat. A titok a hivatkozás `#setup=` részében van, ezért a böngésző nem küldi el kérésként, és a webpanel azonnal törli a címsorból. Az adatbázis csak lenyomatot tárol. A hivatkozást biztonságos csatornán, közvetlenül az első adminisztrátornak add át.
 
 A webpanel a végleges HTTPS-originen kéri a felhasználónevet és a nevet, majd felhasználó-ellenőrzéses passkeyt regisztrál. A befejezés soron belüli zárral fogyasztja el a felhatalmazást, platformadminisztrátorrá teszi a fiókot, auditál és passkeyes munkamenetet nyit. Lejárt, felhasznált, ismeretlen vagy másodszor beküldött felhatalmazás elutasított; a megszakadt kísérlet ugyanazzal a hivatkozással lejáratig folytatható. Más originről indított kérés elutasított.
 
@@ -92,7 +92,7 @@ A command on the server host authorizes the first administrator. With `MIDAS_DAT
 cargo run --locked -p midas-server --bin midas-setup
 ```
 
-It issues a single-use setup link valid for 30 minutes by default (`MIDAS_SETUP_MINUTES`, at most 1440) only while no platform administrator exists. A new link voids older unused ones. The secret is in the `#setup=` fragment, so browsers do not send it in requests, and the web panel removes it from the address bar at once. The database stores only a digest. Hand the link to the first administrator directly over a secure channel.
+On an installed server the same is `sudo midas-setup`. It issues a single-use setup link valid for 30 minutes by default (`MIDAS_SETUP_MINUTES`, at most 1440) only while no platform administrator exists. A new link voids older unused ones. The secret is in the `#setup=` fragment, so browsers do not send it in requests, and the web panel removes it from the address bar at once. The database stores only a digest. Hand the link to the first administrator directly over a secure channel.
 
 On the final HTTPS origin the web panel asks for a login and name and registers a user-verified passkey. Completion consumes the authorization under a row lock, makes the account platform administrator, audits the event and opens a passkey session. Expired, used, unknown or repeated authorizations are rejected; an interrupted attempt can resume with the same link until it expires. Requests from other origins are rejected.
 

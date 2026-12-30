@@ -1,0 +1,215 @@
+use std::{net::IpAddr, path::PathBuf};
+
+use serde::Deserialize;
+
+use crate::{alerts::SmtpSecurity, config::dns_name};
+
+/// What the administrator decides; everything secret is generated or read from its own file.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    /// Name of the web panel; passkeys are bound to it, so it cannot be changed later.
+    pub web_host: String,
+    #[serde(default = "web_port")]
+    pub web_port: u16,
+    /// Name the agents connect to; it may be the same as `web_host`.
+    pub agent_host: String,
+    #[serde(default = "agent_port")]
+    pub agent_port: u16,
+    #[serde(default = "listen")]
+    pub listen: IpAddr,
+    pub certificate: Option<OwnCertificate>,
+    pub acme: Option<Acme>,
+    pub relay: Option<Relay>,
+    pub mail: Option<Mail>,
+    #[serde(default)]
+    pub database: Database,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnCertificate {
+    pub cert: PathBuf,
+    pub key: PathBuf,
+    /// The root the clients trust, when it is not a public one.
+    pub ca: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Acme {
+    pub contact: String,
+    #[serde(default)]
+    pub accept_terms: bool,
+    #[serde(default)]
+    pub production: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Relay {
+    pub host: String,
+    pub address: std::net::Ipv4Addr,
+    pub address6: Option<std::net::Ipv6Addr>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mail {
+    pub host: String,
+    #[serde(default = "mail_port")]
+    pub port: u16,
+    #[serde(default = "mail_security")]
+    pub security: SmtpSecurity,
+    pub from: String,
+    pub user: Option<String>,
+    pub password_file: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Database {
+    /// Port of the PostgreSQL 18 cluster on this machine.
+    pub port: u16,
+}
+
+impl Default for Database {
+    fn default() -> Self {
+        Self { port: 5432 }
+    }
+}
+
+fn web_port() -> u16 {
+    443
+}
+fn agent_port() -> u16 {
+    8444
+}
+fn listen() -> IpAddr {
+    std::net::Ipv4Addr::UNSPECIFIED.into()
+}
+fn mail_port() -> u16 {
+    587
+}
+fn mail_security() -> SmtpSecurity {
+    SmtpSecurity::Starttls
+}
+
+impl Settings {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let settings: Self =
+            toml::from_str(text).map_err(|error| format!("setup file: {}", error.message()))?;
+        settings.validate()?;
+        Ok(settings)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        for (name, host) in [
+            ("web_host", Some(&self.web_host)),
+            ("agent_host", Some(&self.agent_host)),
+            ("relay.host", self.relay.as_ref().map(|relay| &relay.host)),
+        ] {
+            if let Some(host) = host
+                && !(dns_name(host) && *host == host.to_ascii_lowercase())
+            {
+                return Err(format!(
+                    "{name} must be a full DNS name in lower case, such as midas.example.com"
+                ));
+            }
+        }
+        if self.web_port == 0 || self.agent_port == 0 || self.web_port == self.agent_port {
+            return Err("web_port and agent_port must be two different ports".into());
+        }
+        match (&self.certificate, &self.acme) {
+            (Some(_), None) => {}
+            (None, Some(acme)) => {
+                if self.web_port != 443 {
+                    return Err(
+                        "Let's Encrypt checks the server on port 443; web_port must be 443".into(),
+                    );
+                }
+                if !acme.accept_terms {
+                    return Err(
+                        "read the terms of Let's Encrypt, then set acme.accept_terms = true".into(),
+                    );
+                }
+                if !acme.contact.contains('@') || acme.contact.contains([' ', ':', ',']) {
+                    return Err("acme.contact must be an e-mail address".into());
+                }
+            }
+            _ => return Err("give either [certificate] or [acme]".into()),
+        }
+        if let Some(mail) = &self.mail {
+            if mail.user.is_some() != mail.password_file.is_some() {
+                return Err("mail.user and mail.password_file belong together".into());
+            }
+            let local = mail.host == "localhost"
+                || mail.host.parse::<IpAddr>().is_ok_and(|a| a.is_loopback());
+            if mail.security == SmtpSecurity::None && (!local || mail.user.is_some()) {
+                return Err("mail.security = \"none\" is only for a relay on this machine without a password".into());
+            }
+        }
+        for value in [
+            self.acme.as_ref().map(|acme| acme.contact.as_str()),
+            self.mail.as_ref().map(|mail| mail.host.as_str()),
+            self.mail.as_ref().map(|mail| mail.from.as_str()),
+            self.mail.as_ref().and_then(|mail| mail.user.as_deref()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if value.is_empty() || !plain(value) {
+                return Err(format!(
+                    "this value has a character that is not allowed: {value:?}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn origin(&self) -> String {
+        match self.web_port {
+            443 => format!("https://{}", self.web_host),
+            port => format!("https://{}:{port}", self.web_host),
+        }
+    }
+
+    /// The names the server's certificate has to cover.
+    pub fn hosts(&self) -> Vec<&str> {
+        let mut hosts = vec![self.web_host.as_str()];
+        if self.agent_host != self.web_host {
+            hosts.push(&self.agent_host);
+        }
+        hosts
+    }
+
+    /// Where this machine reaches its own listener.
+    pub fn local(&self, port: u16) -> std::net::SocketAddr {
+        let address = match self.listen {
+            IpAddr::V4(ip) if ip.is_unspecified() => std::net::Ipv4Addr::LOCALHOST.into(),
+            IpAddr::V6(ip) if ip.is_unspecified() => std::net::Ipv6Addr::LOCALHOST.into(),
+            other => other,
+        };
+        (address, port).into()
+    }
+}
+
+/// Safe between double quotes in a systemd environment file.
+fn plain(value: &str) -> bool {
+    !value
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '"' | '\\' | '$' | '`'))
+}
+
+/// Lines of a systemd environment file.
+pub fn render(environment: &[(&str, String)]) -> Result<String, String> {
+    let mut text =
+        String::from("# Written by midas-setup; put your own settings into extra.env.\n");
+    for (name, value) in environment {
+        if !plain(value) {
+            return Err(format!("{name} has a character that is not allowed"));
+        }
+        text.push_str(&format!("{name}=\"{value}\"\n"));
+    }
+    Ok(text)
+}

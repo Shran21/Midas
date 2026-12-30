@@ -86,7 +86,7 @@ jobs:
       - name: Agent installer (Windows)
         if: runner.os == 'Windows'
         run: python .github/scripts/check-msi.py --install
-      - name: Agent service hardening (Linux)
+      - name: Service hardening (Linux)
         if: runner.os == 'Linux'
         run: python .github/scripts/check-linux-unit.py
       - name: Package updates in containers (Linux)
@@ -95,3 +95,37 @@ jobs:
       - name: TURN relay (Linux)
         if: runner.os == 'Linux'
         run: python .github/scripts/check-turn.py
+
+  install:
+    name: Server installation (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+      - name: Install toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Install package manager
+        run: npm install --global pnpm@12.16.1
+      - name: Restore Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: . -> target/portable
+          cache-workspace-crates: false
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+      - name: Install packaging tools
+        run: |
+          cargo install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils createrepo-c rpm rsync
+      - name: Build the web panel
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Install and upgrade on every supported system
+        run: python .github/scripts/check-server-install.py

@@ -47,7 +47,57 @@ pub fn connection_options(
         .application_name("midas"))
 }
 
+/// How the database compares with the migrations of this program.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MigrationStatus {
+    pub applied: usize,
+    pub pending: usize,
+    /// It has migrations this program does not know.
+    pub newer: bool,
+}
+
+pub async fn migration_status(
+    url: &str,
+    local_plaintext: bool,
+) -> Result<MigrationStatus, TransportError> {
+    let mut connection = owner(url, local_plaintext).await?;
+    let known: bool =
+        sqlx::query_scalar("SELECT to_regclass('midas._sqlx_migrations') IS NOT NULL")
+            .fetch_one(&mut connection)
+            .await?;
+    let applied: Vec<i64> = if known {
+        sqlx::query_scalar("SELECT version FROM midas._sqlx_migrations WHERE success")
+            .fetch_all(&mut connection)
+            .await?
+    } else {
+        Vec::new()
+    };
+    connection.close().await?;
+    let ours: Vec<i64> = MIGRATIONS
+        .iter()
+        .map(|migration| migration.version)
+        .collect();
+    Ok(MigrationStatus {
+        applied: applied.len(),
+        pending: ours
+            .iter()
+            .filter(|version| !applied.contains(version))
+            .count(),
+        newer: applied.iter().any(|version| !ours.contains(version)),
+    })
+}
+
+/// Applies every missing migration, or none of them when one fails.
 pub async fn migrate(url: &str, local_plaintext: bool) -> Result<(), TransportError> {
+    let mut connection = owner(url, local_plaintext).await?;
+    let mut transaction = connection.begin().await?;
+    MIGRATIONS.run(&mut *transaction).await?;
+    transaction.commit().await?;
+    connection.close().await?;
+    Ok(())
+}
+
+async fn owner(url: &str, local_plaintext: bool) -> Result<PgConnection, TransportError> {
     let mut connection = tokio::time::timeout(
         Duration::from_secs(10),
         PgConnection::connect_with(&connection_options(url, local_plaintext)?),
@@ -63,9 +113,7 @@ pub async fn migrate(url: &str, local_plaintext: bool) -> Result<(), TransportEr
     sqlx::raw_sql("SET ROLE midas_owner; SET search_path TO midas, pg_catalog;")
         .execute(&mut connection)
         .await?;
-    MIGRATIONS.run(&mut connection).await?;
-    connection.close().await?;
-    Ok(())
+    Ok(connection)
 }
 
 #[derive(Clone)]

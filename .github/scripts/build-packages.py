@@ -1,0 +1,70 @@
+"""Builds the Linux packages of the server and the agent.
+
+The programs are compiled in a Rocky Linux 9 container: its C library is the oldest of all
+supported systems, so the same files run on every one of them.
+"""
+
+import argparse
+import os
+import pathlib
+import shutil
+import subprocess
+
+IMAGE = "rockylinux/rockylinux:9"
+TOOLCHAIN = "1.99.1-x86_64-unknown-linux-gnu"
+PROGRAMS = {"midas-server": "server", "midas-agent-linux": "agent/agent-linux"}
+NEWEST_GLIBC = (2, 34)
+
+arguments = argparse.ArgumentParser()
+arguments.add_argument("--output", type=pathlib.Path, required=True)
+arguments.add_argument("--source", type=pathlib.Path, default=pathlib.Path("."))
+arguments.add_argument("--target", type=pathlib.Path, default=pathlib.Path("target/portable"))
+options = arguments.parse_args()
+output, source, target = (path.resolve() for path in (options.output, options.source, options.target))
+home = pathlib.Path.home()
+
+
+def run(*command, **options):
+    subprocess.run([str(part) for part in command], check=True, cwd=source, **options)
+
+
+if not (source / "web-panel/dist/index.html").exists():
+    raise SystemExit("build the web panel first: pnpm build")
+target.mkdir(parents=True, exist_ok=True)
+owner = f"{target.stat().st_uid}:{target.stat().st_gid}"
+script = f"""
+set -e
+dnf install -y -q gcc gcc-c++ make perl >/dev/null
+cargo build --release --locked --target-dir /target -p midas-server --bins -p midas-agent-linux
+chown -R {owner} /target /cargo
+"""
+run(
+    "docker", "run", "--rm",
+    "-v", f"{source}:/source", "-w", "/source",
+    "-v", f"{target}:/target", "-v", f"{home}/.cargo:/cargo",
+    "-v", f"{home}/.rustup/toolchains/{TOOLCHAIN}:/toolchain:ro",
+    "-e", "CARGO_HOME=/cargo", "-e", "PATH=/toolchain/bin:/usr/bin:/bin",
+    IMAGE, "sh", "-c", script,
+)
+
+release = target / "release"
+for program in ["midas-server", "midas-setup", "midas-agent-linux"]:
+    symbols = subprocess.run(
+        ["objdump", "-T", release / program], capture_output=True, text=True, check=True
+    ).stdout
+    needed = max(
+        tuple(int(part) for part in word.strip("()").removeprefix("GLIBC_").split(".")[:2])
+        for word in symbols.split()
+        if word.strip("()").startswith("GLIBC_2")
+    )
+    if needed > NEWEST_GLIBC:
+        raise SystemExit(f"{program} needs glibc {needed}")
+
+output.mkdir(parents=True, exist_ok=True)
+for package, directory in PROGRAMS.items():
+    run("cargo", "deb", "--no-build", "--no-strip", "--locked", "-p", package, "--output", output,
+        env=dict(os.environ, CARGO_TARGET_DIR=str(target)))
+    run("cargo", "generate-rpm", "-p", directory, "--target-dir", target, "--output", output)
+shutil.copy(source / "server/packaging/install-server.sh", output)
+for file in sorted(output.iterdir()):
+    print(file.name, file.stat().st_size)

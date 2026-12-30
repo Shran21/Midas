@@ -159,6 +159,9 @@ async fn main() -> Result<(), TransportError> {
         web = web.merge(midas_server::auth::http::router(Arc::new(auth)));
         tracing::info!("browser authentication enabled");
     }
+    if let Some(directory) = &args.web_dir {
+        web = web.merge(midas_server::panel::Panel::open(directory)?.router());
+    }
     if args.tls_cert.is_none() && args.acme_domain.is_empty() {
         let listener = tokio::net::TcpListener::bind(args.bind).await?;
         tracing::info!(address = %listener.local_addr()?, "development server listening");

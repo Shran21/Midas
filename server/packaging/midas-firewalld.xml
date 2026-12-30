@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>MIDAS</short>
+  <description>MIDAS web panel, agents and the remote support relay with their default ports.</description>
+  <port protocol="tcp" port="443"/>
+  <port protocol="tcp" port="8444"/>
+  <port protocol="udp" port="3478"/>
+  <port protocol="tcp" port="3478"/>
+  <port protocol="udp" port="49152-65535"/>
+</service>

@@ -1,6 +1,7 @@
 [package]
 name = "midas-server"
 default-run = "midas-server"
+description = "MIDAS server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -35,6 +36,7 @@ rustls.workspace = true
 rustls-acme.workspace = true
 futures-util.workspace = true
 clap.workspace = true
+toml.workspace = true
 serde.workspace = true
 sqlx-core.workspace = true
 sqlx-postgres.workspace = true
@@ -66,3 +68,50 @@ tokio-rustls.workspace = true
 tower.workspace = true
 ldap3_proto.workspace = true
 x509-parser = "0.18"
+
+# Packages for Debian, Ubuntu and Rocky Linux; see packaging/README.md.
+[package.metadata.deb]
+name = "midas-server"
+maintainer = "MIDAS maintainers"
+section = "admin"
+priority = "optional"
+extended-description = "Web panel, API and agent endpoint of MIDAS. Set it up with midas-setup."
+depends = "libc6 (>= 2.34), adduser, postgresql-client-18"
+recommends = "postgresql-18, eturnal"
+maintainer-scripts = "packaging/debian"
+assets = [
+  ["target/release/midas-server", "usr/bin/midas-server", "755"],
+  ["target/release/midas-setup", "usr/bin/midas-setup", "755"],
+  ["packaging/midas-server.service", "usr/lib/systemd/system/midas-server.service", "644"],
+  ["packaging/midas-firewalld.xml", "usr/lib/firewalld/services/midas.xml", "644"],
+  ["packaging/setup.example.toml", "usr/share/midas/setup.example.toml", "644"],
+  ["../web-panel/dist/*.*", "usr/share/midas/web/", "644"],
+  ["../web-panel/dist/assets/*", "usr/share/midas/web/assets/", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "midas-server"
+summary = "MIDAS server"
+description = "Web panel, API and agent endpoint of MIDAS. Set it up with midas-setup."
+auto-req = "disabled"
+assets = [
+  { source = "target/release/midas-server", dest = "/usr/bin/midas-server", mode = "755" },
+  { source = "target/release/midas-setup", dest = "/usr/bin/midas-setup", mode = "755" },
+  { source = "packaging/midas-server.service", dest = "/usr/lib/systemd/system/midas-server.service", mode = "644" },
+  { source = "packaging/midas-firewalld.xml", dest = "/usr/lib/firewalld/services/midas.xml", mode = "644" },
+  { source = "packaging/setup.example.toml", dest = "/usr/share/midas/setup.example.toml", mode = "644" },
+  { source = "../web-panel/dist/*.*", dest = "/usr/share/midas/web/", mode = "644" },
+  { source = "../web-panel/dist/assets/*", dest = "/usr/share/midas/web/assets/", mode = "644" },
+]
+post_install_script = "packaging/scripts/postinst"
+pre_uninstall_script = "packaging/scripts/prerm"
+
+[package.metadata.generate-rpm.requires]
+glibc = ">= 2.34"
+postgresql18 = "*"
+shadow-utils = "*"
+util-linux = "*"
+
+[package.metadata.generate-rpm.recommends]
+postgresql18-server = "*"
+eturnal = "*"

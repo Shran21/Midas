@@ -6,28 +6,33 @@ use std::{net::SocketAddr, path::PathBuf};
 pub struct Arguments {
     #[arg(long, env = "MIDAS_BIND", default_value = "127.0.0.1:7443")]
     pub bind: SocketAddr,
-    #[arg(long, requires = "tls_key", conflicts_with = "acme_domain")]
+    #[arg(
+        long,
+        env = "MIDAS_TLS_CERT",
+        requires = "tls_key",
+        conflicts_with = "acme_domain"
+    )]
     pub tls_cert: Option<PathBuf>,
-    #[arg(long, requires = "tls_cert")]
+    #[arg(long, env = "MIDAS_TLS_KEY", requires = "tls_cert")]
     pub tls_key: Option<PathBuf>,
-    #[arg(long, requires_all = ["acme_cache", "acme_contact", "acme_accept_terms"])]
+    #[arg(long, env = "MIDAS_ACME_DOMAINS", value_delimiter = ',', requires_all = ["acme_cache", "acme_contact", "acme_accept_terms"])]
     pub acme_domain: Vec<String>,
-    #[arg(long, requires = "acme_domain")]
+    #[arg(long, env = "MIDAS_ACME_CACHE", requires = "acme_domain")]
     pub acme_cache: Option<PathBuf>,
-    #[arg(long, requires = "acme_domain")]
+    #[arg(long, env = "MIDAS_ACME_CONTACT", requires = "acme_domain")]
     pub acme_contact: Option<String>,
-    #[arg(long, requires = "acme_domain")]
+    #[arg(long, env = "MIDAS_ACME_ACCEPT_TERMS", requires = "acme_domain")]
     pub acme_accept_terms: bool,
-    #[arg(long, requires = "acme_domain")]
+    #[arg(long, env = "MIDAS_ACME_PRODUCTION", requires = "acme_domain")]
     pub acme_production: bool,
-    #[arg(long, requires = "agent_ca")]
+    #[arg(long, env = "MIDAS_AGENT_BIND", requires = "agent_ca")]
     pub agent_bind: Option<SocketAddr>,
-    #[arg(long, requires = "agent_bind")]
+    #[arg(long, env = "MIDAS_AGENT_CA", requires = "agent_bind")]
     pub agent_ca: Option<PathBuf>,
-    #[arg(long, requires = "agent_ca")]
+    #[arg(long, env = "MIDAS_AGENT_CRL", requires = "agent_ca")]
     pub agent_crl: Option<PathBuf>,
     /// Private key of the agent CA; enables device enrollment and certificate issuance.
-    #[arg(long, requires = "agent_ca")]
+    #[arg(long, env = "MIDAS_AGENT_CA_KEY", requires = "agent_ca")]
     pub agent_ca_key: Option<PathBuf>,
     #[arg(long, env = "MIDAS_AUTH_ORIGIN", requires = "auth_key_file")]
     pub auth_origin: Option<webauthn_rs::prelude::Url>,
@@ -67,6 +72,9 @@ pub struct Arguments {
     pub turn_secret_file: Option<PathBuf>,
     #[arg(long, env = "MIDAS_TURN_CREDENTIAL_SECONDS", default_value_t = 300)]
     pub turn_credential_seconds: u64,
+    /// Directory of the built web panel; without it only the API is served.
+    #[arg(long, env = "MIDAS_WEB_DIR")]
+    pub web_dir: Option<PathBuf>,
     /// Existing private directory for uploaded installers; without it there is no package library.
     #[arg(long, env = "MIDAS_PACKAGE_DIR")]
     pub package_dir: Option<PathBuf>,
@@ -92,17 +100,7 @@ impl Arguments {
             return Err("web and agent listeners must differ");
         }
         for domain in &self.acme_domain {
-            if domain.len() > 253
-                || !domain.contains('.')
-                || domain.parse::<std::net::IpAddr>().is_ok()
-                || domain.split('.').any(|part| {
-                    part.is_empty()
-                        || part.len() > 63
-                        || part.starts_with('-')
-                        || part.ends_with('-')
-                        || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                })
-            {
+            if !dns_name(domain) {
                 return Err("ACME requires DNS hostnames without wildcards or URLs");
             }
         }
@@ -127,6 +125,20 @@ impl Arguments {
         }
         Ok(())
     }
+}
+
+/// A full DNS name: no wildcard, address or URL.
+pub fn dns_name(name: &str) -> bool {
+    name.len() <= 253
+        && name.contains('.')
+        && name.parse::<std::net::IpAddr>().is_err()
+        && name.split('.').all(|part| {
+            !part.is_empty()
+                && part.len() <= 63
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 /// Reads a PEM private key that only the service account may read.
