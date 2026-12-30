@@ -10,6 +10,7 @@ use midas_protocol::{Body, Welcome, remote as wire, sessions::Presence as WirePr
 use midas_remote_auth::{Connection, Error, Mode, Rights, SignedGrant, Target, Transfer};
 
 use crate::media::transfer::{REPORTS_LIMIT, Report};
+use crate::quiet::Quiet;
 use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
 
@@ -107,6 +108,7 @@ pub struct Backend {
     device: Uuid,
     native: Arc<dyn Native>,
     slot: Arc<Semaphore>,
+    quiet: Quiet,
 }
 
 impl Backend {
@@ -119,7 +121,14 @@ impl Backend {
             device,
             native,
             slot: Arc::new(Semaphore::new(1)),
+            quiet: Quiet::default(),
         })
+    }
+
+    /// Names what has to wait while somebody is helped here.
+    pub fn quieting(mut self, quiet: Quiet) -> Self {
+        self.quiet = quiet;
+        self
     }
 }
 
@@ -202,6 +211,7 @@ struct Prepared {
 
 struct Engine {
     native: Arc<dyn Native>,
+    quiet: Quiet,
     pending: Option<Prepared>,
     /// The request whose grant the native backend accepted last.
     active: Option<Uuid>,
@@ -320,7 +330,10 @@ impl Engine {
                     }
                     let observed = self.native.observe(prepared.target)?;
                     stop.check()?;
-                    let lease = prepared.pending.accept(&grant, observed)?;
+                    let lease = prepared
+                        .pending
+                        .accept(&grant, observed)?
+                        .keeping_quiet(self.quiet.begin());
                     stop.install(lease.cancellation());
                     stop.check()?;
                     let renewer = lease.renewer();
@@ -453,6 +466,7 @@ impl Transport {
             let _lifetime = lifetime;
             let mut engine = Engine {
                 native: backend.native,
+                quiet: backend.quiet,
                 pending: None,
                 active: None,
                 renewer: None,

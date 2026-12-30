@@ -599,12 +599,14 @@ async fn simulate(
         collector,
         inventory_state,
         delay,
+        midas_agent_core::quiet::Quiet::default(),
         stopped.clone(),
     ));
     tokio::spawn(health::schedule(
         checker(&profile),
         health_state,
         delay,
+        midas_agent_core::quiet::Quiet::default(),
         stopped.clone(),
     ));
     tokio::spawn(run(settings, status, stopped));

@@ -16,7 +16,7 @@ Futtatás (a három profil párhuzamosan, nagyjából egy perc):
 cargo test -p midas-agent-core --features webrtc --lib -- --ignored --nocapture network_profile
 ```
 
-A CI ugyanezt futtatja Windowson és Linuxon.
+A CI ugyanezt futtatja Windowson és Linuxon. A mérés valós idejű, ezért a hibás profilt egyszer megismétli; csak a kétszer egymás után elbukó profil számít hibának. 2026. december 30-án egy lassú Linux-futtatón a célbitráta 161 kb/s-ig esett, és a korlát megszűnése után 29 s alatt ért 1,04 Mb/s-ra, tehát a 30 s-os határt épp nem teljesítette.
 
 ### Eredmények
 
@@ -76,7 +76,7 @@ To run it (three profiles in parallel, about a minute):
 cargo test -p midas-agent-core --features webrtc --lib -- --ignored --nocapture network_profile
 ```
 
-CI runs the same on Windows and Linux.
+CI runs the same on Windows and Linux. The measurement runs in real time, so a failed profile is repeated once; only a profile that fails twice in a row counts as a failure. On December 30, 2026, on a slow Linux runner, the target bitrate fell to 161 kb/s and reached 1.04 Mb/s 29 s after the limit was gone, so it just missed the 30 s limit.
 
 ### Results
 

@@ -397,12 +397,14 @@ pub async fn serve(
         shutdown.clone(),
     ));
     let capabilities = probes.capabilities();
+    let quiet = crate::quiet::Quiet::default();
     let inventory = probes.inventory.map(|collector| {
         let shared = crate::inventory::shared(paths.inventory());
         let schedule = tokio::spawn(crate::inventory::schedule(
             collector,
             shared.clone(),
             crate::inventory::staggered(),
+            quiet.clone(),
             shutdown.clone(),
         ));
         (shared, schedule)
@@ -413,6 +415,7 @@ pub async fn serve(
             checker,
             shared.clone(),
             crate::inventory::staggered(),
+            quiet.clone(),
             shutdown.clone(),
         ));
         (shared, schedule)
@@ -426,7 +429,9 @@ pub async fn serve(
         .and_then(|native| {
             let backend =
                 crate::enrollment::device_identity(&certificate).and_then(|(tenant, device)| {
-                    crate::remote::transport::Backend::new(tenant, device, native).ok()
+                    crate::remote::transport::Backend::new(tenant, device, native)
+                        .ok()
+                        .map(|backend| backend.quieting(quiet.clone()))
                 });
             if backend.is_none() {
                 tracing::warn!("remote grants disabled: the agent certificate names no device");
@@ -547,7 +552,7 @@ pub async fn serve(
         });
     let searching = patches.clone().map(|host| {
         tracing::info!("updates are on");
-        tokio::spawn(host.schedule(crate::inventory::staggered(), shutdown.clone()))
+        tokio::spawn(host.schedule(crate::inventory::staggered(), quiet, shutdown.clone()))
     });
     let settings = Settings {
         remote,

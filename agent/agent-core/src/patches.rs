@@ -29,6 +29,7 @@ use uuid::Uuid;
 
 use crate::{
     packages::{Incoming, Library},
+    quiet::Quiet,
     script::journal::Journal,
 };
 
@@ -153,13 +154,16 @@ impl Host {
     }
 
     /// Searches after `first`, then daily and whenever asked, until the shutdown.
-    pub async fn schedule(self, first: Duration, mut shutdown: watch::Receiver<bool>) {
+    pub async fn schedule(
+        self,
+        first: Duration,
+        quiet: Quiet,
+        mut shutdown: watch::Receiver<bool>,
+    ) {
         let mut wait = first;
         loop {
-            tokio::select! {
-                () = tokio::time::sleep(wait) => {}
-                () = self.wake.notified() => {}
-                _ = shutdown.wait_for(|stop| *stop) => return,
+            if !quiet.due(wait, &self.wake, &mut shutdown).await {
+                return;
             }
             let host = self.clone();
             let searched = tokio::task::spawn_blocking(move || host.search());

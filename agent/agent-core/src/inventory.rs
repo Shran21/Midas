@@ -12,6 +12,8 @@ use midas_protocol::{
 use prost::Message;
 use tokio::sync::{Notify, watch};
 
+use crate::quiet::Quiet;
+
 pub type Snapshot = BTreeMap<InventoryKey, String>;
 /// Platform-specific collection; it may block, so it runs on a blocking thread.
 pub type Collector = Arc<dyn Fn() -> Snapshot + Send + Sync>;
@@ -375,15 +377,14 @@ pub async fn schedule(
     collector: Collector,
     shared: Shared,
     first_delay: Duration,
+    quiet: Quiet,
     mut shutdown: watch::Receiver<bool>,
 ) {
     let wake = lock(&shared).wake.clone();
     let mut wait = first_delay;
     loop {
-        tokio::select! {
-            () = tokio::time::sleep(wait) => {}
-            () = wake.notified() => {}
-            _ = shutdown.wait_for(|stop| *stop) => return,
+        if !quiet.due(wait, &wake, &mut shutdown).await {
+            return;
         }
         wait = CHECK_EVERY;
         {
@@ -446,7 +447,13 @@ mod tests {
             snapshot(&[("software", "updated", "2")])
         });
         let (stop, shutdown) = watch::channel(false);
-        let mut scheduler = Box::pin(schedule(collector, shared.clone(), CHECK_EVERY, shutdown));
+        let mut scheduler = Box::pin(schedule(
+            collector,
+            shared.clone(),
+            CHECK_EVERY,
+            Quiet::default(),
+            shutdown,
+        ));
         assert!(futures_util::poll!(&mut scheduler).is_pending());
         for _ in 0..3 {
             lock(&shared).wake.notify_one();

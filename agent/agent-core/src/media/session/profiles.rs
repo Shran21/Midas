@@ -243,6 +243,15 @@ impl Run {
     }
 }
 
+/// These run in real time, also on shared and busy machines, where one slow moment can spoil a
+/// run. Only a profile that fails twice in a row has failed.
+fn fairly(profile: fn()) {
+    if std::panic::catch_unwind(profile).is_err() {
+        println!("the profile failed once and is tried again");
+        profile();
+    }
+}
+
 /// Below the starting rate, so the limit always bites.
 const LIMIT: u64 = 600_000;
 
@@ -282,6 +291,10 @@ fn finish(run: &Run, summary: &str) {
 #[test]
 #[ignore = "real-time network profile; run with --ignored"]
 fn network_profile_bandwidth() {
+    fairly(bandwidth);
+}
+
+fn bandwidth() {
     let mut run = Run::new();
     run.browser.impair(office());
     run.run(Duration::from_secs(8));
@@ -321,6 +334,10 @@ fn network_profile_bandwidth() {
 #[test]
 #[ignore = "real-time network profile; run with --ignored"]
 fn network_profile_loss() {
+    fairly(loss);
+}
+
+fn loss() {
     let mut run = Run::new();
     run.browser.impair(office());
     run.run(Duration::from_secs(8));
@@ -351,6 +368,10 @@ fn network_profile_loss() {
 #[test]
 #[ignore = "real-time network profile; run with --ignored"]
 fn network_profile_delay() {
+    fairly(delay);
+}
+
+fn delay() {
     let mut run = Run::new();
     run.browser.impair(office());
     run.run(Duration::from_secs(8));

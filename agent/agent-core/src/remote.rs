@@ -10,6 +10,8 @@ use midas_remote_auth::{Claims, Connection, Error, Mode, Rights, SignedGrant, Ta
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use crate::quiet::Busy;
+
 pub mod transport;
 
 struct ChannelState {
@@ -157,6 +159,7 @@ impl Pending {
             started: self.started,
             attended: self.attended,
             active: Arc::new(Signal::new()),
+            _busy: None,
         };
         lease.validate(observed, now)?;
         Ok(lease)
@@ -197,6 +200,8 @@ pub struct Lease {
     started: Instant,
     attended: bool,
     active: Arc<Signal>,
+    /// Keeps background work away for as long as the lease exists.
+    _busy: Option<Busy>,
 }
 
 /// Why a lease ended on the agent's side; the server learns it, since nothing else tells it.
@@ -367,6 +372,10 @@ fn live(channel: &Weak<ChannelState>) -> Result<Arc<ChannelState>, Error> {
 }
 
 impl Lease {
+    pub(crate) fn keeping_quiet(mut self, busy: Busy) -> Self {
+        self._busy = Some(busy);
+        self
+    }
     pub fn id(&self) -> Uuid {
         self.claims.id
     }

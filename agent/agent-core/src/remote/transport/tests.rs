@@ -296,6 +296,7 @@ async fn delivery_is_single_use_and_stopping_or_disconnect_revokes_the_native_le
             Body::RemoteAck(wire::Ack { accepted: true, .. })
         ));
         assert!(f.allowed());
+        assert!(f.backend.quiet.kept(), "collecting waits meanwhile");
         match end {
             "revoke" => {
                 transport

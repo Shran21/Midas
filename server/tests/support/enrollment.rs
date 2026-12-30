@@ -114,6 +114,7 @@ impl Agent {
                 collector,
                 shared,
                 Duration::ZERO,
+                Default::default(),
                 stop_rx.clone(),
             ));
         }
@@ -140,6 +141,7 @@ impl Agent {
             checker,
             health,
             Duration::ZERO,
+            Default::default(),
             stop_rx.clone(),
         ));
         tokio::spawn(run(settings, status_tx, stop_rx));

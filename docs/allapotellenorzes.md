@@ -8,7 +8,7 @@
 
 ### Ellenőrzések
 
-Az agent indulás után legfeljebb egy perc véletlen késleltetéssel, majd ötpercenként futtatja az ellenőrzéseket. Minden ellenőrzés egy állapotot ad: `ok`, `warning`, `critical` vagy `unavailable`. Mellé stabil okkód (a panel ebből fordít), angol nyelvű tartalékszöveg és legfeljebb 16 érintett elem (szolgáltatás, kötet, lemez vagy napok száma) tartozik. Több hiba esetén a legsúlyosabb adja az állapotot és az okot, a szöveg mindegyiket felsorolja.
+Az agent indulás után legfeljebb egy perc véletlen késleltetéssel, majd ötpercenként futtatja az ellenőrzéseket; távsegítés alatt [megvárja a végét](leltar.md#ütemezés-és-változások). Minden ellenőrzés egy állapotot ad: `ok`, `warning`, `critical` vagy `unavailable`. Mellé stabil okkód (a panel ebből fordít), angol nyelvű tartalékszöveg és legfeljebb 16 érintett elem (szolgáltatás, kötet, lemez vagy napok száma) tartozik. Több hiba esetén a legsúlyosabb adja az állapotot és az okot, a szöveg mindegyiket felsorolja.
 
 | Ellenőrzés | Windows | Linux |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ November 8, 2026 · MIDAS-027 · SERVER-01
 
 ### Checks
 
-The agent runs the checks after a random delay of up to one minute, then every five minutes. Each check gives one state: `ok`, `warning`, `critical` or `unavailable`. It also carries a stable reason code (the panel translates it), an English fallback text and up to 16 affected subjects (services, volumes, disks or a day count). With several problems, the most severe one sets the state and reason, and the text lists all of them.
+The agent runs the checks after a random delay of up to one minute, then every five minutes; during remote support it [waits for the end](leltar.md#schedule-and-changes). Each check gives one state: `ok`, `warning`, `critical` or `unavailable`. It also carries a stable reason code (the panel translates it), an English fallback text and up to 16 affected subjects (services, volumes, disks or a day count). With several problems, the most severe one sets the state and reason, and the text lists all of them.
 
 | Check | Windows | Linux |
 | --- | --- | --- |

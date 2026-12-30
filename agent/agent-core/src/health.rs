@@ -10,6 +10,8 @@ use midas_protocol::{
 use prost::Message;
 use tokio::sync::{Notify, watch};
 
+use crate::quiet::Quiet;
+
 /// Platform-specific checks; they may block, so they run on a blocking thread.
 pub type Checker = Arc<dyn Fn(&Thresholds) -> Vec<HealthCheck> + Send + Sync>;
 
@@ -328,15 +330,14 @@ pub async fn schedule(
     checker: Checker,
     shared: Shared,
     first_delay: Duration,
+    quiet: Quiet,
     mut shutdown: watch::Receiver<bool>,
 ) {
     let wake = lock(&shared).wake.clone();
     let mut wait = first_delay;
     loop {
-        tokio::select! {
-            () = tokio::time::sleep(wait) => {}
-            () = wake.notified() => {}
-            _ = shutdown.wait_for(|stop| *stop) => return,
+        if !quiet.due(wait, &wake, &mut shutdown).await {
+            return;
         }
         wait = CHECK_EVERY;
         let check = checker.clone();

@@ -1034,7 +1034,11 @@ pub async fn patches(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Ech
     let host = midas_agent_core::patches::Host::open(source.clone(), root, ctx.tenant, ctx.device)
         .unwrap();
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let searching = tokio::spawn(host.clone().schedule(Duration::ZERO, stopped));
+    let searching = tokio::spawn(host.clone().schedule(
+        Duration::ZERO,
+        Default::default(),
+        stopped,
+    ));
     let seen = async |count: usize| {
         for _ in 0..200 {
             if view().await["missing"].as_array().unwrap().len() == count {
@@ -1461,7 +1465,11 @@ pub async fn packages(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Ec
     .unwrap()
     .with_library(store);
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let searching = tokio::spawn(host.clone().schedule(Duration::from_secs(3600), stopped));
+    let searching = tokio::spawn(host.clone().schedule(
+        Duration::from_secs(3600),
+        Default::default(),
+        stopped,
+    ));
     let agent = connect_as(ctx, echo, None, Some(host));
     let patches = format!("{base}/devices/{}/patches", ctx.device);
     let until = async |title: &str, status: &str| {

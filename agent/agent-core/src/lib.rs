@@ -14,6 +14,7 @@ pub mod metrics;
 pub mod packages;
 pub mod patches;
 pub mod profile;
+pub mod quiet;
 pub mod remote;
 
 pub mod restart;

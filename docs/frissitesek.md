@@ -45,7 +45,7 @@ Debian- és Ubuntu-gépen az apt, Rocky Linuxon a dnf végzi a frissítést, a g
 
 ### Keresés
 
-Az agent induláskor, naponta egyszer, telepítés után és a panel „Keresés most” gombjára keres. Sikertelen keresésnél a hibakód látszik, és a lista a korábbi állapotot mutatja.
+Az agent induláskor, naponta egyszer, telepítés után és a panel „Keresés most” gombjára keres. A napi keresés megvárja a folyamatban lévő távsegítés végét. Sikertelen keresésnél a hibakód látszik, és a lista a korábbi állapotot mutatja.
 
 ### Jóváhagyás
 
@@ -129,7 +129,7 @@ On Debian and Ubuntu devices apt does the updating, on Rocky Linux dnf, from the
 
 ### Searching
 
-The agent searches at start, once a day, after an installation, and on the panel's "Search now" button. When a search fails, its error code is shown and the list keeps the earlier state.
+The agent searches at start, once a day, after an installation, and on the panel's "Search now" button. The daily search waits for the end of a remote support session. When a search fails, its error code is shown and the list keeps the earlier state.
 
 ### Approval
 
