@@ -14,7 +14,7 @@ use midas_protocol::{
     directory::{domain_dn, within},
     domain::{
         Applied, Apply, Checked, Details, Outcome, Prepare, Provision, Provisioned, Ready, Units,
-        valid_computer_name,
+        Verified, valid_computer_name,
     },
     script::{Ending, Phase},
 };
@@ -48,6 +48,8 @@ pub trait Target: Send + Sync + 'static {
     /// Takes the package for the next restart, on a device that is in no domain. An error is the
     /// platform's code.
     fn apply(&self, package: &[u8]) -> Result<(), u32>;
+    /// What this device is a member of now, and whether the domain accepts it.
+    fn verify(&self, domain: &str) -> Verified;
 }
 
 /// Creates computers in the directory with the rights of an account.
@@ -180,6 +182,18 @@ impl Asked {
                 tokio::spawn(async move {
                     let found = units(&asked, &account).await;
                     let _ = answers.send(Body::DomainUnitsFound(found)).await;
+                });
+                None
+            }
+            Body::DomainVerify(asked) => {
+                let target = self.host.target.clone()?;
+                domain_dn(&asked.domain)?;
+                tokio::task::spawn_blocking(move || {
+                    let verified = Verified {
+                        run: asked.run,
+                        ..target.verify(&asked.domain)
+                    };
+                    let _ = answers.blocking_send(Body::DomainVerified(verified));
                 });
                 None
             }

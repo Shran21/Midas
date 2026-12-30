@@ -11,13 +11,14 @@ use midas_agent_core::{
     directory::Credentials,
     domain::{Local, Provisioner, Target},
 };
-use midas_protocol::domain::{Checked, Details, Membership};
+use midas_protocol::domain::{Checked, Details, Membership, Verified};
 use windows_sys::Win32::{
     Foundation::GetLastError,
     NetworkManagement::NetManagement::{
-        NETSETUP_JOIN_STATUS, NETSETUP_PROVISION_ONLINE_CALLER, NETSETUP_PROVISION_REUSE_ACCOUNT,
-        NetApiBufferFree, NetGetJoinInformation, NetProvisionComputerAccount,
-        NetRequestOfflineDomainJoin, NetSetupDomainName, NetSetupUnjoined, NetSetupWorkgroupName,
+        I_NetLogonControl2, NETLOGON_CONTROL_TC_VERIFY, NETLOGON_INFO_2, NETSETUP_JOIN_STATUS,
+        NETSETUP_PROVISION_ONLINE_CALLER, NETSETUP_PROVISION_REUSE_ACCOUNT, NetApiBufferFree,
+        NetGetJoinInformation, NetProvisionComputerAccount, NetRequestOfflineDomainJoin,
+        NetSetupDomainName, NetSetupUnjoined, NetSetupWorkgroupName,
     },
     Networking::ActiveDirectory::{
         DOMAIN_CONTROLLER_INFOW, DS_DIRECTORY_SERVICE_REQUIRED, DS_FORCE_REDISCOVERY,
@@ -35,6 +36,8 @@ use super::{from_wide, health, inventory, scripts, user_run::owned, wide};
 
 /// NERR_SetupAlreadyJoined: this computer is in a domain, and nothing moves it from there.
 const ALREADY_JOINED: u32 = 2691;
+/// NERR_SetupNotJoined.
+const NOT_A_MEMBER: u32 = 2692;
 /// ERROR_INTERNAL_ERROR, when Windows reports success without a result.
 const NOTHING_RETURNED: u32 = 1359;
 
@@ -72,7 +75,7 @@ fn membership() -> (Membership, String) {
     }
 }
 
-/// The name set for the computer, also when it only counts after a restart.
+/// The name the computer has been running under since it started.
 fn host_name() -> String {
     let mut name = [0u16; 64];
     let mut size = name.len() as u32;
@@ -166,6 +169,65 @@ impl Target for Computer {
             )
         };
         if result == 0 { Ok(()) } else { Err(result) }
+    }
+
+    fn verify(&self, domain: &str) -> Verified {
+        let (membership, current) = membership();
+        let trust = if membership == Membership::Domain {
+            trust(domain)
+        } else {
+            Err(NOT_A_MEMBER)
+        };
+        Verified {
+            membership: membership as i32,
+            domain: current,
+            host_name: host_name(),
+            trusted: trust.is_ok(),
+            trust_error: trust.err().unwrap_or(0),
+            uptime_seconds: super::restart::uptime(),
+            ..Default::default()
+        }
+    }
+}
+
+/// Asks a domain controller, over the computer's own secure channel, whether it still accepts
+/// the computer's account.
+fn trust(domain: &str) -> Result<(), u32> {
+    let domain = wide(domain);
+    let name = domain.as_ptr();
+    let mut answer: *mut u8 = ptr::null_mut();
+    // SAFETY: this function takes a pointer to the pointer of the NUL-terminated name; both and
+    // the output outlive the call.
+    let result = unsafe {
+        I_NetLogonControl2(
+            ptr::null(),
+            NETLOGON_CONTROL_TC_VERIFY,
+            2,
+            ptr::from_ref(&name).cast(),
+            &mut answer,
+        )
+    };
+    if answer.is_null() {
+        return Err(if result == 0 {
+            NOTHING_RETURNED
+        } else {
+            result
+        });
+    }
+    // SAFETY: on success the buffer holds this level's structure until it is freed, once.
+    let status = unsafe {
+        let info = answer.cast::<NETLOGON_INFO_2>().read_unaligned();
+        NetApiBufferFree(answer.cast());
+        if info.netlog2_tc_connection_status == 0 {
+            info.netlog2_pdc_connection_status
+        } else {
+            info.netlog2_tc_connection_status
+        }
+    };
+    match (result, status) {
+        (0, 0) => Ok(()),
+        (0, status) => Err(status),
+        (result, _) => Err(result),
     }
 }
 
@@ -301,6 +363,16 @@ mod tests {
         assert_eq!(local.checked.controller, "");
         assert_ne!(local.checked.controller_error, 0);
         assert_eq!(local.controller, None);
+    }
+
+    #[test]
+    fn no_domain_that_does_not_exist_accepts_this_computer() {
+        assert!(trust("midas-no-such-domain.invalid").is_err());
+        let verified = Computer.verify("midas-no-such-domain.invalid");
+        assert!(!verified.trusted);
+        assert_ne!(verified.trust_error, 0);
+        assert!(!verified.host_name.is_empty());
+        assert!(verified.uptime_seconds.is_some());
     }
 
     // Nothing here applies a package: that would change this very computer.

@@ -365,7 +365,8 @@ async fn serve(
                 | Body::DomainUnitsFound(_)
                 | Body::DomainReady(_)
                 | Body::DomainProvisioned(_)
-                | Body::DomainApplied(_)),
+                | Body::DomainApplied(_)
+                | Body::DomainVerified(_)),
             )) => {
                 if let Some(scripts) = &mut scripts {
                     scripts.receive(message);

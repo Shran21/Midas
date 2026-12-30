@@ -2282,11 +2282,14 @@ pub async fn tools(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo>
 }
 
 #[derive(Default)]
-struct Computer(Mutex<Vec<Vec<u8>>>);
+struct Computer(Mutex<Vec<Vec<u8>>>, Mutex<midas_protocol::domain::Verified>);
 impl midas_agent_core::domain::Target for Computer {
     fn apply(&self, package: &[u8]) -> Result<(), u32> {
         self.0.lock().unwrap().push(package.to_vec());
         Ok(())
+    }
+    fn verify(&self, _: &str) -> midas_protocol::domain::Verified {
+        self.1.lock().unwrap().clone()
     }
     fn look(&self, domain: &str) -> midas_agent_core::domain::Local {
         assert_eq!(domain, "corp.example");
@@ -2613,6 +2616,66 @@ pub async fn domain(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo
     assert_eq!(kept(admin).await, 0);
     let answer = send(ctx.manager, "POST", &begin, start(&ready, false)).await;
     assert_eq!(answer.0, StatusCode::CONFLICT, "one at a time");
+
+    // Without a restart the device's answer settles nothing.
+    let member = |uptime: u64, trusted: bool| midas_protocol::domain::Verified {
+        membership: midas_protocol::domain::Membership::Domain as i32,
+        domain: "corp.example".into(),
+        host_name: "NEW-01".into(),
+        trusted,
+        trust_error: if trusted { 0 } else { 1311 },
+        uptime_seconds: Some(uptime),
+        ..Default::default()
+    };
+    let answers = |verified| *computer.1.lock().unwrap() = verified;
+    // As if the package had been taken and the device last asked a while ago.
+    let later = async |admin: &mut PgConnection| {
+        sqlx::query("UPDATE midas.domain_joins SET applied_at = applied_at - interval '10 minutes', returned_at = returned_at - interval '10 minutes', asked_at = NULL WHERE tenant_id = $1 AND status IN ('applied', 'uncertain')")
+            .bind(ctx.tenant).execute(&mut *admin).await.unwrap();
+    };
+    let asked = async |admin: &mut PgConnection| {
+        for _ in 0..400 {
+            ctx.enrollment.script_tick().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            let open: i64 = sqlx::query_scalar("SELECT count(*) FROM midas.domain_joins WHERE tenant_id = $1 AND status IN ('applied', 'uncertain') AND asked_at IS NULL")
+                .bind(ctx.tenant).fetch_one(&mut *admin).await.unwrap();
+            if open == 0 {
+                return;
+            }
+        }
+        panic!("the device was never asked");
+    };
+    answers(member(1_000_000, true));
+    later(admin).await;
+    asked(admin).await;
+    assert_eq!(join().await["status"], "applied");
+    // It is back, and the domain does not accept it yet; that is asked again, not redone.
+    answers(member(30, false));
+    later(admin).await;
+    asked(admin).await;
+    let back = join().await;
+    assert_eq!(
+        (&back["status"], &back["reason"], &back["error"]),
+        (&json!("applied"), &json!("trust"), &json!(1311))
+    );
+    assert_ne!(back["returned_at"], Value::Null);
+    answers(member(60, true));
+    later(admin).await;
+    until("joined").await;
+    assert_eq!(computer.0.lock().unwrap().len(), 1, "taken once");
+
+    // One whose end nobody knows blocks another until a restart shows what became of it.
+    let next = fresh("NEXT-01").await;
+    sqlx::query("INSERT INTO midas.domain_joins (tenant_id, id, device_id, connector_id, check_id, operator_id, domain, unit, name, reuse, status, reason, applied_at) SELECT tenant_id, gen_random_uuid(), device_id, device_id, id, operator_id, domain, unit, name, false, 'uncertain', 'interrupted', clock_timestamp() FROM midas.domain_checks WHERE tenant_id = $1 AND id = $2::uuid")
+        .bind(ctx.tenant).bind(next["id"].as_str().unwrap()).execute(&mut *admin).await.unwrap();
+    let answer = send(ctx.manager, "POST", &begin, start(&next, false)).await;
+    assert_eq!(answer.0, StatusCode::CONFLICT, "not repeated blindly");
+    answers(midas_protocol::domain::Verified {
+        membership: midas_protocol::domain::Membership::Workgroup as i32,
+        ..member(30, false)
+    });
+    later(admin).await;
+    assert_eq!(until("failed").await["reason"], "not_member");
     agent.cut().await;
     let _ = std::fs::remove_dir_all(&joins);
     let joined: Vec<(String, String)> = sqlx::query_as("SELECT action, details::text FROM midas.tenant_audit WHERE tenant_id = $1 AND action LIKE 'domain.join%' ORDER BY sequence")
@@ -2624,7 +2687,15 @@ pub async fn domain(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo
         .collect();
     assert_eq!(
         ends,
-        ["failed", "expired", "cancelled", "failed", "applied"]
+        [
+            "failed",
+            "expired",
+            "cancelled",
+            "failed",
+            "applied",
+            "joined",
+            "failed"
+        ]
     );
     let grants = joined
         .iter()
@@ -2636,7 +2707,7 @@ pub async fn domain(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo
         .bind(ctx.tenant).fetch_all(&mut *admin).await.unwrap();
     assert_eq!(
         events,
-        ["not_ready", "ready", "not_ready", "ready", "ready"]
+        ["not_ready", "ready", "not_ready", "ready", "ready", "ready"]
     );
     sqlx::query("DELETE FROM midas.directory_connectors WHERE tenant_id = $1")
         .bind(ctx.tenant)

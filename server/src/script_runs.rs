@@ -362,6 +362,7 @@ impl Registration {
             Body::DomainReady(m) => (&m.run, 0),
             Body::DomainProvisioned(m) => (&m.run, m.sealed.len()),
             Body::DomainApplied(m) => (&m.run, 0),
+            Body::DomainVerified(m) => (&m.run, 0),
             _ => return,
         };
         if *run != current.run {

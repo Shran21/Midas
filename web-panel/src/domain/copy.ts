@@ -247,6 +247,11 @@ const hu = {
     `${device} a következő újraindításkor ${name} néven a tartomány tagja lesz, itt: ${unit}. A művelet létrehoz egy számítógépfiókot a címtárban; ezt a MIDAS nem törli.`,
   confirm: "Előkészítés",
   joinTitle: "Legutóbbi beléptetés",
+  restart: "Újraindítás tervezése",
+  restartHint:
+    "Az újraindítást te hagyod jóvá, a gép karbantartási ablaka és a bejelentkezett felhasználó figyelmeztetése szerint. Utána a gép magától jelenti, hogy tag lett-e; ezt nem kell külön kérni.",
+  returned:
+    "A gép újraindult és a tartomány tagja, de a tartományvezérlő még nem fogadta el a fiókját. Fél óráig percenként újra megkérdezzük.",
   withdraw: "Csomag visszavonása",
   keptUntil: "A csomag eddig várja a gépet",
   leftover:
@@ -257,6 +262,9 @@ const hu = {
     provisioned: "A titkosított csomag a gépre vár",
     delivered: "A gép megkapta a csomagot, a válaszára várunk",
     applied: "Előkészítve: a tagság a következő újraindításkor lép életbe",
+    uncertain:
+      "Bizonytalan: a művelet a célgépen megszakadt. A következő újraindítás után a gép megmondja, tag lett-e",
+    joined: "A gép a tartomány igazolt tagja",
     failed: "Nem sikerült",
     expired: "Lejárt: a gép egy órán belül nem vette át a csomagot",
     cancelled: "Visszavonva",
@@ -275,6 +283,10 @@ const hu = {
     device: "a célgép Windowsa elutasította",
     unknown: "megszakadt, miközben a fiók készült; az eredménye nem ismert",
     interrupted: "a célgépen megszakadt; az eredménye nem ismert",
+    not_member: "az újraindítás után a gép nem lett tag",
+    other_domain: "a gép másik tartomány tagja",
+    other_name: "a gép tag lett, de nem a kért néven",
+    trust: "a tartomány nem fogadta el a gép fiókját",
     unreadable: "a csomagot nem lehetett megnyitni",
     key_lost:
       "a célgép agentje közben újraindult, ezért a csomag már nem nyitható meg",
@@ -282,6 +294,7 @@ const hu = {
   } as Record<string, string>,
   errors: {
     5: "a beléptető fióknak nincs hozzá joga",
+    1311: "a tartományvezérlő most nem érhető el a gépről",
     1326: "hibás a beléptető fiók neve vagy jelszava",
     1355: "a tartomány nem érhető el a connectorról",
     2224: "ilyen nevű fiók már van",
@@ -343,6 +356,11 @@ const en: typeof hu = {
     `At its next restart ${device} becomes a member of the domain as ${name}, in ${unit}. This creates a computer account in the directory, which MIDAS does not delete.`,
   confirm: "Prepare",
   joinTitle: "Latest join",
+  restart: "Plan a restart",
+  restartHint:
+    "You approve the restart, within the device's maintenance window and with a warning to whoever is signed in. Afterwards the device reports by itself whether it has become a member; that needs no request.",
+  returned:
+    "The device has restarted and is a member of the domain, but the domain controller has not accepted its account yet. It is asked again every minute for half an hour.",
   withdraw: "Withdraw the package",
   keptUntil: "The package waits for the device until",
   leftover:
@@ -353,6 +371,9 @@ const en: typeof hu = {
     provisioned: "The encrypted package waits for the device",
     delivered: "The device has the package; waiting for its answer",
     applied: "Prepared: the membership takes effect at the next restart",
+    uncertain:
+      "Uncertain: it broke on the target device. After the next restart the device tells whether it has become a member",
+    joined: "The device is a confirmed member of the domain",
     failed: "Did not succeed",
     expired: "Expired: the device did not take the package within an hour",
     cancelled: "Withdrawn",
@@ -372,6 +393,10 @@ const en: typeof hu = {
     unknown:
       "it broke while the account was being created; the result is unknown",
     interrupted: "it broke on the target device; the result is unknown",
+    not_member: "the device did not become a member after the restart",
+    other_domain: "the device is a member of another domain",
+    other_name: "the device became a member, but not under the requested name",
+    trust: "the domain did not accept the device's account",
     unreadable: "the package could not be opened",
     key_lost:
       "the target's agent restarted meanwhile, so the package can no longer be opened",
@@ -379,6 +404,7 @@ const en: typeof hu = {
   },
   errors: {
     5: "the joining account has no right to it",
+    1311: "the domain controller cannot be reached from the device now",
     1326: "the joining account's name or password is wrong",
     1355: "the domain is not reachable from the connector",
     2224: "an account of this name already exists",

@@ -522,6 +522,7 @@ async fn session(
                 Ok(
                     message @ (Body::DomainCheck(_)
                     | Body::DomainUnits(_)
+                    | Body::DomainVerify(_)
                     | Body::DomainPrepare(_)
                     | Body::DomainProvision(_)
                     | Body::DomainApply(_)),

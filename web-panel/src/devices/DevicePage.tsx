@@ -291,7 +291,13 @@ export function DevicePage(props: Props) {
         {(tab === "files" || tab === "system") && (
           <DeviceTools {...props} device={device} view={tab} />
         )}
-        {tab === "domain" && <DomainJoin {...props} device={device} />}
+        {tab === "domain" && (
+          <DomainJoin
+            {...props}
+            device={device}
+            onRestart={() => props.onTab("restart")}
+          />
+        )}
         {tab === "updates" && <DevicePatches {...props} device={device} />}
         {tab === "restart" && <DeviceRestart {...props} device={device} />}
         {tab === "scripts" && (

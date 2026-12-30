@@ -24,6 +24,13 @@ impl Target for Computer {
             error => Err(error),
         }
     }
+    fn verify(&self, domain: &str) -> Verified {
+        Verified {
+            domain: domain.into(),
+            trusted: true,
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -330,6 +337,29 @@ async fn failures_carry_the_windows_code_and_an_interrupted_join_stays_unknown()
     drop(trial.device.journal.as_ref().unwrap().begin(cut).unwrap());
     let known = side.prepare(cut, true).unwrap();
     assert_eq!(applied(known), (Outcome::Interrupted, 0));
+}
+
+#[tokio::test]
+async fn a_device_tells_what_it_is_a_member_of() {
+    let trial = Trial::new();
+    let ask = |domain: &str| {
+        Body::DomainVerify(midas_protocol::domain::Verify {
+            run: vec![3; 16],
+            domain: domain.into(),
+        })
+    };
+    let mut device = Side::new(&trial.device);
+    let Body::DomainVerified(verified) = device.answer(ask("corp.example")).await else {
+        panic!()
+    };
+    assert_eq!(
+        (verified.run, verified.domain.as_str(), verified.trusted),
+        (vec![3; 16], "corp.example", true)
+    );
+    let now = Instant::now();
+    assert!(device.asked.receive(ask("not a domain"), now).is_none());
+    let mut connector = Side::new(&trial.connector);
+    assert!(connector.asked.receive(ask("corp.example"), now).is_none());
 }
 
 #[test]

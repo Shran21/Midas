@@ -37,6 +37,7 @@ type Props = {
   changes: number;
   fail: (error: unknown) => boolean;
   confirmIdentity: (force?: boolean, margin?: number) => Promise<string>;
+  onRestart: () => void;
 };
 
 /** Seconds a passkey confirmation must still hold while both devices are asked. */
@@ -408,6 +409,7 @@ function JoinState({
   fail,
   join,
   onChanged,
+  onRestart,
 }: Props & { join: Join; onChanged: () => void }) {
   const c = domainCopy[language];
   const [busy, setBusy] = useState(false);
@@ -427,6 +429,7 @@ function JoinState({
   // Refused by the directory or stopped before it was asked, nothing is left there.
   const clean =
     open(join) ||
+    join.status === "joined" ||
     (join.status === "failed" &&
       [
         "offline",
@@ -454,6 +457,12 @@ function JoinState({
             {c.withdraw}
           </button>
         )}
+        {["applied", "uncertain"].includes(join.status) &&
+          join.returned_at === null && (
+            <button type="button" className="button" onClick={onRestart}>
+              {c.restart}
+            </button>
+          )}
       </div>
       <p className="panel-description">
         {join.name} · {join.unit} ·{" "}
@@ -471,6 +480,11 @@ function JoinState({
       {join.kept_until !== null && (
         <p className="muted">
           {c.keptUntil}: {moment(join.kept_until, language)}
+        </p>
+      )}
+      {["applied", "uncertain"].includes(join.status) && (
+        <p className="field-hint">
+          {join.returned_at === null ? c.restartHint : c.returned}
         </p>
       )}
       {!clean && <p className="muted">{c.leftover}</p>}

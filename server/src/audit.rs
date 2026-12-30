@@ -104,6 +104,7 @@ names!(Action {
     DomainJoinRequest => "domain.join_request",
     DomainJoinGrant => "domain.join_grant",
     DomainJoinEnd => "domain.join_end",
+    DomainJoinVerify => "domain.join_verify",
 });
 names!(Outcome {
     Success => "success",

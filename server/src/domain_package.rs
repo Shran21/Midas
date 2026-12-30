@@ -1,14 +1,17 @@
 //! Joining a device to the customer's domain. The device gives a key for this one package, the
 //! connector creates the computer in the directory with an account of its own and seals the
 //! package to that key, and the device takes it for its next restart. The server only carries and
-//! briefly keeps what it cannot read. Whatever may have happened without an answer is never
-//! repeated by itself.
+//! briefly keeps what it cannot read. After the restart the device itself tells whether it is a
+//! member. Whatever may have happened without an answer is never repeated by itself.
 
 use std::{sync::Arc, time::Duration};
 
 use midas_protocol::{
     Body,
-    domain::{Applied, Apply, Details, Outcome as Answer, Prepare, Provision, Ready},
+    domain::{
+        Applied, Apply, Details, Membership, Outcome as Answer, Prepare, Provision, Ready,
+        Verified, Verify,
+    },
 };
 use midas_remote_auth::{
     Connection,
@@ -37,6 +40,12 @@ const KEPT_SECONDS: f64 = 3600.0;
 /// How long an agent may take to answer an announcement, and to do its part.
 const ANSWER: Duration = Duration::from_secs(30);
 const WORK: Duration = Duration::from_secs(180);
+/// How often a device is asked whether it has become a member.
+const ASK_SECONDS: f64 = 60.0;
+/// Replication and a slow network may keep a new member from being accepted for a while.
+const TRUST_SECONDS: i64 = 1800;
+/// Clocks and the measured uptime may differ this much.
+const MARGIN: i64 = 5;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,6 +70,8 @@ pub struct JoinView {
     pub created_at: i64,
     /// Until when the package waits for the device.
     pub kept_until: Option<i64>,
+    /// When the device was first seen again after its restart.
+    pub returned_at: Option<i64>,
     pub finished_at: Option<i64>,
 }
 crate::database::postgres_row!(JoinView {
@@ -75,6 +86,7 @@ crate::database::postgres_row!(JoinView {
     error,
     created_at,
     kept_until,
+    returned_at,
     finished_at
 });
 
@@ -299,7 +311,7 @@ impl Enrollment {
     /// The device's latest join.
     pub(crate) async fn latest_join(&self, tenant: Uuid, device: Uuid) -> Result<Option<JoinView>> {
         let mut tx = self.tenant_tx(tenant).await?;
-        let join = sqlx::query_as("SELECT j.id, o.display_name AS operator, d.name AS connector, j.domain, j.unit, j.name, j.status, j.reason, j.error, extract(epoch FROM j.created_at)::bigint AS created_at, CASE WHEN j.sealed IS NOT NULL THEN extract(epoch FROM j.sealed_until)::bigint END AS kept_until, extract(epoch FROM j.finished_at)::bigint AS finished_at FROM midas.domain_joins j JOIN midas.operators o ON o.id = j.operator_id JOIN midas.devices d ON d.tenant_id = j.tenant_id AND d.id = j.connector_id WHERE j.device_id = $1 ORDER BY j.created_at DESC, j.id LIMIT 1")
+        let join = sqlx::query_as("SELECT j.id, o.display_name AS operator, d.name AS connector, j.domain, j.unit, j.name, j.status, j.reason, j.error, extract(epoch FROM j.created_at)::bigint AS created_at, CASE WHEN j.sealed IS NOT NULL THEN extract(epoch FROM j.sealed_until)::bigint END AS kept_until, extract(epoch FROM j.returned_at)::bigint AS returned_at, extract(epoch FROM j.finished_at)::bigint AS finished_at FROM midas.domain_joins j JOIN midas.operators o ON o.id = j.operator_id JOIN midas.devices d ON d.tenant_id = j.tenant_id AND d.id = j.connector_id WHERE j.device_id = $1 ORDER BY j.created_at DESC, j.id LIMIT 1")
             .bind(device).fetch_optional(&mut *tx).await?;
         tx.commit().await?;
         Ok(join)
@@ -565,7 +577,12 @@ impl Enrollment {
             },
             Answer::Refused => End::failed("refused"),
             Answer::Unreadable => End::failed("unreadable"),
-            Answer::Interrupted | Answer::Unspecified => End::failed("interrupted"),
+            // Windows may have taken it. Only a restart shows that, so nothing new begins before.
+            Answer::Interrupted | Answer::Unspecified => End {
+                status: "uncertain",
+                reason: Some("interrupted"),
+                error: None,
+            },
         };
         self.end_join(tenant, join, &end).await
     }
@@ -618,6 +635,12 @@ impl Enrollment {
             };
             finish(&mut tx, tenant, &join, &end, Actor::operator(join.operator)).await?;
         }
+        let asking: Vec<Join> = sqlx::query_as(joins!(
+            "WHERE status IN ('applied', 'uncertain') AND (asked_at IS NULL OR asked_at <= clock_timestamp() - make_interval(secs => $1)) ORDER BY created_at, id"
+        ))
+        .bind(ASK_SECONDS)
+        .fetch_all(&mut *tx)
+        .await?;
         tx.commit().await?;
         for id in waiting {
             let _ = self.script_live.add(id);
@@ -629,8 +652,127 @@ impl Enrollment {
                 enrollment.script_live.remove(id);
             });
         }
+        for join in asking {
+            if self.script_live.contains(join.id) {
+                continue;
+            }
+            let _ = self.script_live.add(join.id);
+            let enrollment = self.clone();
+            tokio::spawn(async move {
+                if let Err(error) = enrollment.verify_join(tenant, &join).await {
+                    tracing::error!(join = %join.id, ?error, "domain membership not verified");
+                }
+                enrollment.script_live.remove(join.id);
+            });
+        }
         Ok(())
     }
+
+    /// Asks the device what it is a member of. Its answer counts only when it has started anew
+    /// since it took the package; asking changes nothing on it.
+    async fn verify_join(&self, tenant: Uuid, join: &Join) -> Result<()> {
+        let agent = AgentIdentity {
+            tenant,
+            device: join.device,
+        };
+        let question = |run| {
+            Body::DomainVerify(Verify {
+                run,
+                domain: join.domain.clone(),
+            })
+        };
+        let answer = self
+            .ask_agent(agent, |offers| offers.domain_check, question)
+            .await;
+        let Ok(Body::DomainVerified(verified)) = answer else {
+            // Away or busy: the next round asks again.
+            return Ok(());
+        };
+        let mut tx = self.tenant_tx(tenant).await?;
+        let row: Option<(i64, Option<i64>)> = sqlx::query_as("UPDATE midas.domain_joins SET asked_at = clock_timestamp() WHERE id = $1 AND status IN ('applied', 'uncertain') RETURNING extract(epoch FROM clock_timestamp() - applied_at)::bigint, extract(epoch FROM clock_timestamp() - returned_at)::bigint")
+            .bind(join.id).fetch_optional(&mut *tx).await?;
+        let Some((applied, returned)) = row else {
+            return Ok(());
+        };
+        let uptime = verified
+            .uptime_seconds
+            .and_then(|seconds| i64::try_from(seconds).ok());
+        if uptime.is_none_or(|uptime| uptime + MARGIN >= applied) {
+            tx.commit().await?;
+            return Ok(());
+        }
+        let found = judge(&verified, &join.domain, &join.name);
+        let end = match found {
+            Found::Joined => End {
+                status: "joined",
+                reason: None,
+                error: None,
+            },
+            Found::Not(reason) => End::failed(reason),
+            Found::Untrusted(error) if returned.is_some_and(|past| past >= TRUST_SECONDS) => End {
+                error: Some(error),
+                ..End::failed("trust")
+            },
+            Found::Untrusted(error) => {
+                sqlx::query("UPDATE midas.domain_joins SET returned_at = coalesce(returned_at, clock_timestamp()), reason = 'trust', error = $2 WHERE id = $1")
+                    .bind(join.id).bind(i64::from(error)).execute(&mut *tx).await?;
+                tx.commit().await?;
+                self.changed(tenant);
+                return Ok(());
+            }
+        };
+        sqlx::query("UPDATE midas.domain_joins SET returned_at = coalesce(returned_at, clock_timestamp()) WHERE id = $1")
+            .bind(join.id).execute(&mut *tx).await?;
+        let seen = join
+            .event(
+                tenant,
+                Action::DomainJoinVerify,
+                Outcome::Success,
+                end.reason.unwrap_or(end.status),
+            )
+            .detail("member_of", short(&verified.domain))
+            .detail("host_name", short(&verified.host_name))
+            .detail("trusted", verified.trusted);
+        audit::append_tenant(&mut tx, &seen).await?;
+        finish(&mut tx, tenant, join, &end, Actor::operator(join.operator)).await?;
+        tx.commit().await?;
+        self.changed(tenant);
+        if end.status == "joined" {
+            // Its own identity in the directory ties it to the computer discovery finds.
+            self.signal(join.device, |signal| signal.checks += 1);
+        }
+        Ok(())
+    }
+}
+
+/// What an answer after the restart means.
+#[derive(Debug, PartialEq, Eq)]
+enum Found {
+    Joined,
+    /// Settled, and not as it was meant.
+    Not(&'static str),
+    /// A member the domain does not accept yet, or a state Windows could not tell.
+    Untrusted(u32),
+}
+
+fn judge(verified: &Verified, domain: &str, name: &str) -> Found {
+    match verified.membership() {
+        Membership::Workgroup => Found::Not("not_member"),
+        Membership::Unknown => Found::Untrusted(verified.trust_error),
+        Membership::Domain if !verified.domain.eq_ignore_ascii_case(domain) => {
+            Found::Not("other_domain")
+        }
+        Membership::Domain if !verified.host_name.eq_ignore_ascii_case(name) => {
+            Found::Not("other_name")
+        }
+        Membership::Domain if verified.trusted => Found::Joined,
+        Membership::Domain => Found::Untrusted(verified.trust_error),
+    }
+}
+
+/// What an agent wrote, short enough for the audit.
+fn short(text: &str) -> String {
+    text.chars().filter(|c| *c != '\0').take(256).collect()
 }
 
 /// Ends a join once, drops its package and writes the end down.
@@ -641,14 +783,15 @@ async fn finish(
     end: &End,
     actor: Actor,
 ) -> Result<()> {
-    let ended = sqlx::query("UPDATE midas.domain_joins SET status = $2, reason = $3, error = $4, sealed = NULL, recipient = NULL, finished_at = clock_timestamp() WHERE id = $1 AND status IN ('requested', 'provisioning', 'provisioned', 'delivered')")
+    // What waits for a restart is not over yet.
+    let ended = sqlx::query("UPDATE midas.domain_joins SET status = $2, reason = $3, error = $4, sealed = NULL, recipient = NULL, applied_at = CASE WHEN $2 IN ('applied', 'uncertain') THEN clock_timestamp() ELSE applied_at END, finished_at = CASE WHEN $2 NOT IN ('applied', 'uncertain') THEN clock_timestamp() END WHERE id = $1 AND status IN ('requested', 'provisioning', 'provisioned', 'delivered', 'applied', 'uncertain')")
         .bind(join.id).bind(end.status).bind(end.reason).bind(end.error.map(i64::from))
         .execute(&mut *tx).await?.rows_affected();
     if ended == 0 {
         return Ok(());
     }
     let outcome = match end.status {
-        "applied" | "cancelled" => Outcome::Success,
+        "applied" | "joined" | "cancelled" => Outcome::Success,
         _ => Outcome::Failure,
     };
     let mut event = join.event(tenant, Action::DomainJoinEnd, outcome, end.status);
@@ -661,4 +804,46 @@ async fn finish(
     }
     audit::append_tenant(tx, &event).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_accepted_member_of_the_right_name_has_joined() {
+        let member = || Verified {
+            membership: Membership::Domain as i32,
+            domain: "Corp.Example".into(),
+            host_name: "pc-01".into(),
+            trusted: true,
+            ..Default::default()
+        };
+        type Case = (fn(&mut Verified), Found);
+        let cases: [Case; 6] = [
+            (|_| {}, Found::Joined),
+            (
+                |v| v.membership = Membership::Workgroup as i32,
+                Found::Not("not_member"),
+            ),
+            (
+                |v| v.domain = "other.example".into(),
+                Found::Not("other_domain"),
+            ),
+            (|v| v.host_name = "OLD".into(), Found::Not("other_name")),
+            (
+                |v| {
+                    v.trusted = false;
+                    v.trust_error = 1311;
+                },
+                Found::Untrusted(1311),
+            ),
+            (|v| v.membership = 0, Found::Untrusted(0)),
+        ];
+        for (change, expected) in cases {
+            let mut verified = member();
+            change(&mut verified);
+            assert_eq!(judge(&verified, "corp.example", "PC-01"), expected);
+        }
+    }
 }

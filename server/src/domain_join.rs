@@ -266,7 +266,7 @@ impl Enrollment {
     }
 
     /// Asks one agent one question, in the place of a script run.
-    async fn ask_agent(
+    pub(crate) async fn ask_agent(
         &self,
         identity: AgentIdentity,
         offered: impl Fn(&Offers) -> bool,

@@ -31,6 +31,8 @@ export type Join = {
     | "provisioned"
     | "delivered"
     | "applied"
+    | "uncertain"
+    | "joined"
     | "failed"
     | "expired"
     | "cancelled";
@@ -39,6 +41,8 @@ export type Join = {
   error: number | null;
   created_at: number;
   kept_until: number | null;
+  /** When the device was first seen again after its restart. */
+  returned_at: number | null;
   finished_at: number | null;
 };
 export type JoinPlan = {
@@ -77,6 +81,7 @@ export function open(join: Join | null) {
       "provisioned",
       "delivered",
       "applied",
+      "uncertain",
     ].includes(join.status)
   );
 }

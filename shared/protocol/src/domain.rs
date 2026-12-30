@@ -203,6 +203,37 @@ pub struct Applied {
     pub error: u32,
 }
 
+/// Asks a device what it is a member of now; it changes nothing.
+#[derive(Clone, PartialEq, Message)]
+pub struct Verify {
+    #[prost(bytes = "vec", tag = "1")]
+    pub run: Vec<u8>,
+    #[prost(string, tag = "2")]
+    pub domain: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Verified {
+    #[prost(bytes = "vec", tag = "1")]
+    pub run: Vec<u8>,
+    #[prost(enumeration = "Membership", tag = "2")]
+    pub membership: i32,
+    #[prost(string, tag = "3")]
+    pub domain: String,
+    /// The name the device runs under.
+    #[prost(string, tag = "4")]
+    pub host_name: String,
+    /// Whether a domain controller accepts the computer's account.
+    #[prost(bool, tag = "5")]
+    pub trusted: bool,
+    /// The Windows error when it does not.
+    #[prost(uint32, tag = "6")]
+    pub trust_error: u32,
+    /// Seconds since the operating system started.
+    #[prost(uint64, optional, tag = "7")]
+    pub uptime_seconds: Option<u64>,
+}
+
 /// A computer name Windows and Active Directory both take.
 pub fn valid_computer_name(name: &str) -> bool {
     (1..=15).contains(&name.len())

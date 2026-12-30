@@ -80,9 +80,15 @@ test("a join starts only from a recent check without an obstacle", () => {
     error: null,
     created_at: 1,
     kept_until: null,
+    returned_at: null,
     finished_at: null,
   };
-  for (const status of ["requested", "delivered", "applied"] as const) {
+  for (const status of [
+    "requested",
+    "delivered",
+    "applied",
+    "uncertain",
+  ] as const) {
     assert.equal(open({ ...join, status }), true);
     assert.equal(
       startable({ ...plan, join: { ...join, status } }, 1100),
@@ -90,6 +96,7 @@ test("a join starts only from a recent check without an obstacle", () => {
     );
   }
   assert.equal(open({ ...join, status: "expired" }), false);
+  assert.equal(open({ ...join, status: "joined" }), false);
   const item = { id: "account", state: "warning" as const, detail: "" };
   assert.equal(
     takesOver({ ...check, items: [{ ...item, code: "exists" }] }),
