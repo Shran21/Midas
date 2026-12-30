@@ -1094,6 +1094,14 @@ async fn store(
 
 /// Settles installations that ended before the latest search of every kind they touched.
 async fn confirm(tx: &mut Tx<'_>, identity: AgentIdentity) -> Result<()> {
+    // The result and the search after it arrive apart. Without taking turns neither transaction
+    // might see what the other has just written, and nobody would settle the installation.
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('midas.patches.' || $1::uuid::text, 0))",
+    )
+    .bind(identity.device)
+    .execute(&mut **tx)
+    .await?;
     // Either the agent says which installation its search followed, or the times, which are whole
     // seconds away from the agent's, are clearly apart.
     let verifying: Vec<RunRow> = sqlx::query_as(run_columns!("SELECT", "FROM midas.patch_runs WHERE device_id = $1 AND status = 'verifying' AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(items) i LEFT JOIN midas.device_patch_sources s ON s.device_id = $1 AND s.kind = coalesce(i->>'kind', 'windows') WHERE s.searched_at IS NULL OR (s.after_run IS DISTINCT FROM patch_runs.id AND s.searched_at <= installed_at + interval '2 seconds')) FOR UPDATE"))
