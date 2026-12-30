@@ -18,7 +18,7 @@ Linuxon a szolgáltatásfiók terminálja ugyanabban a zárt környezetben fut, 
 sudo systemctl enable --now midas-terminal.socket
 ```
 
-Ez tudatos döntést kíván: amíg a segéd engedélyezve van, az agent fiókja rajta keresztül root jogot kaphat. A segéd csak akkor indít parancssort, ha a root tulajdonú beállításfájlban a terminál be van kapcsolva.
+Ez tudatos döntést kíván: amíg a segéd engedélyezve van, az agent fiókja rajta keresztül root jogot kaphat. A segéd csak akkor indít parancssort, ha a root tulajdonú beállításfájlban a terminál be van kapcsolva. Ugyanez a segéd végzi a [fájl- és szolgáltatásműveleteket](hattereszkozok.md) rootként, ha a `tools` beállítás is engedi.
 
 ### Fiókok
 
@@ -74,7 +74,7 @@ On Linux the service account's terminal runs in the same sandbox as the agent, s
 sudo systemctl enable --now midas-terminal.socket
 ```
 
-This is a deliberate decision: while the helper is enabled, the agent's account can get root rights through it. The helper starts a shell only when the terminal is on in the configuration file owned by root.
+This is a deliberate decision: while the helper is enabled, the agent's account can get root rights through it. The helper starts a shell only when the terminal is on in the configuration file owned by root. The same helper does the [file and service operations](hattereszkozok.md#english) as root, when the `tools` setting allows them.
 
 ### Accounts
 

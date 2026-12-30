@@ -3565,6 +3565,35 @@ h1[tabindex="-1"]:focus {
   display: grid;
   gap: 18px;
 }
+.tools-path {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+}
+.tools-path .field {
+  flex: 1 1 260px;
+}
+.tools-path + .table-scroll,
+.tools-path + .notice,
+.tools-path + .muted {
+  margin-top: 14px;
+}
+.tools-log li {
+  margin-block: 6px;
+}
+.tools-table td:last-child {
+  width: auto;
+  padding-right: 14px;
+  text-align: right;
+}
+.tools-table .button + .button {
+  margin-left: 6px;
+}
+.tools-log {
+  max-height: 220px;
+  overflow: auto;
+}
 .terminal-screen {
   height: min(65vh, 720px);
   min-height: 260px;

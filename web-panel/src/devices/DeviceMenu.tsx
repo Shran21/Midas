@@ -22,6 +22,7 @@ export const actionIcons: Record<ActionId, IconName> = {
   remoteAdmin: "shield",
   terminal: "terminal",
   files: "folder",
+  system: "activity",
   scripts: "script",
   updates: "refresh",
   restart: "refresh",
@@ -40,6 +41,7 @@ export function actionLabel(id: ActionId, t: Copy) {
     remoteAdmin: t.adminSupport,
     terminal: t.actionTerminal,
     files: t.actionFiles,
+    system: t.actionSystem,
     scripts: t.actionScripts,
     updates: t.actionUpdates,
     restart: t.actionRestart,
@@ -220,6 +222,8 @@ export function useDeviceActions({
       case "policy":
       case "support":
       case "terminal":
+      case "files":
+      case "system":
       case "scripts":
       case "restart":
       case "updates":
@@ -296,6 +300,8 @@ export type Tab =
   | "policy"
   | "support"
   | "terminal"
+  | "files"
+  | "system"
   | "scripts"
   | "restart"
   | "updates";

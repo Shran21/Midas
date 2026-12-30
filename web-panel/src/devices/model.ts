@@ -11,6 +11,7 @@ export type ActionId =
   | "remoteAdmin"
   | "terminal"
   | "files"
+  | "system"
   | "scripts"
   | "updates"
   | "restart"
@@ -90,8 +91,14 @@ const catalogue: Definition[] = [
     id: "files",
     permission: "files.read",
     scope: "device",
-    needsAgent: true,
-    planned: true,
+    // The page says when it is not turned on.
+    needsAgent: false,
+  },
+  {
+    id: "system",
+    permission: "system.manage",
+    scope: "device",
+    needsAgent: false,
   },
   {
     id: "scripts",
@@ -222,6 +229,7 @@ export type Capability = {
     | "health"
     | "terminal"
     | "files"
+    | "system"
     | "scripts"
     | "updates";
   state: CapabilityState;
@@ -289,7 +297,12 @@ export function hostCapabilities(device: DeviceSummary): {
           ? "available"
           : "notEnabled",
       },
-      { id: "files", state: "planned" },
+      ...(["files", "system"] as const).map((id) => ({
+        id,
+        state: device.capabilities.includes("tools.open")
+          ? ("available" as const)
+          : ("notEnabled" as const),
+      })),
     ],
   };
 }

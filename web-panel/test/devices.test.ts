@@ -241,6 +241,7 @@ test("the palette finds only accessible devices and runnable actions", () => {
     remoteAdmin: "Admin remote",
     terminal: "Terminal",
     files: "Files",
+    system: "Processes",
     scripts: "Scripts",
     updates: "Updates",
     revoke: "Revoke device",

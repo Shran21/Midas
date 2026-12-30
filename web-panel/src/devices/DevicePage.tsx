@@ -25,6 +25,7 @@ import { scriptCopy } from "../scripts/copy";
 import { DeviceScripts } from "../scripts/DeviceScripts";
 import { remediationCopy } from "../scripts/remediation";
 import { DeviceTerminal } from "../terminal/DeviceTerminal";
+import { DeviceTools } from "../tools/DeviceTools";
 import { UnattendedPolicy } from "../unattended/UnattendedPolicy";
 import {
   actionIcons,
@@ -82,6 +83,8 @@ const tabs: Tab[] = [
   "policy",
   "support",
   "terminal",
+  "files",
+  "system",
   "scripts",
   "updates",
   "restart",
@@ -283,6 +286,9 @@ export function DevicePage(props: Props) {
           />
         )}
         {tab === "terminal" && <DeviceTerminal {...props} device={device} />}
+        {(tab === "files" || tab === "system") && (
+          <DeviceTools {...props} device={device} view={tab} />
+        )}
         {tab === "updates" && <DevicePatches {...props} device={device} />}
         {tab === "restart" && <DeviceRestart {...props} device={device} />}
         {tab === "scripts" && (
@@ -313,6 +319,8 @@ function tabLabel(tab: Tab, t: Copy) {
     policy: t.actionPolicy,
     support: t.remote,
     terminal: t.actionTerminal,
+    files: t.actionFiles,
+    system: t.actionSystem,
     scripts: t.actionScripts,
     updates: t.actionUpdates,
     restart: t.actionRestart,
@@ -622,6 +630,7 @@ function capabilityLabel(id: Capability["id"], t: Copy) {
     health: t.healthTitle,
     terminal: t.actionTerminal,
     files: t.actionFiles,
+    system: t.actionSystem,
     scripts: t.actionScripts,
     updates: t.actionUpdates,
   }[id];

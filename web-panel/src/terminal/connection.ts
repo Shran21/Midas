@@ -63,6 +63,8 @@ export function powerful(choice: Choice, platform: "windows" | "linux") {
 export type Terminal = {
   open: (choice: Choice, columns: number, rows: number) => void;
   type: (text: string) => void;
+  /** A whole message of the tools. */
+  send: (message: string | Uint8Array<ArrayBuffer>) => void;
   resize: (columns: number, rows: number) => void;
   /** The screen has shown this much more, so the device may send more. */
   taken: (bytes: number) => void;
@@ -73,11 +75,17 @@ export function connectTerminal(
   tenant: string,
   device: string,
   csrf: string,
-  on: { notice: (notice: Notice) => void; output: (data: Uint8Array) => void },
+  on: {
+    notice: (notice: Notice) => void;
+    output: (data: Uint8Array) => void;
+    /** Messages of the tools that are no notices of the session. */
+    text?: (text: string) => void;
+  },
+  channel: "terminal" | "tools" = "terminal",
 ): Terminal {
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(
-    `${scheme}//${location.host}/api/tenants/${tenant}/devices/${device}/terminal`,
+    `${scheme}//${location.host}/api/tenants/${tenant}/devices/${device}/${channel}`,
   );
   socket.binaryType = "arraybuffer";
   const encoder = new TextEncoder();
@@ -100,6 +108,7 @@ export function connectTerminal(
     const notice = parseNotice(String(event.data));
     if (notice?.type === "ended") end(notice);
     else if (notice && !ended) on.notice(notice);
+    else if (!ended) on.text?.(String(event.data));
   };
   socket.onclose = () =>
     end({ type: "ended", reason: "connection", exit_code: null });
@@ -116,6 +125,9 @@ export function connectTerminal(
       if (socket.readyState === WebSocket.OPEN)
         for (const part of pieces(encoder.encode(text)))
           socket.send(part as Uint8Array<ArrayBuffer>);
+    },
+    send: (message) => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(message);
     },
     resize: (columns, rows) => say({ type: "resize", columns, rows }),
     taken: (bytes) => say({ type: "taken", bytes }),
