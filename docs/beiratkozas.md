@@ -21,7 +21,7 @@ Minden token-kiadás, sikeres beiratkozási kérelem, jóváhagyás, elutasítá
 
 ### Windows-telepítőcsomag (MSI)
 
-A `agent/agent-windows/installer/midas-agent.wxs` (WiX Toolset v3) a `%ProgramFiles%\MIDAS\Agent` mappába telepíti az agentet, és natívan regisztrálja az automatikusan induló, hibánál újrainduló `MidasAgent` szolgáltatást. Felépítés: `python .github/scripts/check-msi.py` (`just release` után).
+A `agent/agent-windows/installer/midas-agent.wxs` (WiX Toolset v3) a `%ProgramFiles%\MIDAS\Agent` mappába telepíti az agentet, és natívan regisztrálja az automatikusan induló, hibánál újrainduló `MidasAgent` szolgáltatást. A programok önállóak: a Visual C++ futtatókörnyezet nem kell hozzájuk, így tiszta Windowson is elindulnak. Felépítés: `python .github/scripts/check-msi.py` (`just release` után).
 
 | MSI-tulajdonság | Jelentés |
 | --- | --- |
@@ -86,7 +86,7 @@ Token issuance, accepted enrollment requests, approvals, rejections and revocati
 
 ### Windows installer package (MSI)
 
-`agent/agent-windows/installer/midas-agent.wxs` (WiX Toolset v3) installs the agent into `%ProgramFiles%\MIDAS\Agent` and natively registers the `MidasAgent` service, starting automatically and restarting on failure. Build: `python .github/scripts/check-msi.py` (after `just release`).
+`agent/agent-windows/installer/midas-agent.wxs` (WiX Toolset v3) installs the agent into `%ProgramFiles%\MIDAS\Agent` and natively registers the `MidasAgent` service, starting automatically and restarting on failure. The programs are self-contained: they do not need the Visual C++ runtime, so they start on a clean Windows too. Build: `python .github/scripts/check-msi.py` (after `just release`).
 
 | MSI property | Meaning |
 | --- | --- |

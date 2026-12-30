@@ -26,6 +26,10 @@ agent = root / 'target' / 'release' / 'midas-agent.exe'
 tray = root / 'target' / 'release' / 'midas-tray.exe'
 if not agent.is_file() or not tray.is_file():
     raise SystemExit('build the release agent first (just release)')
+# CI machines have the Visual C++ runtime, a clean Windows does not; the programs must not need it.
+for program in (agent, tray):
+    if any(library in program.read_bytes().lower() for library in (b'vcruntime140', b'msvcp140')):
+        raise SystemExit(f'{program.name} needs the Visual C++ runtime')
 version = next(line.split('"')[1] for line in (root / 'Cargo.toml').read_text(encoding='utf-8').splitlines()
                if line.startswith('version = '))
 source = root / 'agent' / 'agent-windows' / 'installer' / 'midas-agent.wxs'

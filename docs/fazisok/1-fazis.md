@@ -49,6 +49,7 @@ A felmentett tételek állapota: a MIDAS-018, MIDAS-023 és MIDAS-024 Backlog �
 - A fázisban talált és javított hibák:
   - A MIDAS-034 tálcaprogramja minden elutasított állapotlekérdezésnél egy leírót megtartott. A MIDAS-039 mérése találta, és ott javult (f609192), integrációs teszttel.
   - A MIDAS-037 egyeztetése irodán kívül megszakadt; az újranyitott feladat javította (9cd294a).
+  - 2026. december 30., utólag: a MIDAS-033 telepítette programok a Visual C++ futtatókörnyezetre támaszkodtak, amely tiszta Windowson nincs meg; a CI-gépeken igen, ezért ott nem derült ki. A feladat újranyitva; a programok már maguk tartalmazzák, és a CI ezt minden változásnál ellenőrzi.
 - Ismert korlátok, amelyek későbbi munkához tartoznak:
   - Az 500 eszközös lista kb. 480 KiB JSON; több ezer eszköznél lapozás vagy tömörítés kell ([flottamérés](../meresek/flotta-terheles.md)).
   - A Teams- és Slack-csatornának még nincs webpanelfelülete; addig az API kezeli ([riasztások](../riasztasok.md)).
@@ -146,6 +147,7 @@ Exempt items: MIDAS-018, MIDAS-023 and MIDAS-024 went Backlog → Ready → In p
 - Defects found and fixed during the phase:
   - MIDAS-034's tray program kept one handle per refused status query. The MIDAS-039 measurement found it and MIDAS-039 fixed it (f609192), with an integration test.
   - MIDAS-037 matching broke away from the office; the reopened task fixed it (9cd294a).
+  - December 30, 2026, afterwards: the programs MIDAS-033 installs relied on the Visual C++ runtime, which a clean Windows does not have; the CI machines do, so it did not show there. The task was reopened; the programs now carry it themselves, and CI checks this for every change.
 - Known limits that belong to later work:
   - The 500-device list is about 480 KiB of JSON; thousands of devices need paging or compression ([fleet measurement](../meresek/flotta-terheles.md#english)).
   - Teams and Slack channels have no web panel view yet; the API manages them until then ([alerts](../riasztasok.md#english)).

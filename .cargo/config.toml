@@ -1,0 +1,3 @@
+# A clean Windows has no Visual C++ runtime, so the programs carry it themselves.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
