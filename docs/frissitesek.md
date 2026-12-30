@@ -1,18 +1,18 @@
-# Windows- és alkalmazásfrissítések / Windows and application updates
+# Frissítések / Updates
 
 [English](#english)
 
 ## Magyar
 
-2026. december 30. · MIDAS-064, MIDAS-065 · SERVER-01, SERVER-04
+2026. december 30. · MIDAS-064, MIDAS-065, MIDAS-066 · SERVER-01, SERVER-04
 
-Az agent jelenti, milyen Windows- és alkalmazásfrissítések hiányoznak a gépről. A kezelő jóváhagyja őket, a gép pedig a karbantartási ablakában telepíti. A telepítés akkor számít késznek, ha egy későbbi keresés már nem találja hiányzónak a frissítést.
+Az agent jelenti, milyen Windows-, alkalmazás- és Linux-csomagfrissítések hiányoznak a gépről. A kezelő jóváhagyja őket, a gép pedig a karbantartási ablakában telepíti. A telepítés akkor számít késznek, ha egy későbbi keresés már nem találja hiányzónak a frissítést.
 
 ### Bekapcsolás
 
-A frissítéskezelés alapból ki van kapcsolva. A gép rendszergazdája az agent `config.json` fájljában az `updates` értékét (Windows), illetve az `applications` értékét (alkalmazások) `true`-ra állítja, majd újraindítja a szolgáltatást.
+A frissítéskezelés alapból ki van kapcsolva. A gép rendszergazdája az agent `config.json` fájljában az `updates` értékét (Windows, illetve Linux-csomagok), illetve az `applications` értékét (alkalmazások) `true`-ra állítja, majd újraindítja a szolgáltatást.
 
-Az agent a Windows Update saját felületét és a gépen beállított forrást használja, WSUS esetén azt. A Windows automatikus frissítését nem kapcsolja ki: ha az be van állítva, a jóváhagyástól függetlenül is telepíthet. Illesztőprogramokat az agent nem kezel. Linuxon a frissítéskezelés a MIDAS-066 része.
+Az agent a Windows Update saját felületét és a gépen beállított forrást használja, WSUS esetén azt. A Windows automatikus frissítését nem kapcsolja ki: ha az be van állítva, a jóváhagyástól függetlenül is telepíthet. Illesztőprogramokat az agent nem kezel.
 
 ### Alkalmazások
 
@@ -30,6 +30,18 @@ Az alkalmazásokat az agent a WinGet `winget` forrásából frissíti, a Microso
 - A csomag feltételeit az agent nem fogadja el. A WinGet forrásának feltételeit a modul felügyelet nélküli futásnál magától elfogadja; az `applications` bekapcsolása ehhez való hozzájárulás.
 - Bejelentkezett felhasználó nélkül a felhasználói alkalmazás frissítése egy óra múlva újra próbálkozik. Több bejelentkezett felhasználó közül az első aktív munkamenet számít.
 - Ismeretlen telepített verziójú alkalmazás nem jelenik meg, mert a frissítése nem ellenőrizhető.
+
+### Linux
+
+Debian- és Ubuntu-gépen az apt, Rocky Linuxon a dnf végzi a frissítést, a gépen beállított tárhelyekből.
+
+- **Külön segéd:** az agent fiókja továbbra sem telepíthet semmit. A telepítést egy rövid életű, root jogú segéd végzi (`midas-updates.socket`), amelyet csak az agent érhet el. Két műveletet ismer: keresés, és pontosan megnevezett csomagverziók telepítése. Csomagot nem töröl, tárhelyet nem módosít, tetszőleges parancsot nem futtat.
+- **Bekapcsolás:** a segéd maga is ellenőrzi az `updates` beállítást, és csak akkor fogadja el, ha a `config.json` és a mappája a root tulajdona, és más nem írhatja. Ha valaki megszerezné az agent fiókját, a legtöbb, amit elérhetne, hogy a gép saját tárhelyeinek frissítései hamarabb települnek.
+- **Csak a jóváhagyott:** telepítés előtt a segéd szimulációt futtat. Ha a frissítéshez másik, nem jóváhagyott csomag is kellene, vagy valamit törölni kellene, semmi nem települ, és ez látszik az eredményben. A hiányzó csomag jóváhagyása után a rendszer újra próbálja.
+- A listában a frissítéshez szükséges új csomagok is szerepelnek. A panelen az összes nyitott Linux-csomag egyszerre is jóváhagyható.
+- Módosított beállításfájlnál a gépen lévő változat marad meg.
+- **Újraindítás:** Debianon és Ubuntun a rendszer jelzése (`/run/reboot-required`), Rocky Linuxon a `dnf needs-restarting` vagy az új kernel alapján jelenik meg az igény. Az agent Linux-gépet nem indít újra: a telepítés „újraindításra vár”, amíg a kezelő el nem végzi.
+- Egy keresés legfeljebb 500 frissítést jelent.
 
 ### Keresés
 
@@ -72,19 +84,19 @@ Auditesemények: `patches.approve`, `patches.withdraw`, `patches.install`, `patc
 
 ### Ellenőrzés
 
-Az adatbázisos teszt valódi agentkapcsolaton, helyettesített Windows Update-tel vizsgálja a próbacsoportra szűkített jóváhagyást, a telepítést, az újraindítást, az utólagos igazolást, a hamisan sikeresnek jelentett telepítést, a jogvesztést és a megszakadt kapcsolatot. Valódi frissítést egyik teszt sem keres és nem telepít. A WinGet-szkripteket a tesztek valódi PowerShellben, helyettesített modullal futtatják. A tesztgépes próba a [végső ellenőrzés](vegso-ellenorzes.md) része.
+Az adatbázisos teszt valódi agentkapcsolaton, helyettesített Windows Update-tel vizsgálja a próbacsoportra szűkített jóváhagyást, a telepítést, az újraindítást, az utólagos igazolást, a hamisan sikeresnek jelentett telepítést, a jogvesztést és a megszakadt kapcsolatot. Valódi Windows-frissítést egyik teszt sem keres és nem telepít. A Linux-segédet a CI régebbi Debian-, Ubuntu- és Rocky Linux-konténerben valódi tárhelyekkel futtatja, és ott valóban telepít. A WinGet-szkripteket a tesztek valódi PowerShellben, helyettesített modullal futtatják. A tesztgépes próba a [végső ellenőrzés](vegso-ellenorzes.md) része.
 
 ## English
 
-December 30, 2026 · MIDAS-064, MIDAS-065 · SERVER-01, SERVER-04
+December 30, 2026 · MIDAS-064, MIDAS-065, MIDAS-066 · SERVER-01, SERVER-04
 
-The agent reports which Windows and application updates a device is missing. An operator approves them, and the device installs them in its maintenance window. An installation counts as done when a later search no longer finds the update missing.
+The agent reports which Windows, application and Linux package updates a device is missing. An operator approves them, and the device installs them in its maintenance window. An installation counts as done when a later search no longer finds the update missing.
 
 ### Turning it on
 
-Update management is off by default. An administrator of the device sets `updates` (Windows) or `applications` (applications) to `true` in the agent's `config.json` and restarts the service.
+Update management is off by default. An administrator of the device sets `updates` (Windows or Linux packages) or `applications` (applications) to `true` in the agent's `config.json` and restarts the service.
 
-The agent uses Windows Update's own interface and the source configured on the device, WSUS included. It does not turn off Windows' automatic updates: where those are configured, they may install regardless of approvals. The agent does not handle drivers. Updates on Linux belong to MIDAS-066.
+The agent uses Windows Update's own interface and the source configured on the device, WSUS included. It does not turn off Windows' automatic updates: where those are configured, they may install regardless of approvals. The agent does not handle drivers.
 
 ### Applications
 
@@ -102,6 +114,18 @@ The agent updates applications from WinGet's `winget` source, through Microsoft'
 - The agent does not accept a package's terms. In an unattended run the module accepts the terms of WinGet's source by itself; turning on `applications` is the consent to that.
 - Without a signed-in user, the update of a user's application is tried again in an hour. With several users signed in, the first active session counts.
 - An application whose installed version is unknown is not shown, because its update could not be checked.
+
+### Linux
+
+On Debian and Ubuntu devices apt does the updating, on Rocky Linux dnf, from the repositories configured on the device.
+
+- **Separate helper:** the agent's account still may not install anything. A short-lived helper with root rights (`midas-updates.socket`), which only the agent can reach, does it. It knows two operations: a search, and installing exactly named package versions. It removes no package, changes no repository and runs no arbitrary command.
+- **Turning it on:** the helper checks the `updates` setting itself, and trusts it only when `config.json` and its directory belong to root and nobody else can write them. Whoever took over the agent's account could at most have updates from the device's own repositories installed earlier.
+- **Only what is approved:** the helper runs a simulation before it installs. When an update needs another package that is not approved, or something would have to be removed, nothing is installed and the result says so. After the missing package is approved, it is tried again.
+- The list also contains new packages an update needs. All open Linux packages can be approved at once on the panel.
+- For a modified configuration file, the version on the device is kept.
+- **Restart:** the need shows from the system's own sign on Debian and Ubuntu (`/run/reboot-required`), and from `dnf needs-restarting` or a newer kernel on Rocky Linux. The agent does not restart a Linux device: the installation is "waiting for a restart" until the operator does it.
+- One search reports at most 500 updates.
 
 ### Searching
 
@@ -144,4 +168,4 @@ Audit events: `patches.approve`, `patches.withdraw`, `patches.install`, `patches
 
 ### Verification
 
-The database test uses a real agent connection with a stand-in for Windows Update. It covers an approval limited to a trial group, the installation, the restart, the later confirmation, an installation falsely reported as successful, a lost right and a broken connection. No test searches for or installs a real update; the WinGet scripts run in real PowerShell with a stand-in for the module. The trial on test computers is part of the [final verification](vegso-ellenorzes.md#english).
+The database test uses a real agent connection with a stand-in for Windows Update. It covers an approval limited to a trial group, the installation, the restart, the later confirmation, an installation falsely reported as successful, a lost right and a broken connection. No test searches for or installs a real Windows update. CI runs the Linux helper in older Debian, Ubuntu and Rocky Linux containers against real repositories, and really installs there. The WinGet scripts run in real PowerShell with a stand-in for the module. The trial on test computers is part of the [final verification](vegso-ellenorzes.md#english).

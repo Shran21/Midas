@@ -281,9 +281,7 @@ export function hostCapabilities(device: DeviceSummary): {
         id: "updates",
         state: device.capabilities.includes("patches.install")
           ? "available"
-          : device.platform === "linux"
-            ? "linuxLater"
-            : "notEnabled",
+          : "notEnabled",
       },
       ...(["terminal", "files"] as const).map((id) => ({
         id,

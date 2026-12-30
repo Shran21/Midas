@@ -12,6 +12,7 @@ import {
   key,
   type Missing,
   type Overview,
+  openPackages,
   size,
   unattended,
 } from "./model";
@@ -56,6 +57,9 @@ export function UpdateFacts({
   );
 }
 
+/** Stands for all open packages where an update's key would. */
+const PACKAGES = "packages";
+
 /** The customer's missing updates and their approvals. */
 export function Patches(props: Props) {
   const { tenant, t, language, changes, fail, confirmIdentity } = props;
@@ -92,7 +96,25 @@ export function Patches(props: Props) {
     void change(c.withdrawn, (csrf) =>
       api.withdrawPatch(tenant, approval, csrf),
     );
+  /** An empty scope stands for the whole customer. */
+  const approve = (
+    update: Missing,
+    scope: string,
+    restart: boolean,
+    csrf: string,
+  ) =>
+    api.approvePatch(
+      tenant,
+      {
+        ...update,
+        level: scope ? "group" : "tenant",
+        scope_id: scope || tenant,
+      },
+      restart,
+      csrf,
+    );
   const overview = live.value;
+  const packages = openPackages(overview?.missing ?? []);
   const missing = new Set(overview?.missing.map(key));
   const past =
     overview?.approvals.filter((approval) => !missing.has(key(approval))) ?? [];
@@ -170,6 +192,38 @@ export function Patches(props: Props) {
       {overview && overview.devices > 0 && overview.missing.length === 0 && (
         <p className="muted">{c.none}</p>
       )}
+      {packages.length > 1 && approving !== PACKAGES && (
+        <div className="scripts-actions">
+          <button
+            type="button"
+            className="button"
+            disabled={busy}
+            onClick={() => {
+              setMessage(null);
+              setApproving(PACKAGES);
+            }}
+          >
+            {c.approvePackages(packages.length)}
+          </button>
+        </div>
+      )}
+      {overview && approving === PACKAGES && (
+        <Approve
+          title={c.approvePackages(packages.length)}
+          hint={c.packagesHint}
+          restarts={false}
+          overview={overview}
+          language={language}
+          busy={busy}
+          onCancel={() => setApproving(null)}
+          onApprove={(scope) =>
+            void change(c.approved, async (csrf) => {
+              for (const update of packages)
+                await approve(update, scope, false, csrf);
+            })
+          }
+        />
+      )}
       {overview && overview.missing.length > 0 && (
         <ul className="scripts-list">
           {overview.missing.map((update) => {
@@ -198,23 +252,15 @@ export function Patches(props: Props) {
                 )}
                 {approving === key(update) && (
                   <Approve
-                    update={update}
+                    title={update.title}
+                    restarts={update.restart !== "never"}
                     overview={overview}
                     language={language}
                     busy={busy}
                     onCancel={() => setApproving(null)}
                     onApprove={(scope, restart) =>
                       void change(c.approved, (csrf) =>
-                        api.approvePatch(
-                          tenant,
-                          {
-                            ...update,
-                            level: scope ? "group" : "tenant",
-                            scope_id: scope || tenant,
-                          },
-                          restart,
-                          csrf,
-                        ),
+                        approve(update, scope, restart, csrf),
                       )
                     }
                   />
@@ -244,14 +290,19 @@ export function Patches(props: Props) {
 }
 
 function Approve({
-  update,
+  title,
+  hint,
+  restarts,
   overview,
   language,
   busy,
   onApprove,
   onCancel,
 }: {
-  update: Missing;
+  title: string;
+  hint?: string;
+  /** Whether finishing it may need a restart the approval can allow. */
+  restarts: boolean;
   overview: Overview;
   language: Language;
   busy: boolean;
@@ -270,7 +321,13 @@ function Approve({
   return (
     <form className="scripts-editor maintenance-form" onSubmit={submit}>
       <fieldset disabled={busy}>
-        <legend className="sr-only">{update.title}</legend>
+        <legend className="sr-only">{title}</legend>
+        {hint && (
+          <>
+            <strong aria-hidden="true">{title}</strong>
+            <p className="field-hint">{hint}</p>
+          </>
+        )}
         <label className="field">
           <span>{c.approveFor}</span>
           <select
@@ -285,7 +342,7 @@ function Approve({
             <option value="">{c.everyone}</option>
           </select>
         </label>
-        {update.restart !== "never" && (
+        {restarts && (
           <>
             <label className="scripts-check">
               <input

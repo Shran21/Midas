@@ -898,7 +898,11 @@ impl Source {
             .lock()
             .unwrap()
             .push(application.missing(midas_protocol::patches::Kind::User));
-        midas_remote_auth::patches::application_id(true, "My.Tool", "2.0")
+        midas_remote_auth::patches::application_id(
+            midas_remote_auth::patches::Whose::User,
+            "My.Tool",
+            "2.0",
+        )
     }
 }
 

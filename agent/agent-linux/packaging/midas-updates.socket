@@ -1,0 +1,14 @@
+[Unit]
+Description=Requests of the MIDAS agent for package updates
+Documentation=https://github.com/Shran21/Midas/blob/main/docs/frissitesek.md
+
+[Socket]
+ListenStream=/run/midas-updates.sock
+SocketUser=root
+SocketGroup=midas-agent
+SocketMode=0660
+Accept=yes
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

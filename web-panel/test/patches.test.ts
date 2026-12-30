@@ -5,6 +5,8 @@ import {
   type Approval,
   approvalsOf,
   hex,
+  type Missing,
+  openPackages,
   size,
   unattended,
 } from "../src/patches/model.ts";
@@ -18,6 +20,21 @@ test("an approval covers one exact revision", () => {
   assert.equal(
     approvalsOf({ update_id: "u", revision: 2 }, [approval]).length,
     0,
+  );
+});
+
+test("only Linux packages without an approval are approved together", () => {
+  const update = (kind: string, approved: boolean) =>
+    ({ kind, approved }) as Missing;
+  const open = update("linux", false);
+  assert.deepEqual(
+    openPackages([
+      update("windows", false),
+      open,
+      update("linux", true),
+      update("machine", false),
+    ]),
+    [open],
   );
 });
 

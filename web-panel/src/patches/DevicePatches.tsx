@@ -69,7 +69,7 @@ export function DevicePatches({
       </div>
       {!offered && (
         <p className="notice" role="status">
-          {device.platform === "linux" ? c.linux : c.off}
+          {c.off}
         </p>
       )}
       {searching && (

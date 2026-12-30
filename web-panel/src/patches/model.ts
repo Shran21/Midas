@@ -1,5 +1,5 @@
-/** Windows itself, a machine-wide application, or one of the signed-in user. */
-export type Kind = "windows" | "machine" | "user";
+/** Windows itself, an application of the machine or of its user, or a Linux package. */
+export type Kind = "windows" | "machine" | "user" | "linux";
 export type Source = {
   kind: Kind;
   access: string;
@@ -77,6 +77,13 @@ export function key(update: Exact) {
 
 export function approvalsOf(update: Exact, approvals: Approval[]) {
   return approvals.filter((approval) => key(approval) === key(update));
+}
+
+/** Packages belong together, so those without any approval can be approved at once. */
+export function openPackages(missing: Missing[]) {
+  return missing.filter(
+    (update) => update.kind === "linux" && !update.approved,
+  );
 }
 
 /** Whether it can be installed with nobody at the device. */

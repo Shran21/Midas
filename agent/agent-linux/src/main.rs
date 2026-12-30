@@ -2,6 +2,7 @@ mod health;
 mod inventory;
 #[cfg(unix)]
 mod scripts;
+mod updates;
 
 use std::{path::PathBuf, process::ExitCode, sync::Arc};
 
@@ -38,6 +39,9 @@ enum Command {
         #[arg(long, default_value = STATE)]
         state: PathBuf,
     },
+    /// Answers one request for package updates; systemd starts it as root for the agent.
+    #[command(hide = true)]
+    UpdatesHelper,
 }
 
 fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
@@ -63,6 +67,15 @@ async fn terminated() {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if matches!(cli.command, Command::UpdatesHelper) {
+        return match updates::help(std::path::Path::new(CONFIG)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("error: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -71,6 +84,7 @@ fn main() -> ExitCode {
         }
     };
     match cli.command {
+        Command::UpdatesHelper => ExitCode::FAILURE,
         Command::Enroll { config, state } => {
             let mut token = String::new();
             if std::io::stdin().read_line(&mut token).is_err() || token.trim().is_empty() {
@@ -115,6 +129,9 @@ fn main() -> ExitCode {
                     // The agent's account may not restart the system.
                     restarter: None,
                     uptime: Some(uptime),
+                    #[cfg(unix)]
+                    updater: Some(|_, _, _| Arc::new(updates::client::Helper)),
+                    #[cfg(not(unix))]
                     updater: None,
                     sessions: None,
                     inventory: Some(Arc::new(inventory::collect)),

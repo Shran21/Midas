@@ -8,11 +8,13 @@ const hu = {
     windows: "Windows",
     machine: "gépszintű alkalmazás",
     user: "a felhasználó alkalmazása",
+    linux: "Linux-csomag",
   },
   source: {
     windows: "Windows-frissítések",
     machine: "Gépszintű alkalmazások (WinGet)",
     user: "A bejelentkezett felhasználó alkalmazásai (WinGet)",
+    linux: "Linux-csomagok (apt vagy dnf)",
   },
   access: {
     failed: "a keresés nem sikerült",
@@ -22,6 +24,7 @@ const hu = {
     unsupported_windows: "nem elérhető ezen a Windows-kiadáson",
     policy: "csoportházirend tiltja",
     no_user: "nincs bejelentkezett felhasználó",
+    no_helper: "nem elérhető, a frissítő segédszolgáltatás nem fut",
   } as Record<string, string>,
   route:
     "Ahol a WinGet nem érhető el, ott az alkalmazás ezen az úton nem frissíthető.",
@@ -35,6 +38,7 @@ const hu = {
   missingOn: (count: number) => `${count} gépen hiányzik`,
   severity: {
     critical: "kritikus",
+    security: "biztonsági",
     important: "fontos",
     moderate: "közepes",
     low: "alacsony",
@@ -49,6 +53,10 @@ const hu = {
     "Licencfeltételét valakinek a gépen el kell fogadnia, ezért innen nem települ.",
   interactive: "Telepítés közben kérdezhet, ezért innen nem települ.",
   approve: "Jóváhagyás",
+  approvePackages: (count: number) =>
+    `Az összes nyitott Linux-csomag jóváhagyása (${count})`,
+  packagesHint:
+    "A Linux-csomagok egymásra épülhetnek. Ha egy frissítéshez másik, nem jóváhagyott csomag is kellene, egyik sem települ.",
   approveFor: "Kinek",
   everyone: "A teljes ügyfélnek",
   group: (name: string) => `Csoport: ${name}`,
@@ -68,7 +76,6 @@ const hu = {
   past: "Korábbi jóváhagyások",
   device: "Frissítések",
   off: "Ezen a gépen nincs bekapcsolva a frissítéskezelés. A gép rendszergazdája az agent „updates” (Windows) és „applications” (alkalmazások) beállításával kapcsolhatja be.",
-  linux: "Linux-gépek frissítését a rendszer még nem kezeli.",
   searched: (time: string) => `utolsó sikeres keresés: ${time}`,
   notSearched: "Még nem érkezett keresési eredmény.",
   stale: "a lista a korábbi állapotot mutatja",
@@ -87,6 +94,7 @@ const hu = {
     interactive: "felhasználót igényel",
     restart_first: "előbb újraindítás kell",
     no_user: "nem volt bejelentkezett felhasználó",
+    needs_more: "másik, nem jóváhagyott csomag is kellene hozzá",
   } as Record<string, string>,
   status: ({ status, reason }: State): string => {
     switch (status) {
@@ -142,11 +150,13 @@ const en: {
     windows: "Windows",
     machine: "machine-wide application",
     user: "the user's application",
+    linux: "Linux package",
   },
   source: {
     windows: "Windows updates",
     machine: "Machine-wide applications (WinGet)",
     user: "Applications of the signed-in user (WinGet)",
+    linux: "Linux packages (apt or dnf)",
   },
   access: {
     failed: "the search failed",
@@ -156,6 +166,7 @@ const en: {
     unsupported_windows: "not available on this edition of Windows",
     policy: "blocked by group policy",
     no_user: "nobody is signed in",
+    no_helper: "not available, the update helper service is not running",
   },
   route:
     "Where WinGet is not available, applications cannot be updated this way.",
@@ -173,6 +184,7 @@ const en: {
     count === 1 ? "missing on 1 device" : `missing on ${count} devices`,
   severity: {
     critical: "critical",
+    security: "security",
     important: "important",
     moderate: "moderate",
     low: "low",
@@ -188,6 +200,9 @@ const en: {
   interactive:
     "It may ask questions while installing, so it is not installed from here.",
   approve: "Approve",
+  approvePackages: (count) => `Approve all open Linux packages (${count})`,
+  packagesHint:
+    "Linux packages can depend on each other. When an update needs another package that is not approved, neither is installed.",
   approveFor: "For",
   everyone: "The whole customer",
   group: (name) => `Group: ${name}`,
@@ -206,7 +221,6 @@ const en: {
   past: "Earlier approvals",
   device: "Updates",
   off: 'Update management is not turned on for this device. An administrator of the device turns it on with the agent\'s "updates" (Windows) and "applications" settings.',
-  linux: "Updates of Linux devices are not managed yet.",
   searched: (time) => `last successful search: ${time}`,
   notSearched: "No search result has arrived yet.",
   stale: "the list shows the earlier state",
@@ -225,6 +239,7 @@ const en: {
     interactive: "needs a user",
     restart_first: "needs a restart first",
     no_user: "nobody was signed in",
+    needs_more: "needs another package that is not approved",
   },
   status: ({ status, reason }) => {
     switch (status) {

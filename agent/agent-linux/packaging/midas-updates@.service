@@ -1,0 +1,17 @@
+[Unit]
+Description=MIDAS package update helper
+Documentation=https://github.com/Shran21/Midas/blob/main/docs/frissitesek.md
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/bin/midas-agent updates-helper
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStopSec=infinity
+UMask=0022
+# Package scripts need the whole system; only what no package needs is taken away.
+PrivateTmp=yes
+ProtectClock=yes
+RestrictRealtime=yes
+LockPersonality=yes

@@ -15,7 +15,7 @@ use midas_protocol::{
 };
 use midas_remote_auth::{
     Connection,
-    patches::{Claims, MAX_LIFETIME_SECONDS, application_id, items_digest},
+    patches::{Claims, MAX_LIFETIME_SECONDS, Whose, application_id, items_digest},
 };
 use prost::Message;
 use serde::{Deserialize, Serialize};
@@ -88,6 +88,7 @@ const fn kind_name(kind: Kind) -> &'static str {
         Kind::Windows => "windows",
         Kind::Machine => "machine",
         Kind::User => "user",
+        Kind::Linux => "linux",
     }
 }
 
@@ -101,6 +102,7 @@ const fn access_name(access: Access) -> &'static str {
         Access::UnsupportedWindows => "unsupported_windows",
         Access::Policy => "policy",
         Access::NoUser => "no_user",
+        Access::NoHelper => "no_helper",
     }
 }
 
@@ -109,20 +111,18 @@ const fn access_name(access: Access) -> &'static str {
 fn application_valid(missing: &Missing) -> bool {
     let short =
         |text: &str, longest: usize| text.len() <= longest && !text.chars().any(char::is_control);
-    match missing.kind() {
-        Kind::Windows => missing.package.is_empty(),
-        kind => {
-            !missing.package.is_empty()
-                && short(&missing.package, MAX_PACKAGE)
-                && short(&missing.installed, MAX_VERSION)
-                && short(&missing.version, MAX_VERSION)
-                && identity(missing.item.as_ref())
-                    == Some((
-                        application_id(kind == Kind::User, &missing.package, &missing.version),
-                        0,
-                    ))
-        }
-    }
+    let whose = match missing.kind() {
+        Kind::Windows => return missing.package.is_empty(),
+        Kind::Machine => Whose::Machine,
+        Kind::User => Whose::User,
+        Kind::Linux => Whose::System,
+    };
+    !missing.package.is_empty()
+        && short(&missing.package, MAX_PACKAGE)
+        && short(&missing.installed, MAX_VERSION)
+        && short(&missing.version, MAX_VERSION)
+        && identity(missing.item.as_ref())
+            == Some((application_id(whose, &missing.package, &missing.version), 0))
 }
 
 fn valid(missing: &Missing) -> bool {
@@ -152,7 +152,7 @@ pub struct Named {
     pub id: Uuid,
     pub revision: i32,
     pub title: String,
-    /// `windows`, `machine` or `user`.
+    /// `windows`, `machine`, `user` or `linux`.
     #[serde(default = "windows")]
     pub kind: String,
 }
@@ -166,7 +166,7 @@ pub struct Installed {
     pub id: Uuid,
     pub revision: i32,
     /// `installed`, `failed`, `not_offered`, `terms`, `interactive`, `restart_first` or
-    /// `no_user`.
+    /// `no_user` or `needs_more`.
     pub outcome: String,
     pub code: i32,
 }
@@ -185,6 +185,7 @@ fn results(progress: &Progress) -> Vec<Installed> {
                 Installation::Interactive => "interactive",
                 Installation::RestartFirst => "restart_first",
                 Installation::NoUser => "no_user",
+                Installation::NeedsMore => "needs_more",
             };
             Some(Installed {
                 id,
@@ -432,10 +433,11 @@ macro_rules! covering {
 }
 
 /// Installable without anybody at the device, and not tried in vain within the last day,
-/// or the last hour when only the user was missing.
+/// or the last hour when only the user was missing. What needed more than was approved is tried again
+/// after the next approval.
 macro_rules! installable {
     () => {
-        "NOT p.terms AND NOT p.interactive AND NOT EXISTS (SELECT 1 FROM midas.patch_runs f WHERE f.tenant_id = p.tenant_id AND f.device_id = p.device_id AND f.status IN ('failed', 'refused') AND f.finished_at > clock_timestamp() - CASE WHEN f.reason = 'no_user' THEN interval '1 hour' ELSE interval '1 day' END AND f.items @> jsonb_build_array(jsonb_build_object('id', p.update_id, 'revision', p.revision)))"
+        "NOT p.terms AND NOT p.interactive AND NOT EXISTS (SELECT 1 FROM midas.patch_runs f WHERE f.tenant_id = p.tenant_id AND f.device_id = p.device_id AND f.status IN ('failed', 'refused') AND f.finished_at > clock_timestamp() - CASE WHEN f.reason = 'no_user' THEN interval '1 hour' ELSE interval '1 day' END AND NOT (f.results @> '[{\"outcome\":\"needs_more\"}]' AND f.finished_at < (SELECT max(n.approved_at) FROM midas.patch_approvals n WHERE n.tenant_id = p.tenant_id)) AND f.items @> jsonb_build_array(jsonb_build_object('id', p.update_id, 'revision', p.revision)))"
     };
 }
 
@@ -1126,7 +1128,9 @@ mod tests {
     fn an_application_must_carry_the_id_of_its_content() {
         let mut missing = Missing {
             item: Some(Item {
-                id: application_id(true, "My.Tool", "2.0").as_bytes().to_vec(),
+                id: application_id(Whose::User, "My.Tool", "2.0")
+                    .as_bytes()
+                    .to_vec(),
                 revision: 0,
             }),
             title: "Eszköz 2.0".into(),

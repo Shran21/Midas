@@ -1993,6 +1993,8 @@ dependencies = [
  "midas-protocol",
  "midas-remote-auth",
  "rustix",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",

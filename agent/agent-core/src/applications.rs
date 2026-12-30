@@ -5,7 +5,7 @@
 
 use base64::Engine;
 use midas_protocol::patches::{Access, Kind, MAX_PACKAGE, MAX_VERSION, Missing, Outcome, Restart};
-use midas_remote_auth::patches::application_id;
+use midas_remote_auth::patches::{Whose, application_id};
 use serde::Deserialize;
 
 /// Reads installed applications with an update from the `winget` source. It starts no
@@ -57,11 +57,20 @@ pub fn valid_id(id: &str) -> bool {
             .any(|c| c.is_whitespace() || c.is_control() || "\\/:*?\"<>|'`$;&(){}".contains(c))
 }
 
+/// A package name of apt or dnf; it never looks like an option or a file.
+pub fn valid_package(name: &str) -> bool {
+    name.len() <= MAX_PACKAGE
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+-._:".contains(&b))
+}
+
 pub fn valid_version(version: &str) -> bool {
     (1..=MAX_VERSION).contains(&version.len())
         && !version
             .chars()
-            .any(|c| c.is_control() || "\\/:*?\"<>|'`$;&{}".contains(c))
+            .any(|c| c.is_control() || c.is_whitespace() || "\\/*?\"<>|'`$;&{}".contains(c))
 }
 
 impl Row {
@@ -118,10 +127,18 @@ fn marked<T: serde::de::DeserializeOwned>(output: &str) -> Option<T> {
     serde_json::from_str(json).ok()
 }
 
+pub fn whose(kind: Kind) -> Whose {
+    match kind {
+        Kind::User => Whose::User,
+        Kind::Linux => Whose::System,
+        Kind::Machine | Kind::Windows => Whose::Machine,
+    }
+}
+
 impl Application {
     /// The update as the server sees it.
     pub fn missing(&self, kind: Kind) -> Missing {
-        let id = application_id(kind == Kind::User, &self.id, &self.available);
+        let id = application_id(whose(kind), &self.id, &self.available);
         Missing {
             item: Some(crate::patches::item(id, 0)),
             title: format!("{} {}", self.name, self.available),
@@ -145,7 +162,7 @@ impl Application {
         };
         let scope = match kind {
             Kind::User => "UserOrUnknown",
-            Kind::Machine | Kind::Windows => "SystemOrUnknown",
+            Kind::Machine | Kind::Windows | Kind::Linux => "SystemOrUnknown",
         };
         [
             COMMON,

@@ -131,7 +131,7 @@ pub fn update(root: &Path, items: &[(Uuid, i32)]) -> Installed {
     for (id, revision) in items {
         let found = offered.iter().find_map(|(kind, listed)| {
             let named = |one: &&Application| {
-                application_id(*kind == Kind::User, &one.id, &one.available) == *id
+                application_id(applications::whose(*kind), &one.id, &one.available) == *id
             };
             listed.found.iter().find(named).map(|one| (*kind, one))
         });

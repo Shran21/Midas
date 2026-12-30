@@ -15,12 +15,16 @@ workspace = true
 clap.workspace = true
 midas-agent-core = { path = "../agent-core", version = "0.1.0" }
 midas-protocol = { path = "../../shared/protocol", version = "0.1.0" }
+serde.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = ["sync", "signal"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
+midas-remote-auth = { path = "../../shared/remote-auth", version = "0.1.0" }
+uuid.workspace = true
 
 [dev-dependencies]
 midas-remote-auth = { path = "../../shared/remote-auth", version = "0.1.0" }
@@ -36,6 +40,8 @@ maintainer-scripts = "packaging/debian"
 assets = [
   ["target/release/midas-agent-linux", "usr/bin/midas-agent", "755"],
   ["packaging/midas-agent.service", "usr/lib/systemd/system/midas-agent.service", "644"],
+  ["packaging/midas-updates.socket", "usr/lib/systemd/system/midas-updates.socket", "644"],
+  ["packaging/midas-updates@.service", "usr/lib/systemd/system/midas-updates@.service", "644"],
   ["packaging/config.example.json", "usr/share/doc/midas-agent/config.example.json", "644"],
 ]
 
@@ -44,6 +50,8 @@ name = "midas-agent"
 assets = [
   { source = "target/release/midas-agent-linux", dest = "/usr/bin/midas-agent", mode = "755" },
   { source = "packaging/midas-agent.service", dest = "/usr/lib/systemd/system/midas-agent.service", mode = "644" },
+  { source = "packaging/midas-updates.socket", dest = "/usr/lib/systemd/system/midas-updates.socket", mode = "644" },
+  { source = "packaging/midas-updates@.service", dest = "/usr/lib/systemd/system/midas-updates@.service", mode = "644" },
   { source = "packaging/config.example.json", dest = "/usr/share/doc/midas-agent/config.example.json", mode = "644", doc = true },
 ]
 post_install_script = "packaging/scripts/postinst"

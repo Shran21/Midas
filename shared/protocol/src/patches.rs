@@ -9,7 +9,7 @@ pub const CAPABILITY: &str = "patches.install";
 pub const REPORTED: usize = 40;
 pub const MAX_MISSING: usize = 500;
 /// Updates one grant may name.
-pub const MAX_ITEMS: usize = 100;
+pub const MAX_ITEMS: usize = 500;
 pub const MAX_TITLE: usize = 300;
 pub const MAX_ARTICLES: usize = 8;
 pub const MAX_PACKAGE: usize = 255;
@@ -67,6 +67,8 @@ pub enum Kind {
     Machine = 1,
     /// An application of the signed-in user, in their session.
     User = 2,
+    /// A package of a Linux device's own repositories.
+    Linux = 3,
 }
 
 /// Whether a kind of update could be searched for, and what is missing when not.
@@ -95,6 +97,8 @@ pub enum Access {
     Policy = 6,
     /// Nobody is signed in.
     NoUser = 7,
+    /// The helper that may install packages is not there.
+    NoHelper = 8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
@@ -215,6 +219,8 @@ pub enum Outcome {
     RestartFirst = 6,
     /// It belongs to a user, and nobody is signed in.
     NoUser = 7,
+    /// Something that was not approved would have to be installed or removed with it.
+    NeedsMore = 8,
 }
 
 #[cfg(test)]
