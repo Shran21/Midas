@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useState } from "react";
 import { api } from "../api";
 import { useLive } from "../devices/useLive";
+import { editorFocus } from "../editorFocus";
 import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
 import { errorText } from "../SignIn";
@@ -204,7 +205,11 @@ function WindowForm({
     ? DURATIONS
     : [...DURATIONS, length].sort((a, b) => a - b);
   return (
-    <form className="scripts-editor maintenance-form" onSubmit={submit}>
+    <form
+      ref={editorFocus}
+      className="scripts-editor maintenance-form"
+      onSubmit={submit}
+    >
       <fieldset disabled={busy}>
         <legend className="sr-only">{scope.name}</legend>
         <fieldset className="scripts-parameters">

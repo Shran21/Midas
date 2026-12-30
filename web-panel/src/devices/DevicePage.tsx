@@ -151,7 +151,7 @@ export function DevicePage(props: Props) {
           <span className="empty-icon">
             <Icon name="info" size={25} />
           </span>
-          <h3>{t.deviceUnavailable}</h3>
+          <h2>{t.deviceUnavailable}</h2>
           <p>{errorText(live.error, t)}</p>
           <button
             type="button"

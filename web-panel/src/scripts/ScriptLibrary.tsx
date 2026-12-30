@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useId, useRef, useState } from "react";
 import { ApiError, api } from "../api";
 import { moment } from "../devices/labels";
 import { useLive } from "../devices/useLive";
+import { editorFocus } from "../editorFocus";
 import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
 import { errorText } from "../SignIn";
@@ -290,7 +291,7 @@ function Editor({
     onSave();
   };
   return (
-    <form className="scripts-editor" onSubmit={submit}>
+    <form ref={editorFocus} className="scripts-editor" onSubmit={submit}>
       <fieldset disabled={busy}>
         <legend className="sr-only">{script?.name ?? c.create}</legend>
         <label className="field">

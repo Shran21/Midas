@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useState } from "react";
 import { ApiError, api } from "../api";
 import { useLive } from "../devices/useLive";
+import { editorFocus } from "../editorFocus";
 import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
 import { ApprovalForm, ApprovalList } from "../patches/Approvals";
@@ -309,6 +310,7 @@ function Upload({
   const busy = progress !== null;
   return (
     <form
+      ref={editorFocus}
       className="scripts-editor scripts-run"
       onSubmit={(event) => void submit(event)}
     >

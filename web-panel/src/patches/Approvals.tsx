@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { moment } from "../devices/labels";
+import { editorFocus } from "../editorFocus";
 import type { Language } from "../i18n";
 import { patchCopy } from "./copy";
 import { type Approval, key, type Overview } from "./model";
@@ -75,7 +76,11 @@ export function ApprovalForm({
     onApprove(scope, restart);
   };
   return (
-    <form className="scripts-editor maintenance-form" onSubmit={submit}>
+    <form
+      ref={editorFocus}
+      className="scripts-editor maintenance-form"
+      onSubmit={submit}
+    >
       <fieldset disabled={busy}>
         <legend className="sr-only">{title}</legend>
         {hint && (

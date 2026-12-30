@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { ApiError, api, type ConnectorView, type DeviceSummary } from "../api";
+import { editorFocus } from "../editorFocus";
 import type { Copy, Language } from "../i18n";
 import { errorText } from "../SignIn";
 import { scriptCopy } from "../scripts/copy";
@@ -83,6 +84,7 @@ export function ConnectorForm({
   };
   return (
     <form
+      ref={editorFocus}
       className="scripts-editor scripts-run"
       onSubmit={(event) => void submit(event)}
     >

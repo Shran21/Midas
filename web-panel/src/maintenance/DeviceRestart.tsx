@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useState } from "react";
 import { ApiError, api, type DeviceSummary } from "../api";
 import { moment } from "../devices/labels";
 import { useLive } from "../devices/useLive";
+import { editorFocus } from "../editorFocus";
 import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
 import { errorText } from "../SignIn";
@@ -176,7 +177,11 @@ function Request({
     }
   };
   return (
-    <form className="scripts-editor" onSubmit={(event) => void submit(event)}>
+    <form
+      ref={editorFocus}
+      className="scripts-editor"
+      onSubmit={(event) => void submit(event)}
+    >
       <fieldset disabled={busy}>
         <legend className="sr-only">{c.request}</legend>
         <div className="scripts-row">

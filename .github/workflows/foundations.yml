@@ -89,6 +89,7 @@ jobs:
         run: |
           python .github/scripts/check-signing.py target/signing.json target/release/midas-tray.exe
           python .github/scripts/check-msi.py --install --signing target/signing.json
+          python .github/scripts/check-windows-imports.py agent/agent-windows/service/imports.txt target/release/midas-agent.exe target/release/midas-tray.exe
         shell: bash
       - name: Service hardening (Linux)
         if: runner.os == 'Linux'

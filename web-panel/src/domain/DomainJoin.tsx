@@ -8,6 +8,7 @@ import {
 import { ApiError, api, type DeviceSummary } from "../api";
 import { moment } from "../devices/labels";
 import { useLive } from "../devices/useLive";
+import { editorFocus } from "../editorFocus";
 import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
 import { errorText } from "../SignIn";
@@ -172,7 +173,11 @@ function CheckForm({
     });
   };
   return (
-    <form className="scripts-editor scripts-run" onSubmit={submit}>
+    <form
+      ref={editorFocus}
+      className="scripts-editor scripts-run"
+      onSubmit={submit}
+    >
       <fieldset disabled={busy}>
         <legend className="sr-only">{c.check}</legend>
         <div className="tools-path">

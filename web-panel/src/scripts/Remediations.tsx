@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, api, type Group } from "../api";
 import { alertTitle } from "../devices/labels";
 import { useLive } from "../devices/useLive";
+import { editorFocus } from "../editorFocus";
 import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
 import { errorText } from "../SignIn";
@@ -294,6 +295,7 @@ function NewRule({
     );
   return (
     <form
+      ref={editorFocus}
       className="scripts-editor scripts-run"
       onSubmit={(event) => void submit(event)}
     >

@@ -72,6 +72,23 @@ A futás 2026. november 8-án 19:02 és 20:03 között zajlott; 113 minta kész�
 - A második félidőt az akkumulátoros üzem lassította; ismételt mérést hálózati tápon érdemes végezni.
 - Sok párhuzamos webpanel-munkamenet terhelését ez a próba nem méri.
 
+### Ismételt mérés – 2026. december 30. (MIDAS-085)
+
+Ugyanaz a próba ugyanazon a gépen, a 4. fázis végi szerverrel (`a2c7ad7`), 20:25 és 21:25 között, végig hálózati tápon; 116 minta. A nyers eredmény: [`flotta-terheles-2026-12-30.json`](flotta-terheles-2026-12-30.json).
+
+| Mérőszám (medián / 95. percentilis) | 2026. november 8., 0–31. perc | 2026. december 30., teljes óra |
+| --- | --- | --- |
+| Szerver CPU (100% = egy mag) | 4,4% / 7,6% | 4,8% / 7,1% |
+| Szerver memória (RSS) | 170 / 171 MiB | 192 / 192 MiB |
+| PostgreSQL CPU, összes folyamat | 5,5% / 8,7% | 6,5% / 8,9% |
+| Eszközlista válaszideje (500 eszköz) | 88 / 125 ms | 98 / 130 ms |
+| Eszközlista mérete | 480 KiB | 555 KiB |
+
+- Mind az 1000 agent 32 másodperc alatt kapcsolódott, és minden mintában online volt.
+- A 45. percben leállított szerverhez 2,8 másodperc alatt mind az 1000 agent visszatért. A novemberi 8,4 másodperc akkumulátoros üzemben készült, ezért a különbség nem a program gyorsulását mutatja.
+- A szerver a 2–4. fázis funkcióival (ütemező, frissítések, riasztások, megőrzés, agentkiadások) is egy mag kb. 5–7%-át használja. Az eszközlista 16%-kal nagyobb, mert több adatot mutat, és arányosan lassabb.
+- Az ügyfelek adatai most is elkülönültek: mind a 10 ügyfél csak a saját eszközeit látta, és az API csak a két tagügyfélnél válaszolt 200-zal.
+
 ## English
 
 November 8, 2026 · MIDAS-035 · PERF-06, SEC-01 · Measurement record
@@ -141,3 +158,20 @@ At 19:34 the machine switched from mains power to battery (Windows Kernel-Power 
 - Server, database and simulator ran on one machine without real network latency. The results are therefore an upper bound for server load and a lower bound for network times.
 - Battery operation slowed the second half; a repeat run on mains power is advisable.
 - This trial does not measure the load of many concurrent web panel sessions.
+
+### Repeated measurement – December 30, 2026 (MIDAS-085)
+
+The same trial on the same machine with the server of the end of phase 4 (`a2c7ad7`), between 20:25 and 21:25, on mains power throughout; 116 samples. Raw result: [`flotta-terheles-2026-12-30.json`](flotta-terheles-2026-12-30.json).
+
+| Metric (median / 95th percentile) | November 8, 2026, minutes 0–31 | December 30, 2026, whole hour |
+| --- | --- | --- |
+| Server CPU (100% = one core) | 4.4% / 7.6% | 4.8% / 7.1% |
+| Server memory (RSS) | 170 / 171 MiB | 192 / 192 MiB |
+| PostgreSQL CPU, all processes | 5.5% / 8.7% | 6.5% / 8.9% |
+| Device list response time (500 devices) | 88 / 125 ms | 98 / 130 ms |
+| Device list size | 480 KiB | 555 KiB |
+
+- All 1000 agents connected within 32 seconds and were online in every sample.
+- All 1000 agents returned within 2.8 seconds to the server stopped at minute 45. The 8.4 seconds of November were measured on battery, so the difference does not show a faster program.
+- With the functions of phases 2–4 (scheduler, updates, alerts, retention, agent releases) the server still uses about 5–7% of one core. The device list is 16% larger, because it shows more, and proportionally slower.
+- The customers' data stayed separated: each of the 10 customers saw only its own devices, and the API answered 200 only for the two member customers.

@@ -9,7 +9,7 @@
   --surface-subtle: #f8f9fc;
   --hover: #f0f4fa;
   --text: #1c283b;
-  --muted: #64738a;
+  --muted: #5c6a80;
   --border: #e2e7ef;
   --accent: #2d62dc;
   --accent-soft: #edf3ff;
@@ -20,7 +20,7 @@
   --warning-soft: #fff6e6;
   --critical: #c33d43;
   --critical-soft: #fff0f0;
-  --offline: #778397;
+  --offline: #657085;
   --shadow: 0 1px 3px #17233804;
   color: var(--text);
   background: var(--bg);
@@ -127,7 +127,7 @@ kbd {
   padding: 12px 18px;
   border-radius: 6px;
   background: var(--accent);
-  color: white;
+  color: var(--surface);
 }
 .skip-link:focus {
   top: 12px;
@@ -357,13 +357,19 @@ fieldset {
   display: flex;
   align-items: center;
   gap: 9px;
+  min-width: 0;
   font-size: 12px;
   white-space: nowrap;
   color: var(--muted);
 }
 .breadcrumbs strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--text);
   font-weight: 500;
+}
+.topbar .button {
+  white-space: nowrap;
 }
 .global-search {
   display: flex;
@@ -1071,7 +1077,7 @@ h1 {
   background: var(--surface-subtle);
   margin-bottom: 18px;
 }
-.empty-state h3 {
+.empty-state :is(h2, h3) {
   margin-bottom: 8px;
 }
 .empty-state p {

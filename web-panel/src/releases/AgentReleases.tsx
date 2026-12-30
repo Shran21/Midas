@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useState } from "react";
 import { ApiError, api } from "../api";
 import { useLive } from "../devices/useLive";
+import { editorFocus } from "../editorFocus";
 import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
 import { parts } from "../packages/model";
@@ -253,7 +254,11 @@ function Upload({
   };
   const busy = progress !== null;
   return (
-    <form className="scripts-editor" onSubmit={(event) => void submit(event)}>
+    <form
+      ref={editorFocus}
+      className="scripts-editor"
+      onSubmit={(event) => void submit(event)}
+    >
       <fieldset disabled={busy}>
         <legend className="sr-only">{c.add}</legend>
         <label className="field">

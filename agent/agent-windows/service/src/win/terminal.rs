@@ -8,7 +8,7 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::PathBuf,
     ptr,
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
 };
 
 use midas_agent_core::terminal::{Console, Consoles, Control, Offer};
@@ -20,12 +20,13 @@ use midas_remote_auth::{
 use windows_sys::Win32::{
     Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
-        Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole},
+        Console::{COORD, HPCON},
         JobObjects::{
             CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
             SetInformationJobObject, TerminateJobObject,
         },
+        LibraryLoader::{GetModuleHandleW, GetProcAddress},
         Pipes::CreatePipe,
         RemoteDesktop::{
             WTS_CURRENT_SERVER_HANDLE, WTSDomainName, WTSFreeMemory, WTSQuerySessionInformationW,
@@ -53,6 +54,7 @@ pub struct Terminals {
 
 impl Terminals {
     pub fn new() -> io::Result<Self> {
+        functions()?;
         Ok(Self {
             identity: super::scripts::account()?,
             windows: super::scripts::windows()?,
@@ -198,13 +200,57 @@ fn succeeded(result: i32) -> io::Result<()> {
     Ok(())
 }
 
+type Create = unsafe extern "system" fn(COORD, HANDLE, HANDLE, u32, *mut HPCON) -> i32;
+type Resize = unsafe extern "system" fn(HPCON, COORD) -> i32;
+type Close = unsafe extern "system" fn(HPCON);
+
+/// The pseudo console came with Windows 10 1809 and Windows Server 2019. An ordinary import would
+/// keep the whole agent from starting on anything older.
+struct Functions {
+    create: Create,
+    resize: Resize,
+    close: Close,
+}
+
+fn functions() -> io::Result<&'static Functions> {
+    static FUNCTIONS: OnceLock<Option<Functions>> = OnceLock::new();
+    let found = FUNCTIONS.get_or_init(|| {
+        // SAFETY: kernel32 stays loaded, the names end with a zero, and each function is called
+        // only with the signature Windows documents for it.
+        unsafe {
+            let kernel = GetModuleHandleW(wide("kernel32.dll").as_ptr());
+            if kernel.is_null() {
+                return None;
+            }
+            let find = |name: &std::ffi::CStr| GetProcAddress(kernel, name.as_ptr().cast());
+            Some(Functions {
+                create: std::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(find(
+                    c"CreatePseudoConsole",
+                )?),
+                resize: std::mem::transmute::<unsafe extern "system" fn() -> isize, Resize>(find(
+                    c"ResizePseudoConsole",
+                )?),
+                close: std::mem::transmute::<unsafe extern "system" fn() -> isize, Close>(find(
+                    c"ClosePseudoConsole",
+                )?),
+            })
+        }
+    });
+    found.as_ref().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this version of Windows has no pseudo console",
+        )
+    })
+}
+
 /// The pseudo console; closing it ends its output once what was printed has been read.
-struct Pseudo(HPCON);
+struct Pseudo(HPCON, &'static Functions);
 
 impl Drop for Pseudo {
     fn drop(&mut self) {
         // SAFETY: this owner closes the console it created, once.
-        unsafe { ClosePseudoConsole(self.0) };
+        unsafe { (self.1.close)(self.0) };
     }
 }
 
@@ -219,7 +265,7 @@ impl Control for Held {
         match &*self.console.lock().unwrap_or_else(|e| e.into_inner()) {
             Some(console) => {
                 // SAFETY: the console is open while its owner is held.
-                succeeded(unsafe { ResizePseudoConsole(console.0, coordinates(size)) })
+                succeeded(unsafe { (console.1.resize)(console.0, coordinates(size)) })
             }
             None => Ok(()),
         }
@@ -281,10 +327,11 @@ fn open(
 
     let (typed, input) = pipe()?;
     let (output, printed) = pipe()?;
+    let functions = functions()?;
     let mut console: HPCON = 0;
     // SAFETY: the console duplicates both pipe ends, which stay owned here; the output is valid.
     succeeded(unsafe {
-        CreatePseudoConsole(
+        (functions.create)(
             coordinates(size),
             typed.as_raw_handle(),
             printed.as_raw_handle(),
@@ -292,7 +339,7 @@ fn open(
             &mut console,
         )
     })?;
-    let console = Pseudo(console);
+    let console = Pseudo(console, functions);
     drop((typed, printed));
 
     // SAFETY: an unnamed job with default security.

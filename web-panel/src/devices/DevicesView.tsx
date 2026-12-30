@@ -188,7 +188,7 @@ export function DevicesView({
           <span className="empty-icon">
             <Icon name="info" size={25} />
           </span>
-          <h3>{t.unavailableTitle}</h3>
+          <h2>{t.unavailableTitle}</h2>
           <p>{errorText(live.error, t)}</p>
           <button
             type="button"
