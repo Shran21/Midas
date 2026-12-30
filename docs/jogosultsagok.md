@@ -38,34 +38,35 @@ Az ügyfélszintű `access.manage` joggal rendelkező kezelő a tagokat listázh
 
 Jogosultság nem bővíthető a kezelő saját köre fölé: szerep vagy engedély adásához, tiltás eltávolításához és korábbi jogokkal rendelkező tag újraengedélyezéséhez a kezelőnek az érintett engedélyekkel az egész ügyfélben rendelkeznie kell; ellenkező esetben `escalation_denied` a válasz. Tiltás hozzáadása és jog elvétele mindig megengedett. Nem tag, ismeretlen ügyfél, ismeretlen felhasználónév és nem létező elem egységesen `not_found`. A globális szerepdefiníciók továbbra is csak belső beállítással módosíthatók.
 
-| Végpont | Jogosultság |
-| --- | --- |
-| `POST /api/admin/tenants`, `POST /api/admin/operators` | Platformadminisztrátor, friss passkey |
-| `GET /api/roles` | Bejelentkezett technikus |
-| `GET /api/tenants/{id}/members`, `GET /api/tenants/{id}/sites` | Ügyfélszintű `access.manage` |
-| `POST /api/tenants/{id}/members`, `PUT /api/tenants/{id}/members/{operator}` | `access.manage`, friss passkey |
-| `POST /api/tenants/{id}/assignments`, `DELETE …/assignments/{id}` | `access.manage`, friss passkey, eszkalációvédelem |
-| `POST /api/tenants/{id}/overrides`, `DELETE …/overrides/{id}` | `access.manage`, friss passkey, eszkalációvédelem |
-| `POST /api/tenants/{id}/sites` | `access.manage`, friss passkey |
-| `POST /api/tenants/{id}/enrollment-tokens`, `POST …/devices/{id}/approve`, `…/reject`, `…/revoke` | `device.enroll`, friss passkey ([beiratkozás](beiratkozas.md)) |
-| `GET /api/tenants/{id}/devices/pending`, `GET …/devices/decisions` | Ügyfélszintű `device.enroll` |
-| `PUT /api/tenants/{id}/directory-connector` | `directory.discover`, friss passkey ([címtár-connector](cimtar-connector.md)) |
-| `GET /api/tenants/{id}/directory-connector` | Ügyfélszintű `directory.discover` |
-| `GET /api/tenants/{id}/directory/computers` | Ügyfélszintű `directory.discover` (felderített gépek és egyeztetésük) |
-| `GET /api/tenants/{id}/devices/{device}/inventory`, `…/health`, `…/policy` | `device.read` az eszközre ([leltár](leltar.md), [állapotellenőrzések](allapotellenorzes.md), [szabályzatok](szabalyzatok.md)) |
-| `GET /api/tenants/{id}/devices`, `GET …/devices/{device}` | `device.read` eszközönként; minden eszköz a technikus érvényes jogaival együtt jön ([eszközoldal](eszkozoldal.md)) |
-| `GET /api/tenants/{id}/devices/{device}/metrics`, `…/alerts` | `monitor.read` az eszközre |
-| `POST /api/tenants/{id}/devices/{device}/refresh` | `monitor.read` az eszközre, kapcsolódó agent (offline gépnél 409 `device_offline`) |
-| `GET /api/tenants/{id}/policies` | Ügyfélszintű `policy.manage` |
-| `PUT /api/tenants/{id}/policies/{szint}/{hatókör}/{kulcs}`, `DELETE …` | `policy.manage`, friss passkey |
-| `GET /api/tenants/{id}/groups` | Ügyfélszintű `access.manage` |
-| `POST /api/tenants/{id}/groups`, `PUT …/groups/{csoport}/devices/{eszköz}`, `DELETE …` | `access.manage`, friss passkey (a csoporttagság a szerepek hatókörét is meghatározza) |
-| `GET /api/tenants/{id}/alerts`, `GET …/alerts/open` | Ügyfélszintű `monitor.read` ([riasztások](riasztasok.md)) |
-| `POST /api/tenants/{id}/alerts/{riasztás}/acknowledge` | `alert.acknowledge` az eszközre |
-| `GET /api/tenants/{id}/alert-recipients` | Ügyfélszintű `policy.manage` |
-| `PUT /api/tenants/{id}/alert-recipients` | `policy.manage`, friss passkey |
-| `GET /api/tenants/{id}/alert-channels` | Ügyfélszintű `policy.manage` (a webhook URL nélkül) |
-| `POST /api/tenants/{id}/alert-channels`, `DELETE …/{csatorna}`, `POST …/{csatorna}/test` | `policy.manage`, friss passkey |
+A `…` az `/api/tenants/{id}` rövidítése. A táblázat minden bejelentkezést kérő végpontot tartalmaz; a `boundaries` tesztcsomag mindegyiket végigpróbálja.
+
+| Szükséges jog | `GET` | Friss passkey-jel | Passkey-frissítés nélkül |
+| --- | --- | --- | --- |
+| bejelentkezés | `/api/session`, `/api/sessions`, `/api/tenants`, `/api/roles` | – | `DELETE …/devices/{device}/remote-requests/{request}`, `DELETE /api/sessions/{id}`, `POST /api/account/passkeys/start`, `POST /api/account/passkeys/finish`, `POST /api/session/logout` |
+| tagság az ügyfélnél | `…`, `…/devices`, `…/emergency-stop` | – | – |
+| `access.manage` | `…/members`, `…/sites`, `…/groups`, `…/unattended-policy` | `PUT …/unattended-policy`, `PUT …/devices/{device}/unattended-policy`, `POST …/sites`, `POST …/groups`, `PUT …/groups/{group}/devices/{device}`, `DELETE …/groups/{group}/devices/{device}`, `POST …/members`, `PUT …/members/{operator}`, `POST …/assignments`, `DELETE …/assignments/{assignment}`, `POST …/overrides`, `DELETE …/overrides/{rule}` | – |
+| `device.enroll` | `…/devices/pending`, `…/devices/decisions` | `POST …/enrollment-tokens`, `POST …/devices/{device}/approve`, `POST …/devices/{device}/reject`, `POST …/devices/{device}/revoke` | – |
+| `package.manage` vagy `updates.manage` | `…/packages` | – | – |
+| `updates.manage` | `…/patches`, `…/devices/{device}/patches`, `…/devices/{device}/restarts` | `PUT …/patches/{update}/{revision}/{level}/{scope}`, `DELETE …/patches/{update}/{revision}/{level}/{scope}`, `POST …/devices/{device}/restarts` | `DELETE …/devices/{device}/restarts/{restart}` |
+| `policy.manage` | `…/maintenance-windows`, `…/policies`, `…/alert-channels`, `…/alert-recipients` | `PUT …/maintenance-windows/{level}/{scope}`, `DELETE …/maintenance-windows/{level}/{scope}`, `PUT …/policies/{level}/{scope}/{key}`, `DELETE …/policies/{level}/{scope}/{key}`, `PUT …/alert-recipients`, `POST …/alert-channels`, `POST …/alert-channels/{channel}/test`, `DELETE …/alert-channels/{channel}` | – |
+| `monitor.read` | `…/alerts`, `…/alerts/open`, `…/devices/{device}/metrics`, `…/devices/{device}/alerts` | – | `POST …/devices/{device}/refresh` |
+| `script.execute` | `…/remediations`, `…/devices/{device}/scripts`, `…/devices/{device}/script-runs`, `…/devices/{device}/script-runs/{run}` | `POST …/devices/{device}/script-runs`, `POST …/script-jobs`, `POST …/remediations`, `PUT …/remediations/{rule}` | `DELETE …/devices/{device}/script-runs/{run}`, `DELETE …/script-jobs/{job}`, `DELETE …/remediations/{rule}` |
+| `script.manage` vagy `script.execute` | `…/script-jobs`, `…/scripts`, `…/scripts/{script}`, `…/scripts/{script}/versions/{version}` | – | – |
+| `directory.discover` | `…/directory-connector`, `…/directory/computers` | `PUT …/directory-connector` | – |
+| `audit.read` | – | – | `POST …/audit/search`, `POST …/audit/verify` |
+| `device.read` | `…/devices/{device}`, `…/devices/{device}/inventory`, `…/devices/{device}/health`, `…/devices/{device}/policy`, `…/devices/{device}/maintenance`, `…/devices/{device}/unattended-policy` | – | – |
+| `terminal.execute` | `…/devices/{device}/terminals` | – | `DELETE …/devices/{device}/terminals/{terminal}` |
+| `domain.join` | `…/devices/{device}/domain-join` | `POST …/devices/{device}/domain-join/units`, `POST …/devices/{device}/domain-join`, `POST …/devices/{device}/domain-join/start` | `DELETE …/devices/{device}/domain-join/{join}` |
+| `device.read` és `remote.view` | – | – | `POST …/devices/{device}/remote-sessions` |
+| `device.read` és `remote.view` és `remote.control` | – | – | `POST …/devices/{device}/remote-requests` |
+| `remote.view` | `…/devices/{device}/remote-requests/{request}` | – | – |
+| `remote.control` | `…/devices/{device}/remote-requests/{request}/ice`, `…/devices/{device}/remote-requests/{request}/chat/{after}` | – | `POST …/devices/{device}/remote-requests/{request}/media`, `POST …/devices/{device}/remote-requests/{request}/chat` |
+| `device.read` és `remote.view` és `remote.control` és `remote.unattended` | – | `POST …/devices/{device}/unattended-check`, `POST …/devices/{device}/unattended-requests` | – |
+| `package.manage` | – | `POST …/packages`, `POST …/packages/{package}`, `DELETE …/packages/{package}` | `PUT …/packages/{package}/parts/{part}` |
+| `alert.acknowledge` | – | – | `POST …/alerts/{alert}/acknowledge` |
+| `script.manage` | – | `POST …/scripts`, `POST …/scripts/{script}/versions`, `PUT …/scripts/{script}` | – |
+| `emergency.stop` | – | `DELETE …/emergency-stop` | `POST …/emergency-stop` |
+| platformadminisztrátor | `/api/platform/emergency-stop`, `/api/platform/backup`, `/api/platform/agent-releases` | `POST /api/platform/agent-releases`, `POST /api/platform/agent-releases/{version}/stage`, `POST /api/admin/tenants`, `POST /api/admin/operators`, `DELETE /api/platform/emergency-stop` | `POST /api/platform/audit/search`, `POST /api/platform/audit/verify`, `PUT /api/platform/agent-releases/{version}/{platform}/parts/{part}`, `POST /api/platform/emergency-stop` |
 
 A webpanel Hozzáférés nézete a tagokat, szerepeket, szabályokat és telephelyeket kezeli; a platformadminisztrátor Ügyfelek nézete új ügyfelet és technikust hoz létre, a kódokat egyszer mutatja meg. A technikus saját passkeyjének regisztrációja az első beállítási folyamattal együtt készül.
 
@@ -120,6 +121,8 @@ A `set_membership`, `create_role`, `assign_role`, `override_permission`, `remove
 
 A `just test-database` valódi PostgreSQL-en és valódi szoftveres WebAuthn-aláírással ellenőrzi a szerepeket, egyedi szabályokat, a tiltási elsőbbséget, ügyfél/telephely/csoport/gép szűrést, azonos gépazonosító melletti ügyfélhatárt, csoporttagság változását, letiltott tagságot, lejárt/rossz típusú hitelesítést, visszavont munkamenetet, valamint az UAC/admin/unattended kombinációkat. Külön negatív próba védi a beépített szerepek módosítását, a másik ügyfélhez írást és a kényszerített RLS kikapcsolását.
 
+A `boundaries` tesztcsomag az összes API-végpontot kiolvassa a forrásból, és mindegyiken kipróbálja: munkamenet nélkül, másik ügyfél adminisztrátoraként, másik oldalról és hamis tokennel küldött kérésként, minden joggal az egyetlen szükséges kivételével, régi passkey-belépéssel, végül kizárólag a szükséges joggal. Ha új végpont kerül a szerverbe, a teszt addig hibás, amíg a jogát meg nem adjuk.
+
 ## English
 
 The internal `midas_server::authorization::Authorizer` evaluates a current browser session, tenant, target device and requested operation. Default access is denied. It does not execute remote actions or issue signed grants. Permission changes and remote decisions are [audited](audit.md#english). The administration API and web-panel access management operate as described below; the [unattended server policy](felugyelet-nelkuli-hozzaferes.md#english) describes the new configuration and session-decision layer separately.
@@ -152,34 +155,35 @@ An operator with tenant-wide `access.manage` can list members, add an existing t
 
 Managers cannot exceed their own access: granting a role or allow, removing a denial and re-enabling a member with existing grants require holding every affected permission tenant-wide, otherwise the answer is `escalation_denied`. Adding denials and removing grants are always allowed. Non-members, unknown tenants, unknown logins and missing objects all receive `not_found`. Global role definitions remain internal-only.
 
-| Endpoint | Requirement |
-| --- | --- |
-| `POST /api/admin/tenants`, `POST /api/admin/operators` | Platform administrator, fresh passkey |
-| `GET /api/roles` | Signed-in operator |
-| `GET /api/tenants/{id}/members`, `GET /api/tenants/{id}/sites` | Tenant-wide `access.manage` |
-| `POST /api/tenants/{id}/members`, `PUT /api/tenants/{id}/members/{operator}` | `access.manage`, fresh passkey |
-| `POST /api/tenants/{id}/assignments`, `DELETE …/assignments/{id}` | `access.manage`, fresh passkey, escalation guard |
-| `POST /api/tenants/{id}/overrides`, `DELETE …/overrides/{id}` | `access.manage`, fresh passkey, escalation guard |
-| `POST /api/tenants/{id}/sites` | `access.manage`, fresh passkey |
-| `POST /api/tenants/{id}/enrollment-tokens`, `POST …/devices/{id}/approve`, `…/reject`, `…/revoke` | `device.enroll`, fresh passkey ([enrollment](beiratkozas.md#english)) |
-| `GET /api/tenants/{id}/devices/pending`, `GET …/devices/decisions` | Tenant-wide `device.enroll` |
-| `PUT /api/tenants/{id}/directory-connector` | `directory.discover`, fresh passkey ([directory connector](cimtar-connector.md#english)) |
-| `GET /api/tenants/{id}/directory-connector` | Tenant-wide `directory.discover` |
-| `GET /api/tenants/{id}/directory/computers` | Tenant-wide `directory.discover` (discovered computers and their matching) |
-| `GET /api/tenants/{id}/devices/{device}/inventory`, `…/health`, `…/policy` | `device.read` for the device ([inventory](leltar.md#english), [health checks](allapotellenorzes.md#english), [policies](szabalyzatok.md#english)) |
-| `GET /api/tenants/{id}/devices`, `GET …/devices/{device}` | `device.read` per device; each device comes with the operator's effective permissions ([device pages](eszkozoldal.md#english)) |
-| `GET /api/tenants/{id}/devices/{device}/metrics`, `…/alerts` | `monitor.read` for the device |
-| `POST /api/tenants/{id}/devices/{device}/refresh` | `monitor.read` for the device, connected agent (409 `device_offline` otherwise) |
-| `GET /api/tenants/{id}/policies` | Tenant-wide `policy.manage` |
-| `PUT /api/tenants/{id}/policies/{level}/{scope}/{key}`, `DELETE …` | `policy.manage`, fresh passkey |
-| `GET /api/tenants/{id}/groups` | Tenant-wide `access.manage` |
-| `POST /api/tenants/{id}/groups`, `PUT …/groups/{group}/devices/{device}`, `DELETE …` | `access.manage`, fresh passkey (group membership also scopes roles) |
-| `GET /api/tenants/{id}/alerts`, `GET …/alerts/open` | Tenant-wide `monitor.read` ([alerts](riasztasok.md#english)) |
-| `POST /api/tenants/{id}/alerts/{alert}/acknowledge` | `alert.acknowledge` for the device |
-| `GET /api/tenants/{id}/alert-recipients` | Tenant-wide `policy.manage` |
-| `PUT /api/tenants/{id}/alert-recipients` | `policy.manage`, fresh passkey |
-| `GET /api/tenants/{id}/alert-channels` | Tenant-wide `policy.manage` (without the webhook URL) |
-| `POST /api/tenants/{id}/alert-channels`, `DELETE …/{channel}`, `POST …/{channel}/test` | `policy.manage`, fresh passkey |
+`…` stands for `/api/tenants/{id}`. The table has every endpoint that asks for a sign-in; the `boundaries` trial goes through all of them.
+
+| Required permission | `GET` | With a fresh passkey | Without a new passkey sign-in |
+| --- | --- | --- | --- |
+| being signed in | `/api/session`, `/api/sessions`, `/api/tenants`, `/api/roles` | – | `DELETE …/devices/{device}/remote-requests/{request}`, `DELETE /api/sessions/{id}`, `POST /api/account/passkeys/start`, `POST /api/account/passkeys/finish`, `POST /api/session/logout` |
+| membership of the customer | `…`, `…/devices`, `…/emergency-stop` | – | – |
+| `access.manage` | `…/members`, `…/sites`, `…/groups`, `…/unattended-policy` | `PUT …/unattended-policy`, `PUT …/devices/{device}/unattended-policy`, `POST …/sites`, `POST …/groups`, `PUT …/groups/{group}/devices/{device}`, `DELETE …/groups/{group}/devices/{device}`, `POST …/members`, `PUT …/members/{operator}`, `POST …/assignments`, `DELETE …/assignments/{assignment}`, `POST …/overrides`, `DELETE …/overrides/{rule}` | – |
+| `device.enroll` | `…/devices/pending`, `…/devices/decisions` | `POST …/enrollment-tokens`, `POST …/devices/{device}/approve`, `POST …/devices/{device}/reject`, `POST …/devices/{device}/revoke` | – |
+| `package.manage` or `updates.manage` | `…/packages` | – | – |
+| `updates.manage` | `…/patches`, `…/devices/{device}/patches`, `…/devices/{device}/restarts` | `PUT …/patches/{update}/{revision}/{level}/{scope}`, `DELETE …/patches/{update}/{revision}/{level}/{scope}`, `POST …/devices/{device}/restarts` | `DELETE …/devices/{device}/restarts/{restart}` |
+| `policy.manage` | `…/maintenance-windows`, `…/policies`, `…/alert-channels`, `…/alert-recipients` | `PUT …/maintenance-windows/{level}/{scope}`, `DELETE …/maintenance-windows/{level}/{scope}`, `PUT …/policies/{level}/{scope}/{key}`, `DELETE …/policies/{level}/{scope}/{key}`, `PUT …/alert-recipients`, `POST …/alert-channels`, `POST …/alert-channels/{channel}/test`, `DELETE …/alert-channels/{channel}` | – |
+| `monitor.read` | `…/alerts`, `…/alerts/open`, `…/devices/{device}/metrics`, `…/devices/{device}/alerts` | – | `POST …/devices/{device}/refresh` |
+| `script.execute` | `…/remediations`, `…/devices/{device}/scripts`, `…/devices/{device}/script-runs`, `…/devices/{device}/script-runs/{run}` | `POST …/devices/{device}/script-runs`, `POST …/script-jobs`, `POST …/remediations`, `PUT …/remediations/{rule}` | `DELETE …/devices/{device}/script-runs/{run}`, `DELETE …/script-jobs/{job}`, `DELETE …/remediations/{rule}` |
+| `script.manage` or `script.execute` | `…/script-jobs`, `…/scripts`, `…/scripts/{script}`, `…/scripts/{script}/versions/{version}` | – | – |
+| `directory.discover` | `…/directory-connector`, `…/directory/computers` | `PUT …/directory-connector` | – |
+| `audit.read` | – | – | `POST …/audit/search`, `POST …/audit/verify` |
+| `device.read` | `…/devices/{device}`, `…/devices/{device}/inventory`, `…/devices/{device}/health`, `…/devices/{device}/policy`, `…/devices/{device}/maintenance`, `…/devices/{device}/unattended-policy` | – | – |
+| `terminal.execute` | `…/devices/{device}/terminals` | – | `DELETE …/devices/{device}/terminals/{terminal}` |
+| `domain.join` | `…/devices/{device}/domain-join` | `POST …/devices/{device}/domain-join/units`, `POST …/devices/{device}/domain-join`, `POST …/devices/{device}/domain-join/start` | `DELETE …/devices/{device}/domain-join/{join}` |
+| `device.read` and `remote.view` | – | – | `POST …/devices/{device}/remote-sessions` |
+| `device.read` and `remote.view` and `remote.control` | – | – | `POST …/devices/{device}/remote-requests` |
+| `remote.view` | `…/devices/{device}/remote-requests/{request}` | – | – |
+| `remote.control` | `…/devices/{device}/remote-requests/{request}/ice`, `…/devices/{device}/remote-requests/{request}/chat/{after}` | – | `POST …/devices/{device}/remote-requests/{request}/media`, `POST …/devices/{device}/remote-requests/{request}/chat` |
+| `device.read` and `remote.view` and `remote.control` and `remote.unattended` | – | `POST …/devices/{device}/unattended-check`, `POST …/devices/{device}/unattended-requests` | – |
+| `package.manage` | – | `POST …/packages`, `POST …/packages/{package}`, `DELETE …/packages/{package}` | `PUT …/packages/{package}/parts/{part}` |
+| `alert.acknowledge` | – | – | `POST …/alerts/{alert}/acknowledge` |
+| `script.manage` | – | `POST …/scripts`, `POST …/scripts/{script}/versions`, `PUT …/scripts/{script}` | – |
+| `emergency.stop` | – | `DELETE …/emergency-stop` | `POST …/emergency-stop` |
+| platform administrator | `/api/platform/emergency-stop`, `/api/platform/backup`, `/api/platform/agent-releases` | `POST /api/platform/agent-releases`, `POST /api/platform/agent-releases/{version}/stage`, `POST /api/admin/tenants`, `POST /api/admin/operators`, `DELETE /api/platform/emergency-stop` | `POST /api/platform/audit/search`, `POST /api/platform/audit/verify`, `PUT /api/platform/agent-releases/{version}/{platform}/parts/{part}`, `POST /api/platform/emergency-stop` |
 
 The web panel's Access view manages members, roles, rules and sites; the platform administrator's Customers view creates tenants and technicians and shows the codes once. Technicians register their own passkey with the first-run setup flow.
 
@@ -227,3 +231,5 @@ The same device and policy conditions apply when `authorize` is called with `rem
 `set_membership`, `create_role`, `assign_role`, `override_permission`, `remove_assignment` and `remove_override` are trusted internal provisioning calls. They do not authorize their caller. Callers supply the actor; each change and its audit record share one transaction. Public integration requires administrative permission, fresh authentication and CSRF. Removing a denial can increase access. There is no automatically provisioned administrator or cross-tenant bypass.
 
 `just test-database` uses real PostgreSQL and software-generated WebAuthn signatures to verify roles/overrides, denial precedence, tenant/site/group/device scope, identical device IDs across tenants, changing group membership, disabled memberships, expired/wrong-method authentication, revoked sessions and normal/admin/UAC/unattended cases. Negative tests also cover built-in role mutation, cross-tenant writes and missing forced RLS.
+
+The `boundaries` trial reads every API endpoint from the source and tries each one: without a session, as another customer's administrator, as a request from another page and with a forged token, with every permission but the one it needs, with an old passkey sign-in, and finally with exactly the needed permission. When a new endpoint is added to the server, the trial fails until its permission is stated.

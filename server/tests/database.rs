@@ -16,6 +16,8 @@ mod audit;
 mod authentication;
 #[path = "support/authorization.rs"]
 mod authorization;
+#[path = "support/boundaries.rs"]
+mod boundaries;
 #[path = "support/checkpoints.rs"]
 mod checkpoints;
 #[path = "support/directory.rs"]
@@ -405,6 +407,7 @@ async fn postgres_isolates_tenants_and_reused_connections() {
     let urls = [url.as_str(), &runtime_url, &migrator_url];
     restored::verify(&authentication_database, &mut admin, urls).await;
     retention::verify(&authentication_database, &mut admin).await;
+    boundaries::verify(&authentication_database, &mut admin).await;
     checkpoints::no_secrets(&mut admin).await;
     authentication_database.close().await;
     pool.close().await;
