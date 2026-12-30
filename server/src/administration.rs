@@ -115,6 +115,10 @@ impl Administration {
         }
     }
 
+    pub(crate) fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
     async fn tenant_tx(&self, tenant: Uuid) -> Result<Transaction<'_, Postgres>> {
         if tenant.is_nil() {
             return Err(AccessError::InvalidInput);
@@ -128,7 +132,11 @@ impl Administration {
     }
 
     /// Platform administrators need a passkey sign-in within five minutes for every change.
-    async fn platform(&self, sessions: &Sessions, token: &SessionToken) -> Result<SessionInfo> {
+    pub(crate) async fn platform(
+        &self,
+        sessions: &Sessions,
+        token: &SessionToken,
+    ) -> Result<SessionInfo> {
         let identity = sessions.validate(token, false).await?;
         platform_admin(&self.pool, &identity, true).await?;
         Ok(identity)

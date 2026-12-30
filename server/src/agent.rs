@@ -690,7 +690,12 @@ fn valid_capability(name: &str) -> bool {
 }
 
 fn valid_range(hello: &Hello) -> Option<VersionRange> {
-    (hello.agent_version.len() <= MAX_AGENT_VERSION_BYTES
+    // They end up in the log, where a line break would forge an entry.
+    let plain = |text: &str| text.bytes().all(|b| b.is_ascii_graphic() || b == b' ');
+    ([&hello.agent_version, &hello.package, &hello.platform]
+        .into_iter()
+        .all(|text| plain(text))
+        && hello.agent_version.len() <= MAX_AGENT_VERSION_BYTES
         && hello.package.len() <= MAX_PLATFORM_BYTES
         && hello.platform.len() <= MAX_PLATFORM_BYTES
         && hello.capabilities.len() <= MAX_CAPABILITIES

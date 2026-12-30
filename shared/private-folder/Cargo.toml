@@ -1,0 +1,23 @@
+[package]
+name = "midas-private-folder"
+description = "Folders below ProgramData that nobody but the system and its administrators ever held"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Win32 calls need unsafe code: denied here, allowed only inside the reviewed `win` module.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+uuid.workspace = true

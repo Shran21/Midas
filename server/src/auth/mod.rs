@@ -18,6 +18,7 @@ use sqlx::PgPool;
 use totp_rs::{Algorithm, Builder, Totp};
 use uuid::Uuid;
 use webauthn_rs::prelude::*;
+use webauthn_rs_proto::AllowCredentials;
 use zeroize::Zeroizing;
 
 use crate::database::Database;
@@ -90,6 +91,8 @@ pub struct AuthConfig {
     pub account_attempts: i32,
     pub source_attempts: i32,
     pub attempt_window: Duration,
+    /// Fewer than directories allow by default before they lock the account themselves.
+    pub directory_attempts: i32,
 }
 
 impl AuthConfig {
@@ -103,6 +106,7 @@ impl AuthConfig {
             account_attempts: 20,
             source_attempts: 100,
             attempt_window: Duration::from_secs(300),
+            directory_attempts: 5,
         }
     }
 }
@@ -201,6 +205,7 @@ pub struct AuthService {
     account_attempts: i32,
     source_attempts: i32,
     attempt_window: i64,
+    directory_attempts: i32,
     last_cleanup: AtomicU64,
 }
 
@@ -215,6 +220,8 @@ impl AuthService {
             || config.origin.password().is_some()
             || config.account_attempts < 1
             || config.source_attempts < 1
+            || config.directory_attempts < 1
+            || config.directory_attempts == i32::MAX
             || config.account_attempts == i32::MAX
             || config.source_attempts == i32::MAX
             || config.attempt_window.as_secs() == 0
@@ -247,6 +254,7 @@ impl AuthService {
             account_attempts: config.account_attempts,
             source_attempts: config.source_attempts,
             attempt_window: config.attempt_window.as_secs() as i64,
+            directory_attempts: config.directory_attempts,
             last_cleanup: AtomicU64::new(0),
         })
     }
@@ -296,7 +304,6 @@ impl AuthService {
             Pending {
                 user: Some(operator),
                 version: account.credential_version,
-                login: account.login,
                 ceremony: Ceremony::Register(state),
             },
         )?;
@@ -343,22 +350,29 @@ impl AuthService {
         binding: &BrowserBinding,
     ) -> Result<Issued<RequestChallengeResponse>> {
         let login = normalize_login(login).map_err(|_| AuthError::InvalidCredentials)?;
-        self.limit(&login, source).await?;
+        self.limit(source).await?;
         let account = self.account_by_login(&login).await?;
         let keys = match &account {
             Some(a) => self.keys(a.id).await?,
             None => Vec::new(),
         };
-        let (options, state) = self
+        let (mut options, state) = self
             .webauthn
             .start_passkey_authentication(&keys)
             .map_err(|_| AuthError::Unavailable)?;
+        if keys.is_empty() {
+            // An empty list would tell a stranger which logins exist.
+            options.public_key.allow_credentials.push(AllowCredentials {
+                type_: "public-key".into(),
+                id: self.vault.decoy(&login)?.into(),
+                transports: None,
+            });
+        }
         let id = self.challenges.insert(
             binding,
             Pending {
                 user: account.as_ref().map(|a| a.id),
                 version: account.map_or(0, |a| a.credential_version),
-                login,
                 ceremony: Ceremony::Authenticate(state),
             },
         )?;
@@ -373,7 +387,7 @@ impl AuthService {
         response: &PublicKeyCredential,
     ) -> Result<Authenticated> {
         let pending = self.challenges.take(id, binding)?;
-        self.limit(&pending.login, source).await?;
+        self.limit(source).await?;
         let Ceremony::Authenticate(state) = pending.ceremony else {
             return Err(AuthError::InvalidCredentials);
         };
@@ -463,7 +477,14 @@ impl AuthService {
         source: IpAddr,
     ) -> Result<Authenticated> {
         let login = normalize_login(login).map_err(|_| AuthError::InvalidCredentials)?;
-        self.limit(&login, source).await?;
+        self.limit(source).await?;
+        // A password can be guessed, so tries from everywhere count together.
+        self.count(
+            digest(b"account", login.as_bytes()),
+            self.account_attempts,
+            self.attempt_window,
+        )
+        .await?;
         let account = self.account_by_login(&login).await?;
         let hash = account
             .as_ref()
@@ -502,14 +523,23 @@ impl AuthService {
     /// Requires trusted setup or fresh authorized authentication; invalidates previous codes.
     pub async fn replace_recovery_codes(&self, operator: Uuid) -> Result<Vec<Zeroizing<String>>> {
         let mut tx = self.pool.begin().await?;
+        let codes = Self::replace_codes(&mut tx, operator).await?;
+        tx.commit().await?;
+        Ok(codes)
+    }
+
+    pub(crate) async fn replace_codes(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        operator: Uuid,
+    ) -> Result<Vec<Zeroizing<String>>> {
         let changed = sqlx::query("UPDATE midas.operators SET credential_version = credential_version + 1 WHERE id = $1 AND enabled")
-            .bind(operator).execute(&mut *tx).await?.rows_affected();
+            .bind(operator).execute(&mut **tx).await?.rows_affected();
         if changed != 1 {
             return Err(AuthError::InvalidCredentials);
         }
         sqlx::query("DELETE FROM midas.recovery_codes WHERE operator_id = $1")
             .bind(operator)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
         let mut codes = Vec::new();
         for _ in 0..10 {
@@ -517,11 +547,10 @@ impl AuthService {
             sqlx::query("INSERT INTO midas.recovery_codes (operator_id, digest) VALUES ($1, $2)")
                 .bind(operator)
                 .bind(digest(b"recovery-code", code.as_bytes()))
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
             codes.push(code);
         }
-        tx.commit().await?;
         Ok(codes)
     }
 
@@ -532,7 +561,7 @@ impl AuthService {
         source: IpAddr,
     ) -> Result<Authenticated> {
         let login = normalize_login(login).map_err(|_| AuthError::InvalidCredentials)?;
-        self.limit(&login, source).await?;
+        self.limit(source).await?;
         if code.len() != 64 || !code.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(AuthError::InvalidCredentials);
         }
@@ -598,7 +627,9 @@ impl AuthService {
             .bind(login).fetch_optional(&self.pool).await?)
     }
 
-    async fn limit(&self, login: &str, source: IpAddr) -> Result<()> {
+    /// Counts by the network of the source only. Whoever knows a login could otherwise use up its
+    /// owner's attempts and keep them out, also with their passkey.
+    async fn limit(&self, source: IpAddr) -> Result<()> {
         let current = now()?;
         let last = self.last_cleanup.load(Ordering::Relaxed);
         if current.saturating_sub(last) >= 60
@@ -613,21 +644,22 @@ impl AuthService {
             .execute(&self.pool)
             .await?;
         }
-        for (bucket, maximum) in [
-            (
-                digest(b"source-ip", source.to_canonical().to_string().as_bytes()),
-                self.source_attempts,
-            ),
-            (digest(b"account", login.as_bytes()), self.account_attempts),
-        ] {
-            let attempt: Option<i32> = sqlx::query_scalar(
+        self.count(
+            digest(b"source-ip", crate::limits::network(source).as_bytes()),
+            self.source_attempts,
+            self.attempt_window,
+        )
+        .await
+    }
+
+    async fn count(&self, bucket: Vec<u8>, maximum: i32, window: i64) -> Result<()> {
+        let attempt: Option<i32> = sqlx::query_scalar(
                 "INSERT INTO midas.authentication_attempts AS a (bucket, attempts, expires_at) VALUES ($1, 1, clock_timestamp() + make_interval(secs => $3)) ON CONFLICT (bucket) DO UPDATE SET attempts = CASE WHEN a.expires_at <= clock_timestamp() THEN 1 ELSE a.attempts + 1 END, expires_at = CASE WHEN a.expires_at <= clock_timestamp() THEN clock_timestamp() + make_interval(secs => $3) ELSE a.expires_at END WHERE a.expires_at <= clock_timestamp() OR a.attempts < $2 RETURNING attempts")
-                .bind(bucket).bind(maximum).bind(self.attempt_window as f64).fetch_optional(&self.pool).await?;
-            if attempt.is_none() {
-                return Err(AuthError::RateLimited);
-            }
+            .bind(bucket).bind(maximum).bind(window as f64).fetch_optional(&self.pool).await?;
+        match attempt {
+            Some(_) => Ok(()),
+            None => Err(AuthError::RateLimited),
         }
-        Ok(())
     }
 }
 

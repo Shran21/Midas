@@ -9,6 +9,7 @@ import type {
   WindowSpec,
 } from "./maintenance/model";
 import type { NewRestart, RestartView } from "./maintenance/restart";
+import type { Account, RecoveryCodes } from "./operators/model";
 import type { NewPackage, PackageView } from "./packages/model";
 import type { Approval, DevicePatches, Overview } from "./patches/model";
 import type {
@@ -674,6 +675,23 @@ export const api = {
       { method: "POST", body, csrf },
     ),
   backup: () => request<BackupState>("/api/platform/backup"),
+  operators: () => request<Account[]>("/api/platform/operators"),
+  changeOperator: (
+    operator: string,
+    body: { enabled: boolean; platform_admin: boolean },
+    csrf: string,
+  ) =>
+    request<void>(`/api/platform/operators/${operator}`, {
+      method: "PUT",
+      body,
+      csrf,
+    }),
+  recoverOperator: (operator: string, forget_passkeys: boolean, csrf: string) =>
+    request<RecoveryCodes>(`/api/platform/operators/${operator}/recovery`, {
+      method: "POST",
+      body: { forget_passkeys },
+      csrf,
+    }),
   agentReleases: () => request<AgentReleases>("/api/platform/agent-releases"),
   addAgentRelease: (body: Signed, csrf: string) =>
     request<{ version: string }>("/api/platform/agent-releases", {

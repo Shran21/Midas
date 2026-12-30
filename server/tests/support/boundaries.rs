@@ -584,6 +584,21 @@ fn rows(own: Uuid, member: Uuid) -> Vec<Row> {
         row("DELETE", t!("/emergency-stop"), All(&[EmergencyStop]), None),
         row("GET", "/api/platform/emergency-stop", PlatformAdmin, None),
         row("GET", "/api/platform/backup", PlatformAdmin, None),
+        row("GET", "/api/platform/operators", PlatformAdmin, None),
+        row(
+            "PUT",
+            "/api/platform/operators/{operator}",
+            PlatformAdmin,
+            Some(json!({"enabled": false, "platform_admin": false})),
+        ),
+        row(
+            "POST",
+            "/api/platform/operators/{operator}/recovery",
+            PlatformAdmin,
+            Some(json!({"forget_passkeys": true})),
+        )
+        // The one before has just ended this account.
+        .absent(),
         row("GET", "/api/platform/agent-releases", PlatformAdmin, None),
         row(
             "POST",
@@ -856,6 +871,11 @@ pub async fn verify(database: &Database, admin: &mut PgConnection) {
     ));
     let folder = std::env::temp_dir().join(format!("midas-boundaries-{}", Uuid::new_v4()));
     std::fs::create_dir(&folder).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     enrollment.set_packages(Store::open(folder.clone(), 1 << 20, 1 << 20).unwrap());
     enrollment.set_releases(Vec::new(), &folder).unwrap();
     // Nothing here leaves this machine.

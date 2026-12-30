@@ -430,6 +430,12 @@ pub fn router(state: Arc<WebAuth>) -> Router {
                 .delete(lift_platform_stop),
         )
         .route("/api/platform/backup", get(platform_backup))
+        .route("/api/platform/operators", get(operators))
+        .route("/api/platform/operators/{operator}", put(change_operator))
+        .route(
+            "/api/platform/operators/{operator}/recovery",
+            post(recover_operator),
+        )
         .route(
             "/api/platform/agent-releases",
             get(agent_releases).post(add_agent_release),
@@ -1038,6 +1044,42 @@ async fn create_operator(
         )
         .await?;
     Ok((StatusCode::CREATED, Json(operator)))
+}
+async fn operators(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+) -> Result<Json<Vec<crate::operators::Account>>> {
+    Ok(Json(
+        state
+            .administration
+            .operators(&state.sessions, &context.token)
+            .await?,
+    ))
+}
+async fn change_operator(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(operator): Path<Uuid>,
+    Json(change): Json<crate::operators::AccountChange>,
+) -> Result<StatusCode> {
+    state
+        .administration
+        .change_operator(&state.sessions, &context.token, operator, &change)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+async fn recover_operator(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(operator): Path<Uuid>,
+    Json(recovery): Json<crate::operators::AccountRecovery>,
+) -> Result<Json<crate::operators::RecoveryCodes>> {
+    Ok(Json(
+        state
+            .administration
+            .recover_operator(&state.sessions, &context.token, operator, &recovery)
+            .await?,
+    ))
 }
 async fn members(
     State(state): State<Arc<WebAuth>>,

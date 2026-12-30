@@ -29,6 +29,7 @@ http-body-util.workspace = true
 webpki-roots = "1"
 totp-rs.workspace = true
 webauthn-rs.workspace = true
+webauthn-rs-proto.workspace = true
 zeroize.workspace = true
 serde_json.workspace = true
 axum.workspace = true
@@ -61,6 +62,7 @@ tokio-util.workspace = true
 msi.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+midas-private-folder = { path = "../shared/private-folder", version = "0.1.0" }
 windows-service.workspace = true
 
 [build-dependencies]
@@ -69,7 +71,6 @@ sqlx-core = { version = "=0.9.0", default-features = false, features = ["migrate
 [dev-dependencies]
 midas-agent-core = { path = "../agent/agent-core", version = "0.1.0" }
 tokio-tungstenite.workspace = true
-webauthn-rs-proto.workspace = true
 webauthn-authenticator-rs.workspace = true
 tokio-rustls.workspace = true
 tower.workspace = true

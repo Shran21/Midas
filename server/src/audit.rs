@@ -49,6 +49,8 @@ names!(Action {
     SiteCreate => "inventory.site_create",
     OperatorCreate => "access.operator_create",
     PlatformAdminSet => "access.platform_admin_set",
+    OperatorSet => "access.operator_set",
+    OperatorRecovery => "access.operator_recovery",
     SetupComplete => "setup.complete",
     PasskeyRegister => "auth.passkey_register",
     DirectoryConfigure => "access.directory_configure",

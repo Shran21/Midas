@@ -2068,6 +2068,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "midas-agent-core",
+ "midas-private-folder",
  "midas-protocol",
  "midas-release",
  "midas-remote-auth",
@@ -2100,6 +2101,14 @@ dependencies = [
  "tracing-subscriber",
  "win_desktop_duplication",
  "windows-capture",
+]
+
+[[package]]
+name = "midas-private-folder"
+version = "0.1.0"
+dependencies = [
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2156,6 +2165,7 @@ dependencies = [
  "ldap3_proto",
  "lettre",
  "midas-agent-core",
+ "midas-private-folder",
  "midas-protocol",
  "midas-release",
  "midas-remote-auth",

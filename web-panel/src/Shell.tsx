@@ -27,6 +27,7 @@ import { StopBanner, StopPanel } from "./halt/EmergencyStop";
 import { Icon, type IconName } from "./Icon";
 import { type Copy, type Language, translations } from "./i18n";
 import { MaintenanceWindows } from "./maintenance/MaintenanceWindows";
+import { Operators } from "./operators/Operators";
 import { Packages } from "./packages/Packages";
 import { Patches } from "./patches/Patches";
 import { permissionNames } from "./permissions";
@@ -119,7 +120,7 @@ function Empty({
       <span className="empty-icon">
         <Icon name={icon} size={25} />
       </span>
-      <h3>{title}</h3>
+      <h2>{title}</h2>
       <p>{hint}</p>
       {action}
     </div>
@@ -382,6 +383,14 @@ export function Shell({
         />
         <BackupPanel t={t} language={language} changes={changes} fail={fail} />
         <AgentReleases
+          t={t}
+          language={language}
+          changes={changes}
+          fail={fail}
+          confirmIdentity={confirmIdentity}
+        />
+        <Operators
+          self={signedIn.session.operator_id}
           t={t}
           language={language}
           changes={changes}

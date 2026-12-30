@@ -136,7 +136,7 @@ Az üzemeltető és az ügyfél a pilot (MIDAS-086) előtt együtt tölti ki, é
 ### Ismert korlátok
 
 - Egy személy vagy egy gép adatait külön nem lehet törölni.
-- Kezelői fiókot nem lehet letiltani vagy törölni. A kilépő kezelőtől ügyfelenként vehető el a hozzáférés; a neve megmarad, mert a napló hivatkozik rá.
+- A kilépő kezelő fiókja [letiltható](jogosultsagok.md#adminisztráció), de a neve megmarad, mert a napló hivatkozik rá.
 - A törlési parancs a szerveren fut; a panelen nincs ilyen gomb.
 
 ## English
@@ -273,5 +273,5 @@ The operator and the customer fill it in together before the pilot (MIDAS-086), 
 ### Known limits
 
 - The data of one person or one device cannot be deleted separately.
-- An operator's account cannot be disabled or deleted. The access of somebody who leaves can be taken away customer by customer; the name stays because the log refers to it.
+- The account of an operator who leaves can be [disabled](jogosultsagok.md#administration), but the name stays because the log refers to it.
 - The deletion command runs on the server; the panel has no button for it.

@@ -267,6 +267,20 @@ impl Sessions {
         Ok(removed)
     }
 
+    /// Closes whatever still hangs on the sessions of an account whose version has changed.
+    pub(crate) async fn end_all(&self, operator: Uuid) -> Result<()> {
+        let ended: Vec<Uuid> = sqlx::query_scalar(
+            "DELETE FROM midas.browser_sessions WHERE operator_id = $1 RETURNING id",
+        )
+        .bind(operator)
+        .fetch_all(&self.pool)
+        .await?;
+        for id in ended {
+            let _ = self.revoked.send(id);
+        }
+        Ok(())
+    }
+
     async fn cleanup(&self) -> Result<()> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)

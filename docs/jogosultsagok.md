@@ -66,9 +66,15 @@ A `…` az `/api/tenants/{id}` rövidítése. A táblázat minden bejelentkezés
 | `alert.acknowledge` | – | – | `POST …/alerts/{alert}/acknowledge` |
 | `script.manage` | – | `POST …/scripts`, `POST …/scripts/{script}/versions`, `PUT …/scripts/{script}` | – |
 | `emergency.stop` | – | `DELETE …/emergency-stop` | `POST …/emergency-stop` |
-| platformadminisztrátor | `/api/platform/emergency-stop`, `/api/platform/backup`, `/api/platform/agent-releases` | `POST /api/platform/agent-releases`, `POST /api/platform/agent-releases/{version}/stage`, `POST /api/admin/tenants`, `POST /api/admin/operators`, `DELETE /api/platform/emergency-stop` | `POST /api/platform/audit/search`, `POST /api/platform/audit/verify`, `PUT /api/platform/agent-releases/{version}/{platform}/parts/{part}`, `POST /api/platform/emergency-stop` |
+| platformadminisztrátor | `/api/platform/emergency-stop`, `/api/platform/backup`, `/api/platform/operators`, `/api/platform/agent-releases` | `PUT /api/platform/operators/{operator}`, `POST /api/platform/operators/{operator}/recovery`, `POST /api/platform/agent-releases`, `POST /api/platform/agent-releases/{version}/stage`, `POST /api/admin/tenants`, `POST /api/admin/operators`, `DELETE /api/platform/emergency-stop` | `POST /api/platform/audit/search`, `POST /api/platform/audit/verify`, `PUT /api/platform/agent-releases/{version}/{platform}/parts/{part}`, `POST /api/platform/emergency-stop` |
 
-A webpanel Hozzáférés nézete a tagokat, szerepeket, szabályokat és telephelyeket kezeli; a platformadminisztrátor Ügyfelek nézete új ügyfelet és technikust hoz létre, a kódokat egyszer mutatja meg. A technikus saját passkeyjének regisztrációja az első beállítási folyamattal együtt készül.
+A webpanel Hozzáférés nézete a tagokat, szerepeket, szabályokat és telephelyeket kezeli; a platformadminisztrátor Ügyfelek nézete új ügyfelet és technikust hoz létre, a kódokat egyszer mutatja meg.
+
+Ugyanitt a **Kezelői fiókok** kártya más fiókjáról dönt, friss passkey-jel és auditálva:
+
+- **Letiltás:** a fiók minden munkamenete, távsegítése és terminálja azonnal véget ér, a platformadmin-joga megszűnik, ütemezett munkái nem indulnak el. Az ügyfeleknél lévő szerepei megmaradnak, de hatástalanok, amíg a fiókot újra nem engedélyezik.
+- **Platformadmin-jog** megadása és elvétele. A saját fiókján senki sem változtathat, így egy adminisztrátor mindig marad.
+- **Új helyreállító kódok** elveszett passkey után; a régi kódok és munkamenetek érvényüket vesztik, a passkey-ek választásra törlődnek. Címtárból érkező fiók nem kaphat kódot, mert azzal megkerülhető volna a címtár.
 
 ### Engedélyek
 
@@ -183,9 +189,15 @@ Managers cannot exceed their own access: granting a role or allow, removing a de
 | `alert.acknowledge` | – | – | `POST …/alerts/{alert}/acknowledge` |
 | `script.manage` | – | `POST …/scripts`, `POST …/scripts/{script}/versions`, `PUT …/scripts/{script}` | – |
 | `emergency.stop` | – | `DELETE …/emergency-stop` | `POST …/emergency-stop` |
-| platform administrator | `/api/platform/emergency-stop`, `/api/platform/backup`, `/api/platform/agent-releases` | `POST /api/platform/agent-releases`, `POST /api/platform/agent-releases/{version}/stage`, `POST /api/admin/tenants`, `POST /api/admin/operators`, `DELETE /api/platform/emergency-stop` | `POST /api/platform/audit/search`, `POST /api/platform/audit/verify`, `PUT /api/platform/agent-releases/{version}/{platform}/parts/{part}`, `POST /api/platform/emergency-stop` |
+| platform administrator | `/api/platform/emergency-stop`, `/api/platform/backup`, `/api/platform/operators`, `/api/platform/agent-releases` | `PUT /api/platform/operators/{operator}`, `POST /api/platform/operators/{operator}/recovery`, `POST /api/platform/agent-releases`, `POST /api/platform/agent-releases/{version}/stage`, `POST /api/admin/tenants`, `POST /api/admin/operators`, `DELETE /api/platform/emergency-stop` | `POST /api/platform/audit/search`, `POST /api/platform/audit/verify`, `PUT /api/platform/agent-releases/{version}/{platform}/parts/{part}`, `POST /api/platform/emergency-stop` |
 
-The web panel's Access view manages members, roles, rules and sites; the platform administrator's Customers view creates tenants and technicians and shows the codes once. Technicians register their own passkey with the first-run setup flow.
+The web panel's Access view manages members, roles, rules and sites; the platform administrator's Customers view creates tenants and technicians and shows the codes once.
+
+The **Operator accounts** card on the same page decides about somebody else's account, with a fresh passkey and audited:
+
+- **Disabling:** every session, remote support and terminal of the account ends at once, its platform administration is removed, and its scheduled work does not start. Its roles at customers stay without effect until the account is enabled again.
+- Giving and removing **platform administration**. Nobody can change their own account, so one administrator always remains.
+- **New recovery codes** after a lost passkey; the old codes and sessions become invalid, and the passkeys are deleted on request. An account from a directory gets no codes, because they would get around the directory.
 
 ### Permission catalog
 

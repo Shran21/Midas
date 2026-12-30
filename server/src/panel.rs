@@ -112,6 +112,16 @@ impl Asset {
         ] {
             headers.insert(name, HeaderValue::from_static(value));
         }
+        for (name, value) in [
+            ("cross-origin-opener-policy", "same-origin"),
+            ("cross-origin-resource-policy", "same-origin"),
+            (
+                "permissions-policy",
+                "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=()",
+            ),
+        ] {
+            headers.insert(name, HeaderValue::from_static(value));
+        }
         response
     }
 }

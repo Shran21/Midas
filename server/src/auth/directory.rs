@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 
 use super::{
     AuthError, AuthService, Authenticated, AuthenticationMethod, Result, authenticated,
-    normalize_login,
+    crypto::digest, normalize_login,
 };
 use crate::{
     audit::{self, Action, Actor, Event, Outcome},
@@ -17,6 +17,8 @@ use crate::{
 
 /// Active Directory `userAccountControl` flag for a disabled account.
 const ACCOUNT_DISABLE: i64 = 0x2;
+/// As long as directories remember wrong passwords by default.
+const DIRECTORY_WINDOW: i64 = 600;
 
 pub struct DirectoryConfig<'a> {
     pub domain: &'a str,
@@ -214,7 +216,14 @@ impl AuthService {
         source: IpAddr,
     ) -> Result<Authenticated> {
         let upn = normalize_login(login).map_err(|_| AuthError::InvalidCredentials)?;
-        self.limit(&upn, source).await?;
+        self.limit(source).await?;
+        // The directory counts wrong passwords too and would lock the account for its owner.
+        self.count(
+            digest(b"directory", upn.as_bytes()),
+            self.directory_attempts,
+            DIRECTORY_WINDOW,
+        )
+        .await?;
         let domain = upn
             .rsplit_once('@')
             .map(|(_, d)| d.to_owned())
@@ -279,6 +288,10 @@ impl AuthService {
                         AuthError::Conflict => AuthError::InvalidCredentials,
                         other => other,
                     })?;
+                sqlx::query("UPDATE midas.operators SET from_directory = true WHERE id = $1")
+                    .bind(operator)
+                    .execute(&mut *tx)
+                    .await?;
                 sqlx::query("INSERT INTO midas.directory_identities (tenant_id, directory_id, external_id, operator_id) VALUES ($1, $2, $3, $4)")
                     .bind(tenant).bind(directory.id).bind(&user.external_id).bind(operator).execute(&mut *tx).await?;
                 operator

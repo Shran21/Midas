@@ -51,7 +51,8 @@ pub fn layout() -> Layout {
 pub fn supported() -> Result<()> {
     manager(ServiceManagerAccess::CREATE_SERVICE)
         .map_err(|_| "run this as an administrator".to_owned())?;
-    open(SERVER, ServiceAccess::empty()).map(|_| ())
+    open(SERVER, ServiceAccess::empty())?;
+    own(&layout().config)
 }
 
 /// Only SYSTEM and administrators, plus whoever is named; nothing is inherited from above.
@@ -68,6 +69,16 @@ fn allow(path: &Path, folder: bool, others: &[String]) -> Result<()> {
     arguments.extend_from_slice(others);
     let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
     run("icacls", &arguments, None).map(|_| ())
+}
+
+/// Refuses a folder of ours that somebody else made before us: its owner could change it later.
+fn own(folder: &Path) -> Result<()> {
+    use midas_private_folder::{PRIVATE, VISIBLE, claim};
+    let explain = |error: std::io::Error| {
+        format!("{error}. Look at who made it, move it away, then run this again.")
+    };
+    claim(&vendor_data(), VISIBLE, true).map_err(explain)?;
+    claim(folder, PRIVATE, false).map_err(explain)
 }
 
 pub fn permit(path: &Path, folder: bool, access: Access) -> Result<()> {
@@ -251,7 +262,7 @@ fn create_database_folder(folder: &Path, data: &Path, secret: &Path, port: u16) 
         .filter(|sid| sid.starts_with("S-1-"))
         .ok_or("the current account could not be determined")?;
     let service = format!(r"NT SERVICE\{DATABASE}:(OI)(CI)F");
-    std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+    own(folder)?;
     allow(folder, true, &[service, format!("*{user}:(OI)(CI)F")])?;
     let password = folder.join("first-password");
     let _ = std::fs::remove_file(&password);
@@ -479,7 +490,7 @@ fn set_up_erlang(home: &Path, service: &str, account: &str) -> Result<()> {
         .ok_or("the relay's Erlang runtime is missing")?
         .join("bin");
     let data = relay_data();
-    std::fs::create_dir_all(&data).map_err(|error| format!("{}: {error}", data.display()))?;
+    own(&data)?;
     allow(&data, true, &[format!("{account}:(OI)(CI)M")])?;
     files::write(
         &data.join(".erlang.cookie"),

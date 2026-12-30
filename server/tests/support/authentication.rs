@@ -492,17 +492,62 @@ async fn rate_limits(database: &Database, admin: &mut PgConnection, key: [u8; 32
         limited.begin_passkey_login("rate-user", "192.0.2.11".parse().unwrap(), &binding),
         limited.begin_passkey_login("rate-user", "192.0.2.12".parse().unwrap(), &binding)
     );
-    assert_eq!([a, b, c].into_iter().filter(Result::is_ok).count(), 2);
+    assert!(
+        [a, b, c].iter().all(Result::is_ok),
+        "nobody keeps an operator from their passkey"
+    );
+    let guess = |source: &str| {
+        let source = source.parse().unwrap();
+        limited.login_password_totp("rate-user", password(), "000000", source)
+    };
+    for source in ["192.0.2.30", "192.0.2.31"] {
+        assert!(matches!(
+            guess(source).await,
+            Err(AuthError::InvalidCredentials)
+        ));
+    }
+    assert!(matches!(
+        guess("192.0.2.32").await,
+        Err(AuthError::RateLimited)
+    ));
     let mut settings = config(key);
     settings.account_attempts = 2;
     settings.source_attempts = 3;
     let restarted = AuthService::new(database, settings).await.unwrap();
+    let source = "192.0.2.33".parse().unwrap();
     assert!(matches!(
         restarted
-            .begin_passkey_login("RATE-USER", "192.0.2.13".parse().unwrap(), &binding)
+            .login_password_totp("RATE-USER", password(), "000000", source)
             .await,
         Err(AuthError::RateLimited)
     ));
+    restarted
+        .begin_passkey_login("RATE-USER", source, &binding)
+        .await
+        .unwrap();
+    // One customer's network has far more IPv6 addresses than attempts.
+    for (address, allowed) in [
+        ("::1", true),
+        ("::2", true),
+        (":a:b:c:d", true),
+        ("::3", false),
+    ] {
+        let source = format!("2001:db8:7:7{address}").parse().unwrap();
+        let begun = limited.begin_passkey_login("six", source, &binding).await;
+        assert_eq!(begun.is_ok(), allowed, "{address}");
+    }
+    let decoy = async |login: &str, last: u8| {
+        let source = std::net::Ipv4Addr::new(192, 0, 2, last).into();
+        let begun = limited.begin_passkey_login(login, source, &binding);
+        begun.await.unwrap().options.public_key.allow_credentials
+    };
+    let (first, again, other) = (
+        decoy("nobody", 40).await,
+        decoy("nobody", 41).await,
+        decoy("somebody", 42).await,
+    );
+    assert_eq!((first.len(), &first[0].id), (1, &again[0].id));
+    assert_ne!(first[0].id, other[0].id);
     let source = "192.0.2.20".parse().unwrap();
     for user in ["unknown-one", "unknown-two", "unknown-three"] {
         limited

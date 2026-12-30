@@ -11,7 +11,6 @@ use std::{
 };
 
 use midas_agent_core::{
-    host::config::{Config, read_json},
     packages::Fetch,
     update::{Plan, RETRY, Refusal, System, Updates, file_name, spoken},
 };
@@ -237,13 +236,27 @@ fn collect(folder: PathBuf, names: Vec<(Vec<u8>, String)>) -> Fetch {
             .map(|(_, name)| name)
             .ok_or(io::ErrorKind::NotFound)?;
         let path = folder.join(name);
-        // Neither a pipe that would hold root up nor a link to somewhere else.
-        if !std::fs::symlink_metadata(&path)?.is_file() {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        let mut from = std::fs::File::open(path)?.take(wanted.size + 1);
+        let mut from = regular(&path)?.take(wanted.size + 1);
         io::copy(&mut from, &mut std::fs::File::create(target)?).map(|_| ())
     })
+}
+
+/// Neither a pipe that would hold root up nor a link to somewhere else, also when the agent's
+/// account exchanges the file at this moment.
+#[cfg(unix)]
+fn regular(path: &Path) -> io::Result<std::fs::File> {
+    use rustix::fs::{Mode, OFlags, open};
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = std::fs::File::from(open(path, flags, Mode::empty())?);
+    match file.metadata()?.is_file() {
+        true => Ok(file),
+        false => Err(io::ErrorKind::InvalidInput.into()),
+    }
+}
+
+#[cfg(not(unix))]
+fn regular(path: &Path) -> io::Result<std::fs::File> {
+    std::fs::File::open(path)
 }
 
 fn named(plan: &Plan) -> Vec<(Vec<u8>, String)> {
@@ -261,12 +274,10 @@ fn named(plan: &Plan) -> Vec<(Vec<u8>, String)> {
 }
 
 fn serve(request: Request, config: &Path) -> Result<Answer, String> {
-    let allowed = read_json::<Config>(config)
-        .ok()
-        .flatten()
-        .is_some_and(|config| config.agent_updates);
-    if !allowed {
-        return Err("agent updates are off in the agent's configuration".into());
+    if !crate::updates::trusted(config).is_some_and(|config| config.agent_updates) {
+        return Err(
+            "agent updates are off, or others than root can change the configuration".into(),
+        );
     }
     let updates = updates()?;
     let refused = |result: Result<(), Refusal>| Answer {
@@ -507,6 +518,15 @@ mod tests {
         );
         assert!(fetch(&wanted(2), &target).is_err());
         assert!(fetch(&wanted(3), &target).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(folder.join("file"), folder.join("link")).unwrap();
+            let fetch = collect(folder.clone(), vec![(vec![4], "link".to_owned())]);
+            assert!(
+                fetch(&wanted(4), &target).is_err(),
+                "a link is not followed"
+            );
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 

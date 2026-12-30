@@ -11,7 +11,7 @@ Az elfogadási feltétel: a szolgáltatás újraindítás és hálózatkiesés u
 ### Felépítés
 
 - **`midas-agent.exe`:** a `%ProgramFiles%\MIDAS\agent\` mappából telepíthető, onnan, ahová csak rendszergazda írhat. A szolgáltatás neve `MidasAgent`; LocalSystem fiókkal, automatikusan indul. Hibás leállás után 5, 30 és 60 másodperc múlva újraindul, a számláló naponta nullázódik.
-- **Adatkönyvtár:** `%ProgramData%\MIDAS\agent\`, örökölt jogok nélkül, csak SYSTEM és Administrators számára. Itt van a `config.json`, a helyben készült kulcs (`agent.key`), a tanúsítvány (`agent.crt`), a függő kérelem (`pending.json`) és a napló (`logs\agent.log`).
+- **Adatkönyvtár:** `%ProgramData%\MIDAS\agent\`, örökölt jogok nélkül, csak SYSTEM és Administrators számára. Ha a mappát telepítés előtt valaki más hozta létre, az agent `agent.untrusted-…` néven bontatlanul félreteszi; ha ez nem sikerül, a szolgáltatás 3-as szolgáltatásspecifikus hibával áll le. Itt van a `config.json`, a helyben készült kulcs (`agent.key`), a tanúsítvány (`agent.crt`), a függő kérelem (`pending.json`) és a napló (`logs\agent.log`).
 - **Állapotcső:** `\\.\pipe\midas-agent`. A hálózati hozzáférés tiltott, távoli kliens nem csatlakozhat. A szolgáltatás minden kliensnél ellenőrzi két dolgot: a folyamat az aktív konzolmunkamenetben fut-e, és a telepített `midas-agent.exe`-e. Az egyetlen művelet az állapot olvasása, titkot vagy kulcsot nem ad ki. A `midas-agent status` parancs csak 0-s munkamenetben, vagyis szolgáltatásként futó szervertől fogad választ.
 - **Kapcsolat:** az [agentprotokoll](../agent-protokoll.md) szerint kiesés után szórt, exponenciális várakozással újracsatlakozik.
 
@@ -71,7 +71,7 @@ Acceptance: the service recovers on its own after a restart and a network loss, 
 ### Design
 
 - **`midas-agent.exe`:** installs only from `%ProgramFiles%\MIDAS\agent\`, a location only administrators can write. The service is `MidasAgent`; it runs as LocalSystem and starts automatically. After a failure it restarts after 5, 30 and 60 seconds, with the counter reset daily.
-- **Data directory:** `%ProgramData%\MIDAS\agent\`, without inherited access, for SYSTEM and Administrators only. It holds `config.json`, the locally created key (`agent.key`), the certificate (`agent.crt`), a pending request (`pending.json`) and the log (`logs\agent.log`).
+- **Data directory:** `%ProgramData%\MIDAS\agent\`, without inherited access, for SYSTEM and Administrators only. If somebody else created the folder before the installation, the agent sets it aside unopened as `agent.untrusted-…`; if that fails, the service stops with the service-specific error 3. It holds `config.json`, the locally created key (`agent.key`), the certificate (`agent.crt`), a pending request (`pending.json`) and the log (`logs\agent.log`).
 - **Status pipe:** `\\.\pipe\midas-agent`. Network access is denied and remote clients are refused. For every client the service checks two things: the process runs in the active console session, and it is the installed `midas-agent.exe`. The only operation reads status, never a secret or key. `midas-agent status` accepts an answer only from a server in session 0, that is, running as a service.
 - **Connection:** reconnects with jittered exponential backoff after a loss, per the [agent protocol](../agent-protokoll.md#english).
 

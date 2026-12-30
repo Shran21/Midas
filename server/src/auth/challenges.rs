@@ -16,7 +16,6 @@ pub(super) enum Ceremony {
 pub(super) struct Pending {
     pub user: Option<Uuid>,
     pub version: i64,
-    pub login: String,
     pub ceremony: Ceremony,
 }
 
@@ -95,7 +94,6 @@ mod tests {
         let pending = || Pending {
             user: None,
             version: 0,
-            login: "unknown".into(),
             ceremony: Ceremony::Authenticate(webauthn.start_passkey_authentication(&[]).unwrap().1),
         };
         let cache = Challenges::new(Duration::from_secs(300), 1).unwrap();

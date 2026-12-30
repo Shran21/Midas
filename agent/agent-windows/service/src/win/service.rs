@@ -1,4 +1,4 @@
-use std::{ffi::OsString, path::PathBuf, process::Command, time::Duration};
+use std::{ffi::OsString, path::PathBuf, time::Duration};
 
 use tokio::sync::watch;
 use windows_service::{
@@ -45,7 +45,11 @@ fn status(state: ServiceState, accepted: ServiceControlAccept) -> ServiceStatus 
 
 fn service_main(_arguments: Vec<OsString>) {
     let paths = Paths::new(data_dir());
-    if std::fs::create_dir_all(paths.logs()).is_ok()
+    // An installer that got no settings never prepared the folder, and nothing in one that
+    // somebody else made may be believed.
+    let owned = own(&paths.root);
+    if owned.is_ok()
+        && std::fs::create_dir_all(paths.logs()).is_ok()
         && let Ok(file) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -79,6 +83,12 @@ fn service_main(_arguments: Vec<OsString>) {
     let mut pending = status(ServiceState::StartPending, ServiceControlAccept::empty());
     pending.checkpoint = 1;
     if control.set_service_status(pending).is_err() {
+        return;
+    }
+    if owned.is_err() {
+        let mut failed = status(ServiceState::Stopped, ServiceControlAccept::empty());
+        failed.exit_code = ServiceExitCode::ServiceSpecific(3);
+        let _ = control.set_service_status(failed);
         return;
     }
     let broker = std::env::current_exe()
@@ -153,20 +163,23 @@ fn coordinator(
     }
 }
 
-/// Restricts the data directory to SYSTEM and Administrators, removing inherited access.
-fn protect(directory: &std::path::Path) -> Result<(), String> {
-    let result = Command::new("icacls")
-        .arg(directory)
-        .args([
-            "/inheritance:r",
-            "/grant:r",
-            "*S-1-5-18:(OI)(CI)F",
-            "*S-1-5-32-544:(OI)(CI)F",
-        ])
-        .output()
-        .map_err(|error| format!("icacls failed to start: {error}"))?;
-    if !result.status.success() {
-        return Err("icacls could not protect the data directory".into());
+/// The data directory, which only the system and its administrators may ever have held. One that
+/// somebody else put there before is set aside unopened.
+fn own(directory: &std::path::Path) -> Result<(), String> {
+    use midas_private_folder::{PRIVATE, VISIBLE, claim, set_aside};
+    let vendor = directory
+        .parent()
+        .ok_or("the data directory has no parent")?;
+    for (folder, rights) in [(vendor, VISIBLE), (directory, PRIVATE)] {
+        let claimed = match claim(folder, rights, true) {
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                let aside = set_aside(folder).map_err(|failed| format!("{error}: {failed}"))?;
+                eprintln!("{error}; it is now {}", aside.display());
+                claim(folder, rights, true)
+            }
+            result => result,
+        };
+        claimed.map_err(|error| format!("{}: {error}", folder.display()))?;
     }
     Ok(())
 }
@@ -176,8 +189,7 @@ fn protect(directory: &std::path::Path) -> Result<(), String> {
 pub fn configure(config: &Config, token: Option<&str>) -> Result<(), String> {
     config.validate()?;
     let paths = Paths::new(data_dir());
-    std::fs::create_dir_all(&paths.root).map_err(|e| e.to_string())?;
-    protect(&paths.root)?;
+    own(&paths.root)?;
     let bytes = serde_json::to_vec_pretty(config).map_err(|e| e.to_string())?;
     write_atomic(&paths.config(), &bytes).map_err(|e| e.to_string())?;
     // An upgrade may pass the same token again; an enrolled agent keeps its identity.

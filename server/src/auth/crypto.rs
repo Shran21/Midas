@@ -126,6 +126,15 @@ impl Vault {
         Ok(envelope)
     }
 
+    /// The same for the same login, and nothing that tells it from a real credential's name.
+    pub fn decoy(&self, login: &str) -> Result<Vec<u8>> {
+        let mut mac = <hmac::Hmac<sha2::Sha256> as hmac::KeyInit>::new_from_slice(&*self.key)
+            .map_err(|_| AuthError::Unavailable)?;
+        hmac::Mac::update(&mut mac, b"midas/decoy/v1/");
+        hmac::Mac::update(&mut mac, login.as_bytes());
+        Ok(hmac::Mac::finalize(mac).into_bytes().to_vec())
+    }
+
     pub fn open(&self, user: Uuid, envelope: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
         if envelope.len() != 61 || envelope[0] != 1 {
             return Err(AuthError::Unavailable);

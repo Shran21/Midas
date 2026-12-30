@@ -211,6 +211,7 @@ pub async fn verify(database: &Database, admin: &mut PgConnection) {
     let mut config = AuthConfig::new(Url::parse(ORIGIN).unwrap(), Zeroizing::new(key));
     config.account_attempts = 300;
     config.source_attempts = 1000;
+    config.directory_attempts = 300;
     let web = Arc::new(
         WebAuth::new(database, config, SessionConfig::default(), 4)
             .await

@@ -835,4 +835,129 @@ pub async fn verify(database: &Database, admin: &mut PgConnection) {
     for code in &initial {
         assert!(stored.iter().all(|row| !row.contains(code.as_str())));
     }
+
+    let fresh = passkey(&app, "platform-admin", &mut admin_key).await;
+    accounts(
+        &app,
+        admin,
+        &fresh,
+        platform_admin,
+        (&plain, plain_codes[1].as_str()),
+    )
+    .await;
+}
+
+/// Ending, handing over and recovering somebody else's account.
+async fn accounts(
+    app: &Router,
+    admin: &mut PgConnection,
+    fresh: &Client,
+    own: Uuid,
+    (plain, code): (&Client, &str),
+) {
+    const LIST: &str = "/api/platform/operators";
+    let (status, listed, _) = call(app, "GET", LIST, Some(fresh), None, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    let id = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|account| account["login"] == "plain-user")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let set = async |id: &str, enabled: bool, platform_admin: bool| {
+        let body = json!({"enabled": enabled, "platform_admin": platform_admin});
+        let path = format!("{LIST}/{id}");
+        call(app, "PUT", &path, Some(fresh), Some(body), &[])
+            .await
+            .0
+    };
+    let recover = async |id: &str, forget: bool| {
+        let body = json!({ "forget_passkeys": forget });
+        let path = format!("{LIST}/{id}/recovery");
+        let (status, body, _) = call(app, "POST", &path, Some(fresh), Some(body), &[]).await;
+        (status, body)
+    };
+    let sign_in = async |code: &str| {
+        let body = json!({ "login": "plain-user", "code": code });
+        call(app, "POST", "/api/auth/recovery", None, Some(body), &[])
+            .await
+            .0
+    };
+    let seen =
+        async |client: &Client, path: &str| call(app, "GET", path, Some(client), None, &[]).await.0;
+    assert_eq!(
+        set(&own.to_string(), false, true).await,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        recover(&own.to_string(), true).await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        set(&Uuid::new_v4().to_string(), false, false).await,
+        StatusCode::NOT_FOUND
+    );
+
+    assert_eq!(seen(plain, "/api/session").await, StatusCode::OK);
+    assert_eq!(set(&id, false, false).await, StatusCode::NO_CONTENT);
+    assert_eq!(seen(plain, "/api/session").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(sign_in(code).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(recover(&id, false).await.0, StatusCode::NOT_FOUND);
+
+    assert_eq!(set(&id, true, false).await, StatusCode::NO_CONTENT);
+    assert_eq!(
+        seen(plain, "/api/session").await,
+        StatusCode::UNAUTHORIZED,
+        "an ended session stays ended"
+    );
+    sqlx::query("INSERT INTO midas.passkeys (credential_id, operator_id, credential) VALUES ('lost', $1, '{}')")
+        .bind(id.parse::<Uuid>().unwrap())
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    let (status, codes) = recover(&id, true).await;
+    assert_eq!(status, StatusCode::OK, "{codes}");
+    let codes: Vec<String> = serde_json::from_value(codes["recovery_codes"].clone()).unwrap();
+    assert_eq!(codes.len(), 10);
+    assert_eq!(sign_in(code).await, StatusCode::UNAUTHORIZED);
+    let client = recovery(app, "plain-user", &codes[0]).await;
+    let left: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM midas.passkeys WHERE operator_id = $1")
+            .bind(id.parse::<Uuid>().unwrap())
+            .fetch_one(&mut *admin)
+            .await
+            .unwrap();
+    assert_eq!(left, 0, "the lost passkey is gone");
+
+    assert_eq!(seen(&client, LIST).await, StatusCode::NOT_FOUND);
+    assert_eq!(set(&id, true, true).await, StatusCode::NO_CONTENT);
+    let client = recovery(app, "plain-user", &codes[1]).await;
+    assert_eq!(seen(&client, LIST).await, StatusCode::OK);
+    assert_eq!(set(&id, true, false).await, StatusCode::NO_CONTENT);
+    assert_eq!(seen(&client, LIST).await, StatusCode::UNAUTHORIZED);
+
+    // A code would get around the directory that ended the account.
+    sqlx::query("UPDATE midas.operators SET from_directory = true WHERE id = $1")
+        .bind(id.parse::<Uuid>().unwrap())
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    assert_eq!(recover(&id, false).await.0, StatusCode::CONFLICT);
+    let events: Vec<(String, i64)> = sqlx::query_as("SELECT action, count(*) FROM midas.platform_audit WHERE subject_operator_id = $1 AND actor_operator_id = $2 GROUP BY action ORDER BY action")
+        .bind(id.parse::<Uuid>().unwrap())
+        .bind(own)
+        .fetch_all(&mut *admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        events,
+        [
+            ("access.operator_recovery".to_owned(), 1),
+            ("access.operator_set".to_owned(), 2),
+            ("access.platform_admin_set".to_owned(), 2),
+        ]
+    );
 }

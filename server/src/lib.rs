@@ -24,8 +24,10 @@ pub mod halt;
 pub mod health;
 pub mod install;
 pub mod inventory;
+pub mod limits;
 pub mod maintenance;
 pub mod metrics;
+pub mod operators;
 pub mod packages;
 pub mod panel;
 pub mod patches;
@@ -106,7 +108,7 @@ async fn observe(
         .get::<axum::extract::MatchedPath>()
         .map_or("unmatched", axum::extract::MatchedPath::as_str)
         .to_owned();
-    let response = next.run(request).await;
+    let response = next.run(limits::punctual(request)).await;
     tracing::info!(
         route,
         status = response.status().as_u16(),

@@ -2,7 +2,10 @@
 
 use std::{sync::Arc, time::Duration};
 
-use axum_server::{Handle, tls_rustls::RustlsConfig};
+use axum_server::{
+    Handle,
+    tls_rustls::{RustlsAcceptor, RustlsConfig},
+};
 use futures_util::StreamExt;
 
 use crate::{
@@ -11,6 +14,7 @@ use crate::{
     config::Arguments,
     database::Database,
     enrollment::{Authority, Enrollment},
+    limits::{Limited, patient},
     router,
     transport::{PeerCertificates, TransportError, pem_resolver, server_config},
     web_router_with,
@@ -251,13 +255,17 @@ pub async fn run(
     let public = async move {
         tracing::info!(address = %web_listener.local_addr()?, "HTTPS listener started");
         if let Some(acceptor) = acme_acceptor {
-            axum_server::from_tcp(web_listener)?
-                .acceptor(acceptor)
+            let mut server = axum_server::from_tcp(web_listener)?.acceptor(Limited::new(acceptor));
+            patient(&mut server);
+            server
                 .handle(public_handle)
                 .serve(web.into_make_service_with_connect_info::<std::net::SocketAddr>())
                 .await
         } else {
-            axum_server::from_tcp_rustls(web_listener, RustlsConfig::from_config(public_config))?
+            let acceptor = RustlsAcceptor::new(RustlsConfig::from_config(public_config));
+            let mut server = axum_server::from_tcp(web_listener)?.acceptor(Limited::new(acceptor));
+            patient(&mut server);
+            server
                 .handle(public_handle)
                 .serve(web.into_make_service_with_connect_info::<std::net::SocketAddr>())
                 .await
@@ -271,8 +279,10 @@ pub async fn run(
                 identities: enrollment,
                 ..AgentProtocol::default()
             };
-            axum_server::from_tcp(listener)?
-                .acceptor(PeerCertificates::new(config))
+            let mut server =
+                axum_server::from_tcp(listener)?.acceptor(PeerCertificates::new(config));
+            patient(&mut server);
+            server
                 .handle(agent_handle)
                 .serve(agent_router_with(protocol).into_make_service())
                 .await
