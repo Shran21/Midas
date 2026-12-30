@@ -1,5 +1,6 @@
 import type { AuditPage, AuditQuery, AuditState } from "./audit/model";
 import type { JoinPlan } from "./domain/model";
+import type { Ended, Stops } from "./halt/model";
 import type {
   DeviceMaintenance,
   Level,
@@ -663,6 +664,20 @@ export const api = {
     request<AuditPage>(
       `${tenant ? `/api/tenants/${tenant}` : "/api/platform"}/audit/search`,
       { method: "POST", body, csrf },
+    ),
+  emergencyStops: (tenant: string | null) =>
+    request<Stops>(
+      `${tenant ? `/api/tenants/${tenant}` : "/api/platform"}/emergency-stop`,
+    ),
+  startStop: (tenant: string | null, reason: string, csrf: string) =>
+    request<Ended>(
+      `${tenant ? `/api/tenants/${tenant}` : "/api/platform"}/emergency-stop`,
+      { method: "POST", body: { reason }, csrf },
+    ),
+  liftStop: (tenant: string | null, csrf: string) =>
+    request<void>(
+      `${tenant ? `/api/tenants/${tenant}` : "/api/platform"}/emergency-stop`,
+      { method: "DELETE", csrf },
     ),
   verifyAudit: (tenant: string | null, csrf: string) =>
     request<AuditState>(

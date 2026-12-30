@@ -697,6 +697,7 @@ impl Enrollment {
             self.authorizer
                 .authorize_identity(&identity, target, Permission::ScriptExecute)
                 .await?;
+            self.halt.check(tenant)?;
             let mut tx = self.tenant_tx(tenant).await?;
             type Row = (String, String, String, String, i32);
             let row: Option<Row> = sqlx::query_as("SELECT s.name, v.language, v.body, v.parameters::text, v.timeout_seconds FROM midas.scripts s JOIN midas.script_versions v ON v.tenant_id = s.tenant_id AND v.script_id = s.id WHERE s.id = $1 AND v.version = $2 AND NOT s.archived")
@@ -785,6 +786,7 @@ impl Enrollment {
             AccessError::FreshPasskeyRequired => "fresh_passkey_required",
             AccessError::InvalidInput => "invalid_request",
             AccessError::Offline => "offline",
+            AccessError::Halted => "halted",
             AccessError::Conflict => "busy",
             AccessError::Denied => "denied",
             other => return Err(*other),
@@ -870,6 +872,7 @@ impl Enrollment {
                     Some(match error {
                         AccessError::FreshPasskeyRequired => "fresh_passkey_required",
                         AccessError::Offline => "connection",
+                        AccessError::Halted => "halted",
                         AccessError::Unavailable => "unavailable",
                         _ => "denied",
                     }),

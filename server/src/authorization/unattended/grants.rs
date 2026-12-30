@@ -45,9 +45,7 @@ impl GrantAuthority {
         &self,
         claims: &midas_remote_auth::patches::Claims,
     ) -> Result<SignedGrant> {
-        if !self.source.is_live() {
-            return Err(AccessError::Offline);
-        }
+        self.source.ready()?;
         if claims.connection != self.connection {
             return Err(AccessError::Denied);
         }
@@ -60,9 +58,7 @@ impl GrantAuthority {
         &self,
         claims: &midas_remote_auth::restart::Claims,
     ) -> Result<SignedGrant> {
-        if !self.source.is_live() {
-            return Err(AccessError::Offline);
-        }
+        self.source.ready()?;
         if claims.connection != self.connection {
             return Err(AccessError::Denied);
         }
@@ -75,9 +71,7 @@ impl GrantAuthority {
         &self,
         claims: &midas_remote_auth::script::Claims,
     ) -> Result<SignedGrant> {
-        if !self.source.is_live() {
-            return Err(AccessError::Offline);
-        }
+        self.source.ready()?;
         if claims.connection != self.connection {
             return Err(AccessError::Denied);
         }
@@ -92,9 +86,7 @@ impl GrantAuthority {
         purpose: midas_remote_auth::join::Purpose,
         claims: &midas_remote_auth::join::Claims,
     ) -> Result<SignedGrant> {
-        if !self.source.is_live() {
-            return Err(AccessError::Offline);
-        }
+        self.source.ready()?;
         if claims.connection != self.connection {
             return Err(AccessError::Denied);
         }
@@ -107,9 +99,7 @@ impl GrantAuthority {
         &self,
         claims: &midas_remote_auth::terminal::Claims,
     ) -> Result<SignedGrant> {
-        if !self.source.is_live() {
-            return Err(AccessError::Offline);
-        }
+        self.source.ready()?;
         if claims.connection != self.connection {
             return Err(AccessError::Denied);
         }
@@ -123,7 +113,8 @@ impl GrantAuthority {
         claims: &Claims,
         observed: &AgentEvidence,
     ) -> Result<SignedGrant> {
-        if !self.source.is_live() || !observed.is_live() {
+        self.source.ready()?;
+        if !observed.is_live() {
             return Err(AccessError::Offline);
         }
         if claims.target.connection != self.connection

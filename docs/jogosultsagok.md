@@ -98,6 +98,7 @@ A webpanel Hozzáférés nézete a tagokat, szerepeket, szabályokat és telephe
 | `policy.manage` | Ügyfél-, telephely- és csoportszabályzatok kezelése | Igen |
 | `alert.acknowledge` | Riasztás nyugtázása | Nem |
 | `audit.read` | Ügyfélhez tartozó audit olvasása | Nem |
+| `emergency.stop` | [Vészleállítás](veszleallitas.md) a teljes ügyfélre | Csak a feloldáshoz |
 
 A frissesség jelenleg legfeljebb ötperces, ellenőrzött passkey-belépést jelent. TOTP vagy helyreállító kód nem teljesíti, még Administrator szereppel sem. A munkamenet aktuális állapota és a hitelesítők verziója is érvényes kell legyen. A későbbi, konkrét művelethez kötött újbóli megerősítés és a rövid életű végrehajtási felhatalmazás nem része ennek a modulnak.
 
@@ -211,6 +212,7 @@ The web panel's Access view manages members, roles, rules and sites; the platfor
 | `policy.manage` | Customer, site and group policy administration | Yes |
 | `alert.acknowledge` | Alert acknowledgement | No |
 | `audit.read` | Tenant audit reads | No |
+| `emergency.stop` | [Emergency stop](veszleallitas.md#english) of the whole customer | Only for lifting |
 
 Fresh currently means a verified passkey login within five minutes, with a still-valid session and credential version. Password+TOTP and recovery never qualify, including for Administrators. Future request-bound step-up verification and short-lived execution grants remain separate work.
 

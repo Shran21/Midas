@@ -103,7 +103,7 @@ impl Broker {
         .await
         .expect("the withdrawn window closes");
     }
-    async fn stopped(&self) {
+    pub async fn stopped(&self) {
         tokio::time::timeout(Duration::from_secs(3), async {
             while self.allowed() {
                 tokio::time::sleep(Duration::from_millis(10)).await;

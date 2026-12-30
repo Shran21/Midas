@@ -40,7 +40,8 @@ const LISTED: i64 = 100;
 /// Waiting runs one round looks at; the oldest come first.
 const ROUND: i64 = 1000;
 /// Why a run still waits, as its `reason`.
-const WAITS: [&str; 6] = [
+const WAITS: [&str; 7] = [
+    "halted",
     "offline",
     "busy",
     "support",
@@ -305,6 +306,7 @@ impl Enrollment {
                 .authorize_identity(&identity, target, Permission::ScriptExecute)
                 .await?;
         }
+        self.halt.check(tenant)?;
         let longest = match new.every {
             Every::Day => 86_400,
             Every::Once | Every::Week => 604_800,
@@ -546,6 +548,9 @@ impl Enrollment {
         tenant: Uuid,
         row: &WaitingRow,
     ) -> Result<std::result::Result<Reserved, &'static str>> {
+        if self.halt.covers(tenant) {
+            return Ok(Err("halted"));
+        }
         if !row.outside_window {
             let mut tx = self.tenant_tx(tenant).await?;
             let blocked = maintenance::blocked(&mut tx, row.device, row.timeout.into()).await?;

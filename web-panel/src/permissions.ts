@@ -27,6 +27,7 @@ export const permissionNames: Record<Language, Record<string, string>> = {
     "policy.manage": "Szabályzatok kezelése",
     "alert.acknowledge": "Riasztások nyugtázása",
     "audit.read": "Audit olvasása",
+    "emergency.stop": "Vészleállítás",
   },
   en: {
     "device.read": "View device data",
@@ -54,5 +55,6 @@ export const permissionNames: Record<Language, Record<string, string>> = {
     "policy.manage": "Manage policies",
     "alert.acknowledge": "Acknowledge alerts",
     "audit.read": "Read audit",
+    "emergency.stop": "Emergency stop",
   },
 };

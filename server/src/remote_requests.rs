@@ -214,6 +214,17 @@ impl Requests {
         entries
     }
 
+    /// Ends every request and session of the chosen customers; how many there were.
+    pub(crate) fn end_all(&self, chosen: impl Fn(Uuid) -> bool) -> usize {
+        self.entries()
+            .values()
+            .filter(|entry| chosen(entry.tenant) && !entry.status.borrow().finished())
+            .inspect(|entry| {
+                entry.cancel.send_replace(true);
+            })
+            .count()
+    }
+
     fn unfinished(&self, operator: Uuid) -> usize {
         self.entries()
             .values()
@@ -277,6 +288,9 @@ impl Enrollment {
                 .await?;
             Err(error)
         };
+        if let Err(error) = self.halt.check(tenant) {
+            return refuse(error).await;
+        }
         if self.remote_requests.unfinished(operator) >= OPERATOR_LIMIT {
             return refuse(AccessError::Conflict).await;
         }

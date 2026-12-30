@@ -38,6 +38,9 @@ pub async fn run(
         (None, Some(_)) => return Err("device enrollment requires a database".into()),
         _ => None,
     };
+    if let Some(enrollment) = &enrollment {
+        enrollment.load_halt().await?;
+    }
     if args.agent_bind.is_some() && enrollment.is_none() {
         return Err("the agent listener requires a database and --agent-ca-key".into());
     }

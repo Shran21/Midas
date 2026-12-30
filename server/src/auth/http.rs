@@ -155,6 +155,7 @@ impl From<AccessError> for Failure {
                 Self(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable")
             }
             AccessError::Offline => Self(StatusCode::CONFLICT, "device_offline"),
+            AccessError::Halted => Self(StatusCode::LOCKED, "emergency_stop"),
         }
     }
 }
@@ -415,6 +416,18 @@ pub fn router(state: Arc<WebAuth>) -> Router {
         .route(
             "/api/tenants/{id}/devices/{device}/{decision}",
             post(decide_device),
+        )
+        .route(
+            "/api/tenants/{id}/emergency-stop",
+            get(tenant_stops)
+                .post(start_tenant_stop)
+                .delete(lift_tenant_stop),
+        )
+        .route(
+            "/api/platform/emergency-stop",
+            get(platform_stop)
+                .post(start_platform_stop)
+                .delete(lift_platform_stop),
         )
         .route("/api/tenants/{id}/audit/search", post(tenant_audit))
         .route("/api/tenants/{id}/audit/verify", post(verify_tenant_audit))
@@ -1997,6 +2010,91 @@ async fn directory_computers(
             .directory_computers(&state.sessions, &context.token, id)
             .await?,
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopReason {
+    reason: String,
+}
+
+async fn tenant_stops(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<crate::halt::Stops>> {
+    Ok(Json(
+        enrollment(&state)?
+            .tenant_stops(&state.sessions, &context.token, id)
+            .await?,
+    ))
+}
+
+async fn platform_stop(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+) -> Result<Json<crate::halt::Stops>> {
+    Ok(Json(
+        enrollment(&state)?
+            .platform_stop(&state.sessions, &context.token)
+            .await?,
+    ))
+}
+
+async fn start_tenant_stop(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<StopReason>,
+) -> Result<Json<crate::halt::Ended>> {
+    start_stop(state, context, Some(id), body.reason).await
+}
+
+async fn start_platform_stop(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Json(body): Json<StopReason>,
+) -> Result<Json<crate::halt::Ended>> {
+    start_stop(state, context, None, body.reason).await
+}
+
+/// Runs on its own, so that a browser that goes away cannot leave a stop half done.
+async fn start_stop(
+    state: Arc<WebAuth>,
+    context: Context,
+    scope: Option<Uuid>,
+    reason: String,
+) -> Result<Json<crate::halt::Ended>> {
+    let ended = tokio::spawn(async move {
+        enrollment(&state)?
+            .start_stop(&state.sessions, &context.token, scope, &reason)
+            .await
+            .map_err(Failure::from)
+    })
+    .await
+    .map_err(|_| Failure(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable"))??;
+    Ok(Json(ended))
+}
+
+async fn lift_tenant_stop(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .lift_stop(&state.sessions, &context.token, Some(id))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn lift_platform_stop(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .lift_stop(&state.sessions, &context.token, None)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Default, Deserialize)]

@@ -107,6 +107,8 @@ names!(Action {
     DomainJoinGrant => "domain.join_grant",
     DomainJoinEnd => "domain.join_end",
     DomainJoinVerify => "domain.join_verify",
+    EmergencyStop => "emergency.stop",
+    EmergencyLift => "emergency.lift",
 });
 names!(Outcome {
     Success => "success",
@@ -536,16 +538,7 @@ impl Audit {
         token: &SessionToken,
     ) -> Result<(), AccessError> {
         let session = sessions.validate(token, false).await?;
-        let admin: Option<bool> = sqlx::query_scalar(
-            "SELECT platform_admin FROM midas.operators WHERE id = $1 AND enabled",
-        )
-        .bind(session.operator_id)
-        .fetch_optional(&self.pool)
-        .await?;
-        match admin {
-            Some(true) => Ok(()),
-            _ => Err(AccessError::Denied),
-        }
+        crate::administration::platform_admin(&self.pool, &session, false).await
     }
 
     /// The platform's own log, for platform administrators.

@@ -33,6 +33,8 @@ export function errorText(error: unknown, t: Copy) {
       return t.recentSignInRequired;
     case "device_offline":
       return t.blockedOffline;
+    case "emergency_stop":
+      return t.emergencyStopError;
     default:
       return t.errorUnavailable;
   }

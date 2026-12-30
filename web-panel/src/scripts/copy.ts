@@ -88,6 +88,7 @@ const hu = {
     offline: "a gép nem érhető el",
     busy: "a gépen másik szkript fut",
     support: "távsegítés zajlik a gépen",
+    halted: "vészleállítás van érvényben",
     window: "a karbantartási ablakra",
     window_short: "a szkript időkorlátja hosszabb a karbantartási ablaknál",
     no_window: "a szervernek nincs karbantartási ablaka",
@@ -267,6 +268,7 @@ const en: {
     offline: "the device is not reachable",
     busy: "another script runs on the device",
     support: "remote support is in progress on the device",
+    halted: "an emergency stop is in force",
     window: "for the maintenance window",
     window_short:
       "the script's time limit is longer than the maintenance window",

@@ -54,6 +54,24 @@ pub struct RoleView {
     pub denies: Vec<String>,
 }
 
+/// The right over the whole platform, for a change also with a passkey from the last five minutes.
+pub(crate) async fn platform_admin(
+    pool: &PgPool,
+    identity: &SessionInfo,
+    fresh_needed: bool,
+) -> Result<()> {
+    let (admin, fresh): (bool, bool) = sqlx::query_as("SELECT o.platform_admin, s.authentication_method = 'passkey' AND s.authenticated_at >= clock_timestamp() - interval '5 minutes' AND s.authenticated_at <= clock_timestamp() + interval '1 second' FROM midas.browser_sessions s JOIN midas.operators o ON o.id = s.operator_id WHERE s.id = $1 AND o.enabled AND s.credential_version = o.credential_version AND s.expires_at > clock_timestamp() AND s.idle_expires_at > clock_timestamp()")
+        .bind(identity.id).fetch_optional(pool).await?
+        .ok_or(AccessError::Unauthenticated)?;
+    if !admin {
+        return Err(AccessError::Denied);
+    }
+    if fresh_needed && !fresh {
+        return Err(AccessError::FreshPasskeyRequired);
+    }
+    Ok(())
+}
+
 /// Returned once; the recovery codes are never stored in plaintext or shown again.
 #[derive(Debug, Serialize)]
 pub struct CreatedOperator {
@@ -112,15 +130,7 @@ impl Administration {
     /// Platform administrators need a passkey sign-in within five minutes for every change.
     async fn platform(&self, sessions: &Sessions, token: &SessionToken) -> Result<SessionInfo> {
         let identity = sessions.validate(token, false).await?;
-        let (admin, fresh): (bool, bool) = sqlx::query_as("SELECT o.platform_admin, s.authentication_method = 'passkey' AND s.authenticated_at >= clock_timestamp() - interval '5 minutes' AND s.authenticated_at <= clock_timestamp() + interval '1 second' FROM midas.browser_sessions s JOIN midas.operators o ON o.id = s.operator_id WHERE s.id = $1 AND o.enabled AND s.credential_version = o.credential_version AND s.expires_at > clock_timestamp() AND s.idle_expires_at > clock_timestamp()")
-            .bind(identity.id).fetch_optional(&self.pool).await?
-            .ok_or(AccessError::Unauthenticated)?;
-        if !admin {
-            return Err(AccessError::Denied);
-        }
-        if !fresh {
-            return Err(AccessError::FreshPasskeyRequired);
-        }
+        platform_admin(&self.pool, &identity, true).await?;
         Ok(identity)
     }
 

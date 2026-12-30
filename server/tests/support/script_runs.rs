@@ -2715,3 +2715,276 @@ pub async fn domain(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo
         .await
         .unwrap();
 }
+
+/// The emergency stop with work of every kind under way, and the way back.
+pub async fn halt(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo>) {
+    let customer = format!("/api/tenants/{}", ctx.tenant);
+    let device = format!("{customer}/devices/{}", ctx.device);
+    let (stop, platform) = (
+        format!("{customer}/emergency-stop"),
+        "/api/platform/emergency-stop",
+    );
+    let send = async |method: &str, path: &str, body: Option<Value>| {
+        let (status, value, _) = call(ctx.app, method, path, Some(ctx.manager), body, &[]).await;
+        (status, value)
+    };
+    let why = json!({ "reason": "Gyanús belépés az ügyfélnél" });
+    let name: String = sqlx::query_scalar("SELECT name FROM midas.devices WHERE id = $1")
+        .bind(ctx.device)
+        .fetch_one(&mut *admin)
+        .await
+        .unwrap();
+    let directory = std::env::temp_dir().join(format!("midas-halt-{}", uuid::Uuid::new_v4()));
+    let host = midas_agent_core::restart::Host {
+        restarter: Arc::new(Machine::default()),
+        journal: Arc::new(Journal::open(directory).unwrap()),
+        tenant: ctx.tenant,
+        device: ctx.device,
+    };
+    let generation = uuid::Uuid::new_v4();
+    let broker = Arc::new(super::remote_transport::Broker::new(generation));
+    let mut agent = settings(ctx, echo);
+    agent.restarts = Some(host);
+    agent
+        .capabilities
+        .push(midas_protocol::sessions::CAPABILITY.into());
+    agent.remote = Some(
+        midas_agent_core::remote::transport::Backend::new(ctx.tenant, ctx.device, broker.clone())
+            .unwrap(),
+    );
+    agent.sessions = Some(midas_agent_core::sessions::Probe::new(Arc::new(
+        move || {
+            Some(vec![midas_protocol::sessions::OsSession {
+                id: 2,
+                generation: generation.as_bytes().to_vec(),
+                presence: midas_protocol::sessions::Presence::Vacant as i32,
+                station: "Console".into(),
+                console: true,
+                ..Default::default()
+            }])
+        },
+    )));
+    let agent = start_agent(agent);
+    let mut view = Value::Null;
+    for _ in 0..200 {
+        let (status, found) = send("POST", &format!("{device}/remote-sessions"), None).await;
+        if status == StatusCode::OK {
+            view = found;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let before: (String, String, bool, Option<i64>, Option<i64>, bool) = sqlx::query_as("SELECT d.kind, d.platform, d.unattended_enabled, d.unattended_window_start, d.unattended_window_end, t.unattended_enabled FROM midas.devices d JOIN midas.tenants t ON t.id = d.tenant_id WHERE d.id = $1")
+        .bind(ctx.device).fetch_one(&mut *admin).await.unwrap();
+    sqlx::query("UPDATE midas.tenants SET unattended_enabled = true WHERE id = $1")
+        .bind(ctx.tenant)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE midas.devices SET kind = 'server', platform = 'windows', unattended_enabled = true, unattended_window_start = floor(extract(epoch FROM clock_timestamp()))::bigint - 60, unattended_window_end = floor(extract(epoch FROM clock_timestamp()))::bigint + 600 WHERE id = $1")
+        .bind(ctx.device).execute(&mut *admin).await.unwrap();
+    let remote = json!({
+        "mode": "administrative", "uac": true, "reason": "Vészleállítási próba",
+        "session": view["sessions"][0]["selection"],
+    });
+    let (status, session) = send(
+        "POST",
+        &format!("{device}/unattended-requests"),
+        Some(remote.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{session}");
+    assert!(broker.allowed());
+    let session = format!(
+        "{device}/remote-requests/{}",
+        session["id"].as_str().unwrap()
+    );
+    let (_, offered) = send("GET", &format!("{device}/scripts"), None).await;
+    let script = |name: &str| {
+        let offered = offered.as_array().unwrap();
+        offered.iter().find(|s| s["name"] == name).unwrap()["id"].clone()
+    };
+    let runs = format!("{device}/script-runs");
+    let endless =
+        json!({ "script": script("Futás wait"), "version": 1, "parameters": { "Path": "x" } });
+    let restart = json!({
+        "confirm": name, "warning_seconds": 60, "postponements": 0,
+        "outside_window": true, "wait_seconds": 3600,
+    });
+    let job = json!({
+        "script": script("Futás echo"), "version": 1, "parameters": { "Path": "x" },
+        "devices": [ctx.device], "every": "once", "zone": "Europe/Budapest",
+        "window_seconds": 3600,
+    });
+    let mut started = Value::Null;
+    for _ in 0..200 {
+        let (status, run) = send("POST", &runs, Some(endless.clone())).await;
+        if status == StatusCode::ACCEPTED {
+            started = run;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let running = format!("{runs}/{}", started["id"].as_str().unwrap());
+    let until = async |path: &str, wanted: &str| {
+        for _ in 0..400 {
+            let view = send("GET", path, None).await.1;
+            if view["status"] == wanted {
+                return view;
+            }
+            ctx.enrollment.script_tick().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("never became {wanted}: {}", send("GET", path, None).await.1);
+    };
+    until(&running, "running").await;
+    let restarts = format!("{device}/restarts");
+    let jobs = format!("{customer}/script-jobs");
+    assert_eq!(
+        send("POST", &restarts, Some(restart.clone())).await.0,
+        StatusCode::ACCEPTED
+    );
+    let (status, waiting) = send("POST", &jobs, Some(job.clone())).await;
+    assert_eq!(status, StatusCode::CREATED, "{waiting}");
+    ctx.enrollment.script_tick().await.unwrap();
+
+    let (status, _, _) = call(
+        ctx.app,
+        "POST",
+        &stop,
+        Some(ctx.outsider),
+        Some(why.clone()),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        send("POST", platform, Some(why.clone())).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send("POST", &stop, Some(json!({ "reason": " " }))).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    // Stopping has to be quick, so an older sign-in is enough; lifting asks for a fresh one.
+    let age = async |admin: &mut PgConnection, minutes: i32| {
+        sqlx::query("UPDATE midas.browser_sessions SET authenticated_at = clock_timestamp() - make_interval(mins => $1)")
+            .bind(minutes).execute(admin).await.unwrap();
+    };
+    age(admin, 20).await;
+    let (status, ended) = send("POST", &stop, Some(why.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{ended}");
+    assert_eq!(
+        ended,
+        json!({ "remote": 1, "terminals": 0, "scripts": 1, "restarts": 1, "joins": 0 })
+    );
+    assert_eq!(
+        send("POST", &stop, Some(why.clone())).await.0,
+        StatusCode::CONFLICT
+    );
+    broker.stopped().await;
+    assert_eq!(send("GET", &session, None).await.1["state"], "ended");
+    until(&running, "cancelled").await;
+    let latest = send("GET", &restarts, None).await.1[0].clone();
+    assert_eq!(
+        (&latest["status"], &latest["reason"]),
+        (&json!("cancelled"), &json!("halted"))
+    );
+    let (_, stops) = send("GET", &stop, None).await;
+    assert_eq!(stops["tenant"]["reason"], why["reason"]);
+    assert_eq!(stops["platform"], Value::Null);
+    age(admin, 0).await;
+    let unattended = format!("{device}/unattended-requests");
+    for (path, body) in [
+        (&runs, &endless),
+        (&restarts, &restart),
+        (&jobs, &job),
+        (&unattended, &remote),
+    ] {
+        let (status, answer) = send("POST", path, Some(body.clone())).await;
+        assert_eq!(status, StatusCode::LOCKED, "{path}: {answer}");
+        assert_eq!(answer["error"], "emergency_stop");
+    }
+    // The device is back on a new connection, and its scheduled work waits.
+    let ran = echo.ran.lock().unwrap().len();
+    let scheduled = async || {
+        let (_, listed) = send("GET", &runs, None).await;
+        let listed = listed.as_array().unwrap().clone();
+        listed
+            .into_iter()
+            .find(|run| run["job_id"] == waiting["id"])
+            .unwrap()
+    };
+    for _ in 0..40 {
+        ctx.enrollment.script_tick().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let run = scheduled().await;
+    assert_eq!(
+        (&run["status"], &run["reason"]),
+        (&json!("waiting"), &json!("halted"))
+    );
+    assert_eq!(echo.ran.lock().unwrap().len(), ran);
+    // A restart of the server finds the stop in the database.
+    ctx.enrollment.load_halt().await.unwrap();
+
+    age(admin, 20).await;
+    let (status, answer) = send("DELETE", &stop, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(answer["error"], "fresh_passkey_required");
+    age(admin, 0).await;
+    assert_eq!(send("DELETE", &stop, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(send("DELETE", &stop, None).await.0, StatusCode::CONFLICT);
+    let done = format!("{runs}/{}", run["id"].as_str().unwrap());
+    until(&done, "exited").await;
+
+    // The whole platform: only its administrators, and it holds for every customer.
+    let administer = async |admin: &mut PgConnection, on: bool| {
+        sqlx::query("UPDATE midas.operators o SET platform_admin = $2 FROM midas.tenant_memberships m WHERE m.operator_id = o.id AND m.tenant_id = $1")
+            .bind(ctx.tenant).bind(on).execute(admin).await.unwrap();
+    };
+    administer(admin, true).await;
+    assert_eq!(
+        send("POST", platform, Some(why.clone())).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send("POST", &runs, Some(endless.clone())).await.0,
+        StatusCode::LOCKED
+    );
+    for path in [stop.as_str(), platform] {
+        let (_, stops) = send("GET", path, None).await;
+        assert_eq!(stops["tenant"], Value::Null);
+        assert_eq!(stops["platform"]["reason"], why["reason"]);
+    }
+    assert_eq!(
+        send("DELETE", platform, None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    administer(admin, false).await;
+    let recorded: Vec<(String, String)> = sqlx::query_as("SELECT action, details->>'scope' FROM (SELECT * FROM midas.tenant_audit WHERE tenant_id = $1 UNION ALL SELECT * FROM (SELECT tenant_id, sequence, occurred_at, action, outcome, actor_operator_id, actor_session_id, subject_operator_id, device_id, source, details, previous_hash, hash FROM midas.platform_audit) p) a WHERE action LIKE 'emergency.%' ORDER BY occurred_at")
+        .bind(ctx.tenant).fetch_all(&mut *admin).await.unwrap();
+    let kinds: Vec<_> = recorded
+        .iter()
+        .map(|(action, scope)| (action.as_str(), scope.as_str()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("emergency.stop", "tenant"),
+            ("emergency.lift", "tenant"),
+            ("emergency.stop", "platform"),
+            ("emergency.lift", "platform"),
+        ]
+    );
+    agent.cut().await;
+    sqlx::query("UPDATE midas.devices SET kind = $2, platform = $3, unattended_enabled = $4, unattended_window_start = $5, unattended_window_end = $6 WHERE id = $1")
+        .bind(ctx.device).bind(before.0).bind(before.1).bind(before.2).bind(before.3).bind(before.4)
+        .execute(&mut *admin).await.unwrap();
+    sqlx::query("UPDATE midas.tenants SET unattended_enabled = $2 WHERE id = $1")
+        .bind(ctx.tenant)
+        .bind(before.5)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+}

@@ -57,6 +57,7 @@ permissions! {
     PolicyManage => ("policy.manage", true),
     AlertAcknowledge => ("alert.acknowledge", false),
     AuditRead => ("audit.read", false),
+    EmergencyStop => ("emergency.stop", true),
 }
 
 impl Permission {
@@ -238,6 +239,8 @@ pub enum AccessError {
     Escalation,
     /// The operation needs a live agent session, and the device has none.
     Offline,
+    /// An emergency stop covers the customer.
+    Halted,
 }
 impl fmt::Display for AccessError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -250,6 +253,7 @@ impl fmt::Display for AccessError {
             Self::Unavailable => "authorization unavailable",
             Self::Escalation => "permission exceeds the actor's own access",
             Self::Offline => "the device is offline",
+            Self::Halted => "an emergency stop is in force",
         })
     }
 }

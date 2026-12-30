@@ -172,6 +172,7 @@ impl Enrollment {
         self.authorizer
             .authorize_identity(&identity, target, Permission::UpdatesManage)
             .await?;
+        self.halt.check(tenant)?;
         if !(60..=3600).contains(&new.warning_seconds)
             || !(0..=5).contains(&new.postponements)
             || !(300..=604_800).contains(&new.wait_seconds)
@@ -265,6 +266,26 @@ impl Enrollment {
         Ok(())
     }
 
+    /// Withdraws every restart that has not happened yet, also during its notice period.
+    pub(crate) async fn end_restarts(&self, tenant: Uuid, actor: Actor) -> Result<usize> {
+        let mut tx = self.tenant_tx(tenant).await?;
+        let cancelled: Vec<Row> = sqlx::query_as(returning!("UPDATE midas.device_restarts SET status = 'cancelled', reason = 'halted', finished_at = clock_timestamp() WHERE status = 'waiting'"))
+            .fetch_all(&mut *tx).await?;
+        for row in &cancelled {
+            let who = (Action::RestartEnd, Outcome::Success, actor);
+            record(&mut tx, tenant, row, who, "cancelled").await?;
+        }
+        let noticed: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM midas.device_restarts WHERE finished_at IS NULL")
+                .fetch_all(&mut *tx)
+                .await?;
+        tx.commit().await?;
+        let stopped = noticed
+            .into_iter()
+            .filter(|id| self.script_live.cancel(*id));
+        Ok(cancelled.len() + stopped.count())
+    }
+
     /// The restart part of one scheduler round.
     pub(crate) async fn restart_round(self: &Arc<Self>, tenant: Uuid) -> Result<()> {
         let mut tx = self.tenant_tx(tenant).await?;
@@ -302,6 +323,9 @@ impl Enrollment {
         tenant: Uuid,
         row: &Row,
     ) -> Result<std::result::Result<Reserved, &'static str>> {
+        if self.halt.covers(tenant) {
+            return Ok(Err("halted"));
+        }
         let identity = AgentIdentity {
             tenant,
             device: row.device,

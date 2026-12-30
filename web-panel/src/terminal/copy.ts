@@ -7,6 +7,7 @@ const reasons = {
     timed_out: "A terminál bezárult, mert elérte a nyolcórás időkorlátot.",
     connection: "Megszakadt a kapcsolat a géppel; a futó program is leállt.",
     offline: "A gép nem érhető el, vagy ki van kapcsolva rajta a terminál.",
+    halted: "Vészleállítás van érvényben; terminál nem nyitható.",
     busy: "A gépen már nyitva van egy terminál.",
     denied: "Nincs jogod terminált nyitni ezen a gépen.",
     signed_out: "A terminál bezárult, mert megszűnt a bejelentkezésed.",
@@ -26,6 +27,7 @@ const reasons = {
     connection:
       "The connection to the device broke; the running program was ended too.",
     offline: "The device is not reachable, or its terminal is turned off.",
+    halted: "An emergency stop is in force; no terminal can be opened.",
     busy: "A terminal is already open on the device.",
     denied: "You may not open a terminal on this device.",
     signed_out: "The terminal closed because you are no longer signed in.",

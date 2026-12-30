@@ -22,6 +22,7 @@ import { type Tab, useDeviceActions } from "./devices/DeviceMenu";
 import { DevicePage } from "./devices/DevicePage";
 import { DevicesView } from "./devices/DevicesView";
 import { DiscoveryView } from "./devices/DiscoveryView";
+import { StopBanner, StopPanel } from "./halt/EmergencyStop";
 import { Icon, type IconName } from "./Icon";
 import { type Copy, type Language, translations } from "./i18n";
 import { MaintenanceWindows } from "./maintenance/MaintenanceWindows";
@@ -363,12 +364,25 @@ export function Shell({
   let content: ReactNode;
   if (section === "customers" && signedIn.operator.platform_admin) {
     content = (
-      <CustomersView
-        t={t}
-        csrf={signedIn.csrf_token}
-        fail={fail}
-        onTenantCreated={() => setReload((n) => n + 1)}
-      />
+      <div className="access-sections">
+        <StopPanel
+          tenant={null}
+          tenantName=""
+          t={t}
+          language={language}
+          csrf={signedIn.csrf_token}
+          changes={changes}
+          fail={fail}
+          confirmIdentity={confirmIdentity}
+          onChanged={() => setChanges((n) => n + 1)}
+        />
+        <CustomersView
+          t={t}
+          csrf={signedIn.csrf_token}
+          fail={fail}
+          onTenantCreated={() => setReload((n) => n + 1)}
+        />
+      </div>
     );
   } else if (section === "platformAudit" && signedIn.operator.platform_admin) {
     content = (
@@ -457,28 +471,45 @@ export function Shell({
     );
   } else if (section === "overview") {
     content = (
-      <section className="panel permissions-panel">
-        <div className="panel-heading">
-          <div className="panel-title">
-            <Icon name="shield" />
-            <h2>{t.permissionsTitle}</h2>
-            <span className="count-badge">{capabilities.length}</span>
+      <div className="access-sections" key={tenantId}>
+        {tenantId &&
+          context.state === "ready" &&
+          context.value.tenant_wide.includes("emergency.stop") && (
+            <StopPanel
+              tenant={tenantId}
+              tenantName={tenantName ?? ""}
+              t={t}
+              language={language}
+              csrf={signedIn.csrf_token}
+              changes={changes}
+              fail={fail}
+              confirmIdentity={confirmIdentity}
+              onChanged={() => setChanges((n) => n + 1)}
+            />
+          )}
+        <section className="panel permissions-panel">
+          <div className="panel-heading">
+            <div className="panel-title">
+              <Icon name="shield" />
+              <h2>{t.permissionsTitle}</h2>
+              <span className="count-badge">{capabilities.length}</span>
+            </div>
           </div>
-        </div>
-        <p className="panel-description">{t.permissionsHint}</p>
-        {capabilities.length === 0 ? (
-          <p className="muted permissions-empty">{t.noPermissions}</p>
-        ) : (
-          <ul className="permission-list">
-            {capabilities.map((permission) => (
-              <li key={permission}>
-                <Icon name="check" size={15} />
-                {permissionNames[language][permission] ?? permission}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+          <p className="panel-description">{t.permissionsHint}</p>
+          {capabilities.length === 0 ? (
+            <p className="muted permissions-empty">{t.noPermissions}</p>
+          ) : (
+            <ul className="permission-list">
+              {capabilities.map((permission) => (
+                <li key={permission}>
+                  <Icon name="check" size={15} />
+                  {permissionNames[language][permission] ?? permission}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
     );
   } else if (section === "access" && tenantId) {
     content = (
@@ -810,6 +841,17 @@ export function Shell({
               </p>
             </div>
           </div>
+          {tenantId && context.state === "ready" && (
+            <StopBanner
+              key={tenantId}
+              tenant={tenantId}
+              tenantName={tenantName ?? ""}
+              t={t}
+              language={language}
+              changes={changes}
+              fail={fail}
+            />
+          )}
           {content}
         </main>
       </div>

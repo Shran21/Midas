@@ -430,6 +430,7 @@ impl Enrollment {
             device: Some(device),
         };
         let identity = self.joiner(sessions, token, target, true).await?;
+        self.halt.check(tenant)?;
         let connector = self
             .joining_connector(tenant)
             .await?

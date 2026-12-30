@@ -3778,3 +3778,27 @@ h1[tabindex="-1"]:focus {
   padding-left: 20px;
   font-size: 13px;
 }
+
+.stop-banner {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--critical);
+  border-radius: 8px;
+  color: var(--critical);
+  background: var(--critical-soft);
+}
+.stop-banner svg {
+  flex: none;
+  margin-top: 2px;
+}
+.stop-banner p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.stop-panel .inline-form .button {
+  margin-bottom: 21px;
+}

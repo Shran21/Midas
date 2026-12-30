@@ -177,6 +177,7 @@ fn label(error: AccessError) -> &'static str {
         AccessError::FreshPasskeyRequired => "fresh_passkey_required",
         AccessError::Conflict => "busy",
         AccessError::Offline => "offline",
+        AccessError::Halted => "halted",
         AccessError::InvalidInput => "invalid_request",
         AccessError::Unavailable => "unavailable",
         _ => "denied",
@@ -224,7 +225,7 @@ impl Enrollment {
     pub(crate) async fn terminal_allowed(&self, request: &Request) -> Result<()> {
         if request.tools {
             return if self.held(request).await?.any() {
-                Ok(())
+                self.halt.check(request.target().tenant)
             } else {
                 Err(AccessError::Denied)
             };
@@ -236,7 +237,7 @@ impl Enrollment {
                 Permission::TerminalExecute,
             )
             .await?;
-        Ok(())
+        self.halt.check(request.target().tenant)
     }
 
     /// What the operator's rights allow on the device right now.

@@ -726,6 +726,12 @@ impl Enrollment {
             .authorizer
             .prepare_unattended_request(sessions, token, target, request)
             .await?;
+        if let Err(error) = self.halt.check(tenant) {
+            self.authorizer
+                .record_unattended_refusal(&operator, target, request, &error)
+                .await?;
+            return Err(error);
+        }
         let id = Uuid::new_v4();
         let event = |action, outcome, result| {
             let mut event = AuditEvent::new(action, outcome, Actor::session(&operator))

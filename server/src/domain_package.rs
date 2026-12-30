@@ -218,6 +218,7 @@ impl Enrollment {
         self.authorizer
             .authorize_identity(&identity, target, Permission::DomainJoin)
             .await?;
+        self.halt.check(tenant)?;
         let mut tx = self.tenant_tx(tenant).await?;
         // Only the latest check counts, made with the connector as it is set now.
         type Row = (Uuid, String, String, String, bool);
@@ -306,6 +307,24 @@ impl Enrollment {
         tx.commit().await?;
         self.changed(tenant);
         Ok(())
+    }
+
+    /// Withdraws every package no device has taken yet.
+    pub(crate) async fn end_joins(&self, tenant: Uuid, actor: Actor) -> Result<usize> {
+        let mut tx = self.tenant_tx(tenant).await?;
+        let waiting: Vec<Join> = sqlx::query_as(joins!("WHERE status = 'provisioned' FOR UPDATE"))
+            .fetch_all(&mut *tx)
+            .await?;
+        for join in &waiting {
+            let end = End {
+                status: "cancelled",
+                reason: Some("halted"),
+                error: None,
+            };
+            finish(&mut tx, tenant, join, &end, actor).await?;
+        }
+        tx.commit().await?;
+        Ok(waiting.len())
     }
 
     /// The device's latest join.

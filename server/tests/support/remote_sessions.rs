@@ -321,6 +321,7 @@ pub async fn verify(ctx: Context<'_>, admin: &mut PgConnection) {
     super::script_runs::terminal(&ctx, admin, &echo).await;
     super::script_runs::tools(&ctx, admin, &echo).await;
     super::script_runs::domain(&ctx, admin, &echo).await;
+    super::script_runs::halt(&ctx, admin, &echo).await;
     tokio::time::timeout(Duration::from_secs(3), async {
         while active_grant.is_active() {
             tokio::time::sleep(Duration::from_millis(10)).await;

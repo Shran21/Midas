@@ -255,6 +255,7 @@ impl Authorizer {
             AccessError::FreshPasskeyRequired => "fresh_passkey_required",
             AccessError::InvalidInput => "invalid_request",
             AccessError::Offline | AccessError::Conflict => "session_unavailable",
+            AccessError::Halted => "halted",
             _ => "denied",
         };
         let mut event = Event::new(

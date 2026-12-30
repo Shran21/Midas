@@ -178,6 +178,8 @@ export const auditCopy: Record<Language, AuditText> = {
       "domain.join_grant": "Tartományba léptetés engedélye",
       "domain.join_end": "Tartományba léptetés eredménye",
       "domain.join_verify": "Tartományi tagság igazolása",
+      "emergency.stop": "Vészleállítás indítása",
+      "emergency.lift": "Vészleállítás feloldása",
     },
   },
   en: {
@@ -315,6 +317,8 @@ export const auditCopy: Record<Language, AuditText> = {
       "domain.join_grant": "Domain join granted",
       "domain.join_end": "Domain join result",
       "domain.join_verify": "Domain membership confirmed",
+      "emergency.stop": "Emergency stop started",
+      "emergency.lift": "Emergency stop lifted",
     },
   },
 };

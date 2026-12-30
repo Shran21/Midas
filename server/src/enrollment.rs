@@ -239,6 +239,8 @@ pub struct Signal {
     pub policy: u64,
     /// Bumped when an operator asks for fresh health checks and inventory.
     pub checks: u64,
+    /// Bumped to replace the connection and with it everything that was signed for it.
+    pub reconnect: u64,
 }
 
 type Live = Arc<Mutex<HashMap<Uuid, watch::Sender<Signal>>>>;
@@ -250,6 +252,7 @@ pub struct Admission {
     connection_id: Uuid,
     pub(crate) credential_fingerprint: Vec<u8>,
     live: Live,
+    halt: Arc<crate::halt::Halt>,
     lifetime: Arc<()>,
 }
 
@@ -264,6 +267,7 @@ impl Admission {
             credential_fingerprint: self.credential_fingerprint.clone(),
             lifetime: Arc::downgrade(&self.lifetime),
             live: Arc::downgrade(&self.live),
+            halt: self.halt.clone(),
         }
     }
 }
@@ -273,9 +277,19 @@ pub(crate) struct AgentEvidence {
     pub credential_fingerprint: Vec<u8>,
     lifetime: Weak<()>,
     live: Weak<Mutex<HashMap<Uuid, watch::Sender<Signal>>>>,
+    halt: Arc<crate::halt::Halt>,
 }
 
 impl AgentEvidence {
+    /// Every grant passes here right before it is signed.
+    pub fn ready(&self) -> std::result::Result<(), AccessError> {
+        self.halt.check(self.identity.tenant)?;
+        match self.is_live() {
+            true => Ok(()),
+            false => Err(AccessError::Offline),
+        }
+    }
+
     pub fn is_live(&self) -> bool {
         self.lifetime.strong_count() > 0
             && self.live.upgrade().is_some_and(|live| {
@@ -303,6 +317,7 @@ type TokenRow = (Uuid, Uuid, Option<Uuid>, String, String, bool, bool, bool);
 type RequestRow = (Vec<u8>, Uuid, Uuid, Option<Vec<u8>>, bool);
 
 pub struct Enrollment {
+    pub(crate) halt: Arc<crate::halt::Halt>,
     pub(crate) remote_grants: crate::remote_grants::Registry,
     pub(crate) remote_requests: crate::remote_requests::Requests,
     pub(crate) remote_sessions: crate::remote_sessions::Registry,
@@ -330,6 +345,7 @@ impl Enrollment {
             pool: database.pool().clone(),
             authorizer: Authorizer::new(database),
             authority,
+            halt: crate::halt::shared(),
             remote_sessions: Default::default(),
             script_agents: Default::default(),
             script_live: Default::default(),
@@ -774,6 +790,7 @@ impl Enrollment {
             connection_id: Uuid::new_v4(),
             credential_fingerprint: fingerprint(certificate),
             live: self.live.clone(),
+            halt: self.halt.clone(),
             lifetime: Arc::new(()),
         };
         // A revocation between the first lookup and registration is caught here.

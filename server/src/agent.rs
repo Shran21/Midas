@@ -218,6 +218,9 @@ async fn serve(
     let mut refreshed = admission
         .as_ref()
         .map_or(0, |admitted| admitted.signal.borrow().checks);
+    let reconnect = admission
+        .as_ref()
+        .map_or(0, |admitted| admitted.signal.borrow().reconnect);
     seen(&protocol, identity).await;
     if let (Some(identities), Some(identity)) = (&protocol.identities, identity)
         && identities
@@ -296,6 +299,12 @@ async fn serve(
                     drop(scripts.take());
                     let _ = timeout(protocol.handshake_timeout, socket.send(Message::Close(None))).await;
                     break "revoked";
+                }
+                if signal.reconnect != reconnect {
+                    drop(remote_grants.take());
+                    drop(scripts.take());
+                    let _ = timeout(protocol.handshake_timeout, socket.send(Message::Close(None))).await;
+                    break "halted";
                 }
                 if !assign(&mut socket, &protocol, identity, &mut assigned).await
                     || !send_policy(&mut socket, &protocol, identity, &mut policy).await

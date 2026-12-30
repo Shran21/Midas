@@ -254,6 +254,8 @@ const hu = {
   addPasskey: "Passkey hozzáadása",
   addPasskeyHint:
     "Regisztrálj saját passkeyt; a kiemelt műveletekhez erre lesz szükség.",
+  emergencyStopError:
+    "Vészleállítás van érvényben, ezért most semmilyen művelet nem indítható.",
   recentSignInRequired:
     "Passkey hozzáadásához öt percen belüli belépés kell. Lépj be újra.",
   methodDirectory: "Címtár",
@@ -710,6 +712,8 @@ const en: Record<keyof typeof hu, string> = {
     "The setup link is invalid, expired or already used. Ask the server operator for a new one.",
   addPasskey: "Add passkey",
   addPasskeyHint: "Register your own passkey; privileged actions require it.",
+  emergencyStopError:
+    "An emergency stop is in force, so no operation can start now.",
   recentSignInRequired:
     "Adding a passkey needs a sign-in within the last five minutes. Sign in again.",
   methodDirectory: "Directory",

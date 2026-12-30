@@ -633,6 +633,7 @@ impl Enrollment {
         let identity = self
             .policy_operator(sessions, token, tenant, Permission::UpdatesManage, true)
             .await?;
+        self.halt.check(tenant)?;
         if matches!(level, Level::Site) {
             return Err(AccessError::InvalidInput);
         }
@@ -765,6 +766,9 @@ impl Enrollment {
         &self,
         identity: AgentIdentity,
     ) -> Result<std::result::Result<Reserved, &'static str>> {
+        if self.halt.covers(identity.tenant) {
+            return Ok(Err("halted"));
+        }
         let mut tx = self.tenant_tx(identity.tenant).await?;
         let blocked = maintenance::blocked(&mut tx, identity.device, ROOM_SECONDS).await?;
         tx.commit().await?;

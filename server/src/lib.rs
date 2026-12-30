@@ -19,6 +19,7 @@ pub mod discovery;
 pub mod domain_join;
 pub mod domain_package;
 pub mod enrollment;
+pub mod halt;
 pub mod health;
 pub mod install;
 pub mod inventory;
