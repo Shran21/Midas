@@ -61,6 +61,22 @@ A mérőszkript első, négyperces próbája azt mutatta, hogy a tálcaprogram m
 - A gépen közben más munka is futott (fordítás, tesztek), ez a gép teljes terhelését növelte, de az agent saját CPU-idejét csak kis mértékben befolyásolhatta.
 - Élő távsegítést ez a mérés nem tartalmaz; az a távsegítés fázisában mérendő.
 
+### Ismételt mérés – 2026. december 30. (MIDAS-085)
+
+Ugyanaz a mérés ugyanazon a gépen a `a0227ff` változattal, 22:19 és 23:25 között: 1,1 óra, 66 minta, végig hálózati tápon. A nyers eredmény: [`agent-profil-2026-12-30.json`](agent-profil-2026-12-30.json).
+
+| Mérőszám, háttéragent | 2026. november 8. | 2026. december 30. |
+| --- | --- | --- |
+| CPU, egy mag %-ában (medián / 95. percentilis / maximum) | 0,05 / 0,23 / 0,43 | 0,03 / 0,08 / 0,15 |
+| Munkakészlet (medián / maximum) | 27,2 / 28,1 MiB | 40,4 / 41,6 MiB |
+| Privát memória (medián / maximum) | 11,9 / 12,7 MiB | 12,0 / 12,3 MiB |
+| Forgalom óránként, fel / le | 12 / 6,5 KiB | 16,1 / 7,4 KiB |
+
+- A munkakészlet nőtt, a privát memória nem: a különbség megosztható memória, jellemzően a betöltött program és könyvtárak. Futás közben egyik sem nőtt tartósan. A leírók száma 304 és 323 között mozgott, csak az utolsó mintában volt 342.
+- Az óránkénti forgalomban benne van az induláskori teljes leltár, ezért rövidebb mérésnél nagyobbnak látszik.
+- A tálcaprogram privát memóriája 2,1 MiB, a CPU-ja gyakorlatilag nulla, nyitott ablaknál is. WebView2 most sem indult.
+- Az agent minden mintánál online volt, egyetlen kapcsolaton, újracsatlakozás nélkül. A mérés alapbeállítással futott, tehát a külön bekapcsolható funkciók (szkript, terminál, frissítés, távsegítés) nélkül.
+
 ## English
 
 November 8, 2026 · MIDAS-039 · PERF-01, PERF-02, PERF-03, PERF-04 · Measurement record
@@ -119,3 +135,19 @@ The first four-minute trial of the measurement script showed the tray program ke
 - The agent ran in console mode with user rights. The tray therefore refused the pipe of an agent not running as a service and showed "not running"; with the service the tray also reads a status line of about 40 bytes.
 - Other work ran on the machine meanwhile (builds, tests). It raised the machine's total load but could affect the agent's own CPU time only slightly.
 - This measurement contains no live remote support; that is measured in the remote-support phase.
+
+### Repeated measurement – December 30, 2026 (MIDAS-085)
+
+The same measurement on the same machine with version `a0227ff`, between 22:19 and 23:25: 1.1 hours, 66 samples, on mains power throughout. Raw result: [`agent-profil-2026-12-30.json`](agent-profil-2026-12-30.json).
+
+| Metric, background agent | November 8, 2026 | December 30, 2026 |
+| --- | --- | --- |
+| CPU, % of one core (median / 95th percentile / maximum) | 0.05 / 0.23 / 0.43 | 0.03 / 0.08 / 0.15 |
+| Working set (median / maximum) | 27.2 / 28.1 MiB | 40.4 / 41.6 MiB |
+| Private memory (median / maximum) | 11.9 / 12.7 MiB | 12.0 / 12.3 MiB |
+| Traffic per hour, up / down | 12 / 6.5 KiB | 16.1 / 7.4 KiB |
+
+- The working set grew, private memory did not: the difference is shareable memory, typically the loaded program and libraries. Neither kept growing during the run. The number of handles stayed between 304 and 323 and was 342 only in the last sample.
+- The hourly traffic includes the full inventory sent at the start, so it looks larger in a shorter run.
+- The tray program uses 2.1 MiB of private memory and practically no CPU, also with its window open. WebView2 did not start this time either.
+- The agent was online in every sample, on one connection, without reconnecting. It ran with default settings, so without the functions that are turned on separately (scripts, terminal, updates, remote support).

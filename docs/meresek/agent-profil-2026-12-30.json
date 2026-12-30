@@ -1,0 +1,141 @@
+{
+  "hours": 1.098,
+  "sample_seconds": 60,
+  "samples": 66,
+  "agent": {
+    "samples": 66,
+    "cpu_percent_of_core": {
+      "median": 0.03,
+      "p95": 0.08,
+      "max": 0.15
+    },
+    "cpu_seconds_total": 1.5,
+    "working_set_mib": {
+      "median": 40.43,
+      "p95": 40.56,
+      "max": 41.63
+    },
+    "private_mib": {
+      "median": 12.03,
+      "p95": 12.21,
+      "max": 12.34
+    },
+    "handles": {
+      "first": 314,
+      "last": 342,
+      "max": 342
+    },
+    "threads": {
+      "first": 16,
+      "last": 16,
+      "max": 17
+    },
+    "disk_write_mib": 0.02,
+    "disk_read_mib": 0.0
+  },
+  "tray_view_closed": {
+    "samples": 60,
+    "cpu_percent_of_core": {
+      "median": 0.0,
+      "p95": 0.03,
+      "max": 0.03
+    },
+    "cpu_seconds_total": 0.1,
+    "working_set_mib": {
+      "median": 15.85,
+      "p95": 15.86,
+      "max": 15.93
+    },
+    "private_mib": {
+      "median": 2.12,
+      "p95": 2.18,
+      "max": 2.27
+    },
+    "handles": {
+      "first": 198,
+      "last": 196,
+      "max": 198
+    },
+    "threads": {
+      "first": 4,
+      "last": 2,
+      "max": 4
+    },
+    "disk_write_mib": 0.0,
+    "disk_read_mib": 0.0
+  },
+  "tray_view_open": {
+    "samples": 6,
+    "cpu_percent_of_core": {
+      "median": 0.01,
+      "p95": 0.03,
+      "max": 0.03
+    },
+    "cpu_seconds_total": 0.0,
+    "working_set_mib": {
+      "median": 15.86,
+      "p95": 15.87,
+      "max": 15.87
+    },
+    "private_mib": {
+      "median": 2.12,
+      "p95": 2.12,
+      "max": 2.12
+    },
+    "handles": {
+      "first": 196,
+      "last": 196,
+      "max": 196
+    },
+    "threads": {
+      "first": 2,
+      "last": 2,
+      "max": 2
+    },
+    "disk_write_mib": 0.0,
+    "disk_read_mib": 0.0
+  },
+  "webview_samples": 0,
+  "webview": null,
+  "traffic": {
+    "up_bytes": 18151,
+    "down_bytes": 8306,
+    "connections": 1,
+    "up_kib_per_hour": 16.1,
+    "down_kib_per_hour": 7.4
+  },
+  "online_share": 1.0,
+  "mains_share": 1.0,
+  "device": {
+    "online": true,
+    "capabilities": [
+      "metrics",
+      "inventory",
+      "health.services",
+      "health.updates",
+      "health.antivirus",
+      "health.encryption",
+      "health.storage",
+      "host.desktop"
+    ],
+    "metric_rows": 66,
+    "inventory_rows": 78,
+    "health_rows": 5
+  },
+  "views": [
+    {
+      "opened_at_hour": 0.507,
+      "opened": true,
+      "closed": true
+    },
+    {
+      "opened_at_hour": 1.064,
+      "opened": true,
+      "closed": true
+    }
+  ],
+  "machine": {
+    "cpus": 8,
+    "platform": "win32"
+  }
+}
