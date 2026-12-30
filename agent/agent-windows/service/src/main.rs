@@ -119,6 +119,7 @@ mod windows {
             remote_support: false,
             scripts: false,
             terminal: false,
+            tools: false,
             restarts: false,
             updates: false,
             applications: false,

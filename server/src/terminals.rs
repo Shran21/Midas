@@ -12,11 +12,11 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
 use midas_protocol::{
     Body,
     terminal::{Close, Data, Ending, Open, PIECE, Refusal, Resize, Size, Taken, WINDOW},
+    tools::Scope,
 };
 use midas_remote_auth::{
     Connection,
-    script::Language,
-    terminal::{Claims, MAX_LIFETIME_SECONDS, MAX_OPEN_SECONDS, RunAs},
+    terminal::{Claims, MAX_LIFETIME_SECONDS, MAX_OPEN_SECONDS, Program, RunAs},
 };
 use prost::Message as _;
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,7 @@ use crate::{
     database::driver as sqlx,
     enrollment::{AgentIdentity, Enrollment},
     script_runs::{Order, Reserved, asked},
+    tools::{Asked, Operation, Passing},
 };
 
 type Result<T> = std::result::Result<T, AccessError>;
@@ -41,6 +42,12 @@ const CHOOSE: Duration = Duration::from_secs(120);
 const RECHECK: Duration = Duration::from_secs(5);
 const SEND: Duration = Duration::from_secs(30);
 const LISTED: i64 = 20;
+/// The rights behind reading files, changing them, and processes and services.
+const SCOPED: [Permission; 3] = [
+    Permission::FilesRead,
+    Permission::FilesWrite,
+    Permission::SystemManage,
+];
 
 /// What the browser sends besides typed bytes.
 #[derive(Deserialize)]
@@ -77,11 +84,11 @@ enum Notice<'a> {
 
 #[derive(Clone, Serialize)]
 struct Offered {
-    shell: &'static str,
+    shell: String,
     run_as: &'static str,
     identity: String,
     #[serde(skip)]
-    parsed: (Language, RunAs),
+    parsed: (Program, RunAs),
 }
 
 #[derive(Debug, Serialize)]
@@ -115,6 +122,8 @@ pub struct Request {
     pub token: SessionToken,
     pub tenant: Uuid,
     pub device: Uuid,
+    /// The files, processes and services instead of a shell.
+    pub tools: bool,
 }
 
 impl Request {
@@ -122,6 +131,14 @@ impl Request {
         Target {
             tenant: self.tenant,
             device: Some(self.device),
+        }
+    }
+
+    const fn opening(&self) -> Action {
+        if self.tools {
+            Action::ToolsOpen
+        } else {
+            Action::TerminalOpen
         }
     }
 
@@ -152,6 +169,7 @@ struct Opened {
     choice: Offered,
     typed: u64,
     printed: u64,
+    tools: Option<Passing>,
 }
 
 fn label(error: AccessError) -> &'static str {
@@ -179,6 +197,20 @@ async fn notify(socket: &mut WebSocket, notice: &Notice<'_>) -> bool {
     }
 }
 
+/// Passes bytes on to the shell or the tools.
+async fn pass(reserved: &Reserved, terminal: &[u8], data: &[u8]) -> bool {
+    for piece in data.chunks(PIECE) {
+        let input = Data {
+            terminal: terminal.to_vec(),
+            data: piece.to_vec(),
+        };
+        if !tell(reserved, Body::TerminalInput(input)).await {
+            return false;
+        }
+    }
+    true
+}
+
 async fn tell(reserved: &Reserved, body: Body) -> bool {
     reserved
         .orders
@@ -190,6 +222,13 @@ async fn tell(reserved: &Reserved, body: Body) -> bool {
 impl Enrollment {
     /// Whether the operator may see that a terminal can be opened here; opening asks for more.
     pub(crate) async fn terminal_allowed(&self, request: &Request) -> Result<()> {
+        if request.tools {
+            return if self.held(request).await?.any() {
+                Ok(())
+            } else {
+                Err(AccessError::Denied)
+            };
+        }
         self.authorizer
             .authorize_view(
                 &request.identity,
@@ -198,6 +237,39 @@ impl Enrollment {
             )
             .await?;
         Ok(())
+    }
+
+    /// What the operator's rights allow on the device right now.
+    async fn held(&self, request: &Request) -> Result<Scope> {
+        let mut held = [false; 3];
+        for (held, permission) in held.iter_mut().zip(SCOPED) {
+            let decision = self
+                .authorizer
+                .authorize_view(&request.identity, request.target(), permission)
+                .await;
+            *held = match decision {
+                Ok(_) => true,
+                Err(AccessError::Denied) => false,
+                Err(error) => return Err(error),
+            };
+        }
+        let [read, write, system] = held;
+        Ok(Scope {
+            read,
+            write,
+            system,
+        })
+    }
+
+    /// Whether an open session may go on as it was granted.
+    async fn still_allowed(&self, request: &Request, opened: &Opened) -> bool {
+        match &opened.tools {
+            Some(tools) => self
+                .held(request)
+                .await
+                .is_ok_and(|held| held.covers(tools.scope)),
+            None => self.terminal_allowed(request).await.is_ok(),
+        }
     }
 
     /// Carries one terminal from the choice to its end; returns when the browser's socket is done.
@@ -214,7 +286,7 @@ impl Enrollment {
             tenant: request.tenant,
             device: request.device,
         };
-        let end = match self.script_agents.reserve_terminal(agent) {
+        let end = match self.script_agents.reserve_terminal(agent, request.tools) {
             Ok(reserved) => {
                 let end = self
                     .carry(
@@ -237,7 +309,7 @@ impl Enrollment {
             Err(error) => End::new(label(error)),
         };
         self.terminal_live.remove(id);
-        if let Some(opened) = &opened
+        if let Some(opened) = &mut opened
             && let Err(error) = self.record_terminal_end(&request, opened, &end).await
         {
             tracing::error!(terminal = %id, ?error, "terminal end not stored");
@@ -272,7 +344,7 @@ impl Enrollment {
         opened: &mut Option<Opened>,
     ) -> End {
         let name = id.as_bytes().to_vec();
-        let (_, choices, mut messages) = match offered(reserved, id).await {
+        let (_, choices, mut messages) = match offered(reserved, id, request.tools).await {
             Ok(offered) => offered,
             Err(end) => return end,
         };
@@ -286,7 +358,7 @@ impl Enrollment {
             return End::new("closed");
         }
         let until = Instant::now() + CHOOSE;
-        let (choice, size) = loop {
+        let (mut choice, size) = loop {
             let message = tokio::time::timeout_at(until.into(), socket.recv()).await;
             match message {
                 Ok(Some(Ok(Message::Text(text)))) => match serde_json::from_str(&text) {
@@ -313,7 +385,7 @@ impl Enrollment {
         };
         // The first challenge may be old by now, and somebody else may have signed in.
         drop(messages);
-        let (challenge, now_offered, fresh) = match offered(reserved, id).await {
+        let (challenge, now_offered, fresh) = match offered(reserved, id, request.tools).await {
             Ok(offered) => offered,
             Err(end) => return end,
         };
@@ -324,6 +396,22 @@ impl Enrollment {
         {
             return End::new("changed");
         }
+        if request.tools {
+            let Program::Tools(offered) = choice.parsed.0 else {
+                return End::new("invalid_request");
+            };
+            let held = match self.held(request).await {
+                Ok(held) => held,
+                Err(error) => return End::new(label(error)),
+            };
+            let scope = Scope {
+                read: offered.read && held.read,
+                write: offered.write && held.write,
+                system: offered.system && held.system,
+            };
+            choice.parsed.0 = Program::Tools(scope);
+            choice.shell = choice.parsed.0.name();
+        }
         let grant = match self
             .grant_terminal(request, reserved, id, challenge, &choice)
             .await
@@ -331,8 +419,8 @@ impl Enrollment {
             Ok(grant) => grant,
             Err(error) => {
                 let event = request
-                    .event(Action::TerminalOpen, Outcome::Denied, id, label(error))
-                    .detail("shell", choice.shell)
+                    .event(request.opening(), Outcome::Denied, id, label(error))
+                    .detail("shell", choice.shell.as_str())
                     .detail("run_as", choice.run_as);
                 if let Err(error) = self.authorizer.record_decision(&event).await {
                     tracing::error!(?error, "terminal refusal not audited");
@@ -341,11 +429,16 @@ impl Enrollment {
             }
         };
         let mut cancelled = self.terminal_live.add(id);
+        let tools = match choice.parsed.0 {
+            Program::Tools(scope) => Some(Passing::new(scope)),
+            Program::Shell(_) => None,
+        };
         *opened = Some(Opened {
             id,
             choice,
             typed: 0,
             printed: 0,
+            tools,
         });
         let Some(counted) = opened.as_mut() else {
             return End::new("unavailable");
@@ -373,6 +466,7 @@ impl Enrollment {
         if !notify(socket, &Notice::Opened).await {
             return End::new("closed");
         }
+        let mut active = false;
         let mut recheck = tokio::time::interval(RECHECK);
         recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -385,10 +479,11 @@ impl Enrollment {
                 () = asked(&mut cancelled) => return End::new("stopped"),
                 _ = recheck.tick() => {
                     // Typing counts as activity; an open terminal alone does not.
-                    if sessions.validate(&request.token, false).await.is_err() {
+                    let active = std::mem::take(&mut active);
+                    if sessions.validate(&request.token, active).await.is_err() {
                         return End::new("signed_out");
                     }
-                    if self.terminal_allowed(request).await.is_err() {
+                    if !self.still_allowed(request, counted).await {
                         return End::new("denied");
                     }
                     continue;
@@ -398,6 +493,20 @@ impl Enrollment {
                     match message {
                         Some(Body::TerminalOutput(output)) => {
                             counted.printed += output.data.len() as u64;
+                            if counted.tools.is_some() {
+                                match self.answer(socket, request, id, counted, &output.data).await {
+                                    Ok(()) => {}
+                                    Err(end) => return end,
+                                }
+                                let taken = Taken {
+                                    terminal: name.clone(),
+                                    bytes: output.data.len() as u32,
+                                };
+                                if !tell(reserved, Body::TerminalTaken(taken)).await {
+                                    return End::new("connection");
+                                }
+                                continue;
+                            }
                             if !send(socket, Message::Binary(output.data.into())).await {
                                 return End::new("closed");
                             }
@@ -420,21 +529,39 @@ impl Enrollment {
                     continue;
                 }
             };
+            let message = match (message, &mut counted.tools) {
+                (Some(Ok(message @ (Message::Binary(_) | Message::Text(_)))), Some(tools)) => {
+                    active = true;
+                    match tools.asked(&message.into_data()) {
+                        Some(Asked::Pass { bytes, check }) => {
+                            // A right taken away counts at once for whatever is new.
+                            if check && !self.still_allowed(request, counted).await {
+                                return End::new("denied");
+                            }
+                            counted.typed += bytes.len() as u64;
+                            if !pass(reserved, &name, &bytes).await {
+                                return End::new("connection");
+                            }
+                        }
+                        Some(Asked::Refuse(reply)) => {
+                            let text = String::from_utf8_lossy(&reply).into_owned();
+                            if !send(socket, Message::Text(text.into())).await {
+                                return End::new("closed");
+                            }
+                        }
+                        None => return End::new("invalid_request"),
+                    }
+                    continue;
+                }
+                (message, _) => message,
+            };
             let passed = match message {
                 Some(Ok(Message::Binary(data))) => {
                     if sessions.validate(&request.token, true).await.is_err() {
                         return End::new("signed_out");
                     }
                     counted.typed += data.len() as u64;
-                    let mut passed = true;
-                    for piece in data.chunks(PIECE) {
-                        let input = Data {
-                            terminal: name.clone(),
-                            data: piece.to_vec(),
-                        };
-                        passed &= tell(reserved, Body::TerminalInput(input)).await;
-                    }
-                    passed
+                    pass(reserved, &name, &data).await
                 }
                 Some(Ok(Message::Text(text))) => match serde_json::from_str(&text) {
                     Ok(Command::Resize { columns, rows }) if Size::new(columns, rows).is_some() => {
@@ -473,19 +600,28 @@ impl Enrollment {
         challenge: Uuid,
         choice: &Offered,
     ) -> Result<Vec<u8>> {
-        self.authorizer
-            .authorize_identity(
-                &request.identity,
-                request.target(),
-                Permission::TerminalExecute,
-            )
-            .await?;
+        let (program, run_as) = choice.parsed;
+        let needed: Vec<Permission> = match program {
+            Program::Shell(_) => vec![Permission::TerminalExecute],
+            Program::Tools(scope) => SCOPED
+                .into_iter()
+                .zip([scope.read, scope.write, scope.system])
+                .filter_map(|(permission, wanted)| wanted.then_some(permission))
+                .collect(),
+        };
+        if needed.is_empty() {
+            return Err(AccessError::Denied);
+        }
+        for permission in needed {
+            self.authorizer
+                .authorize_identity(&request.identity, request.target(), permission)
+                .await?;
+        }
         let mut tx = self.tenant_tx(request.tenant).await?;
         let now: i64 =
             sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
                 .fetch_one(&mut *tx)
                 .await?;
-        let (shell, run_as) = choice.parsed;
         let claims = Claims {
             id: Uuid::new_v4(),
             challenge,
@@ -496,7 +632,7 @@ impl Enrollment {
                 device: request.device,
                 id: reserved.connection,
             },
-            shell,
+            program,
             run_as,
             identity: choice.identity.clone(),
             open_seconds: MAX_OPEN_SECONDS,
@@ -506,12 +642,12 @@ impl Enrollment {
         let grant = reserved.authority.sign_terminal(&claims)?;
         sqlx::query("INSERT INTO midas.terminals (tenant_id, id, device_id, operator_id, shell, run_as, identity) VALUES ($1, $2, $3, $4, $5, $6, $7)")
             .bind(request.tenant).bind(id).bind(request.device).bind(request.identity.operator_id)
-            .bind(choice.shell).bind(choice.run_as).bind(&choice.identity)
+            .bind(&choice.shell).bind(choice.run_as).bind(&choice.identity)
             .execute(&mut *tx).await?;
         let event = request
-            .event(Action::TerminalOpen, Outcome::Success, id, "issued")
+            .event(request.opening(), Outcome::Success, id, "issued")
             .detail("grant_id", claims.id.to_string())
-            .detail("shell", choice.shell)
+            .detail("shell", choice.shell.as_str())
             .detail("run_as", choice.run_as)
             .detail("identity", choice.identity.as_str());
         audit::append_tenant(&mut tx, &event).await?;
@@ -519,23 +655,98 @@ impl Enrollment {
         Ok(grant.encode_to_vec())
     }
 
+    /// Hands the device's messages to the browser and writes down what they settle.
+    async fn answer(
+        &self,
+        socket: &mut WebSocket,
+        request: &Request,
+        id: Uuid,
+        opened: &mut Opened,
+        bytes: &[u8],
+    ) -> std::result::Result<(), End> {
+        let Some(tools) = &mut opened.tools else {
+            return Ok(());
+        };
+        let messages = tools.answered(bytes).map_err(|_| End::new("failed"))?;
+        for (message, text, operation) in messages {
+            if let Some(operation) = operation
+                && let Err(error) = self.record_operation(request, id, operation).await
+            {
+                // Nothing goes on without its audit entry.
+                tracing::error!(terminal = %id, ?error, "operation not audited");
+                return Err(End::new("unavailable"));
+            }
+            let message = if text {
+                Message::Text(String::from_utf8_lossy(&message).into_owned().into())
+            } else {
+                Message::Binary(message.into())
+            };
+            if !send(socket, message).await {
+                return Err(End::new("closed"));
+            }
+        }
+        Ok(())
+    }
+
+    async fn record_operation(
+        &self,
+        request: &Request,
+        id: Uuid,
+        operation: Operation,
+    ) -> Result<()> {
+        let mut event = Event::new(
+            operation.action,
+            operation.outcome,
+            Actor::session(&request.identity),
+        )
+        .detail("terminal_id", id.to_string());
+        for (name, value) in operation.details {
+            event = event.detail(name, value);
+        }
+        event.tenant = Some(request.tenant);
+        event.device = Some(request.device);
+        let mut tx = self.tenant_tx(request.tenant).await?;
+        audit::append_tenant(&mut tx, &event).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     async fn record_terminal_end(
         &self,
         request: &Request,
-        opened: &Opened,
+        opened: &mut Opened,
         end: &End,
     ) -> Result<()> {
+        let (left, listed) = match &mut opened.tools {
+            Some(tools) => (tools.left(), Some(tools.listed)),
+            None => (Vec::new(), None),
+        };
+        for operation in left {
+            self.record_operation(request, opened.id, operation).await?;
+        }
         let mut tx = self.tenant_tx(request.tenant).await?;
         sqlx::query("UPDATE midas.terminals SET ending = $2, exit_code = $3, typed_bytes = $4, printed_bytes = $5, ended_at = clock_timestamp() WHERE id = $1 AND ending IS NULL")
             .bind(opened.id).bind(end.reason).bind(end.code)
             .bind(opened.typed as i64).bind(opened.printed as i64)
             .execute(&mut *tx).await?;
         let mut event = request
-            .event(Action::TerminalEnd, Outcome::Success, opened.id, end.reason)
-            .detail("shell", opened.choice.shell)
+            .event(
+                if request.tools {
+                    Action::ToolsEnd
+                } else {
+                    Action::TerminalEnd
+                },
+                Outcome::Success,
+                opened.id,
+                end.reason,
+            )
+            .detail("shell", opened.choice.shell.as_str())
             .detail("identity", opened.choice.identity.as_str())
             .detail("typed_bytes", opened.typed as i64)
             .detail("printed_bytes", opened.printed as i64);
+        if let Some(listed) = listed {
+            event = event.detail("folders_listed", listed);
+        }
         if let Some(code) = end.code {
             event = event.detail("exit_code", code);
         }
@@ -575,7 +786,7 @@ impl Enrollment {
             sqlx::query("UPDATE midas.terminals SET ending = 'server', ended_at = clock_timestamp() WHERE id = $1 AND ending IS NULL AND opened_at < clock_timestamp() - interval '1 minute'")
                 .bind(id).execute(&mut *tx).await?;
         }
-        let terminals = sqlx::query_as("SELECT t.id, o.display_name AS operator, t.shell, t.run_as, t.identity, t.ending, t.exit_code, extract(epoch FROM t.opened_at)::bigint AS opened_at, extract(epoch FROM t.ended_at)::bigint AS ended_at FROM midas.terminals t LEFT JOIN midas.operators o ON o.id = t.operator_id WHERE t.device_id = $1 ORDER BY t.opened_at DESC, t.id LIMIT $2")
+        let terminals = sqlx::query_as("SELECT t.id, o.display_name AS operator, t.shell, t.run_as, t.identity, t.ending, t.exit_code, extract(epoch FROM t.opened_at)::bigint AS opened_at, extract(epoch FROM t.ended_at)::bigint AS ended_at FROM midas.terminals t LEFT JOIN midas.operators o ON o.id = t.operator_id WHERE t.device_id = $1 AND t.shell NOT LIKE 'tools.%' ORDER BY t.opened_at DESC, t.id LIMIT $2")
             .bind(device).bind(LISTED).fetch_all(&mut *tx).await?;
         tx.commit().await?;
         Ok(terminals)
@@ -626,10 +837,12 @@ impl Enrollment {
 async fn offered(
     reserved: &Reserved,
     id: Uuid,
+    tools: bool,
 ) -> std::result::Result<(Uuid, Vec<Offered>, mpsc::UnboundedReceiver<Body>), End> {
     let (inbound, mut messages) = mpsc::unbounded_channel();
     let order = Order::Terminal {
         terminal: id,
+        tools,
         inbound,
     };
     if reserved.orders.send(order).await.is_err() {
@@ -649,11 +862,12 @@ async fn offered(
         .into_iter()
         .filter_map(|choice| {
             let parsed = (
-                Language::parse(&choice.shell)?,
+                Program::parse(&choice.shell)
+                    .filter(|program| matches!(program, Program::Tools(_)) == tools)?,
                 RunAs::parse(&choice.run_as)?,
             );
             midas_remote_auth::script::identity_valid(&choice.identity).then_some(Offered {
-                shell: parsed.0.as_str(),
+                shell: parsed.0.name(),
                 run_as: parsed.1.as_str(),
                 identity: choice.identity,
                 parsed,

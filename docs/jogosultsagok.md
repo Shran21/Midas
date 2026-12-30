@@ -87,6 +87,7 @@ A webpanel Hozzáférés nézete a tagokat, szerepeket, szabályokat és telephe
 | `terminal.execute` | Háttérterminál | Igen |
 | `files.read` | Háttér-fájlolvasás | Nem |
 | `files.write` | Háttér-fájlmódosítás | Igen |
+| `system.manage` | [Folyamatok és szolgáltatások](hattereszkozok.md) kezelése | Igen |
 | `script.execute` | Szkriptfuttatás | Igen |
 | `script.manage` | Szkriptek írása és archiválása a könyvtárban | Igen |
 | `package.manage` | [Telepítőcsomagok](csomagok.md) feltöltése és archiválása | Igen |
@@ -199,6 +200,7 @@ The web panel's Access view manages members, roles, rules and sites; the platfor
 | `terminal.execute` | Background terminal | Yes |
 | `files.read` | Background file reads | No |
 | `files.write` | Background file changes | Yes |
+| `system.manage` | Managing [processes and services](hattereszkozok.md#english) | Yes |
 | `script.execute` | Script execution | Yes |
 | `script.manage` | Writing and archiving scripts in the library | Yes |
 | `package.manage` | Uploading and archiving [installer packages](csomagok.md#english) | Yes |

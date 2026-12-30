@@ -13,7 +13,10 @@ use std::{
 
 use midas_agent_core::terminal::{Console, Consoles, Control, Offer};
 use midas_protocol::terminal::{Refusal, Size};
-use midas_remote_auth::{script::Language, terminal::RunAs};
+use midas_remote_auth::{
+    script::Language,
+    terminal::{Program, RunAs},
+};
 use windows_sys::Win32::{
     Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
@@ -111,10 +114,22 @@ fn user(session: u32) -> Option<String> {
 }
 
 /// The first active session with a user.
-fn signed_in() -> Option<(u32, String)> {
+pub(super) fn signed_in() -> Option<(u32, String)> {
     super::restart::active()
         .into_iter()
         .find_map(|session| Some((session, user(session)?)))
+}
+
+/// The ordinary, filtered token of the signed-in user, when it is still the one named.
+pub(super) fn user_token(identity: &str) -> Result<OwnedHandle, Refusal> {
+    let (session, _) = signed_in()
+        .filter(|(_, name)| name == identity)
+        .ok_or(Refusal::Unavailable)?;
+    let mut token = ptr::null_mut();
+    // SAFETY: the output receives one owned token.
+    check(unsafe { WTSQueryUserToken(session, &mut token) })
+        .and_then(|()| owned(token))
+        .map_err(failed)
 }
 
 impl Consoles for Terminals {
@@ -125,7 +140,7 @@ impl Consoles for Terminals {
             .filter(|shell| self.shell(*shell).is_some())
             .flat_map(|shell| {
                 let offer = move |run_as, identity: &String| Offer {
-                    shell,
+                    program: Program::Shell(shell),
                     run_as,
                     identity: identity.clone(),
                 };
@@ -137,20 +152,13 @@ impl Consoles for Terminals {
     }
 
     fn open(&self, offer: &Offer, size: Size) -> Result<Console, Refusal> {
-        let (program, arguments) = self.shell(offer.shell).ok_or(Refusal::Unavailable)?;
+        let Program::Shell(shell) = offer.program else {
+            return Err(Refusal::Unavailable);
+        };
+        let (program, arguments) = self.shell(shell).ok_or(Refusal::Unavailable)?;
         let token = match offer.run_as {
             RunAs::Service => None,
-            RunAs::User => {
-                // Somebody else may have signed in since the list was made.
-                let (session, _) = signed_in()
-                    .filter(|(_, name)| *name == offer.identity)
-                    .ok_or(Refusal::Unavailable)?;
-                let mut token = ptr::null_mut();
-                // SAFETY: the output receives one owned token, the user's ordinary, filtered one.
-                let token = check(unsafe { WTSQueryUserToken(session, &mut token) })
-                    .and_then(|()| owned(token));
-                Some(token.map_err(failed)?)
-            }
+            RunAs::User => Some(user_token(&offer.identity)?),
             RunAs::Root => return Err(Refusal::Unavailable),
         };
         open(
@@ -164,7 +172,7 @@ impl Consoles for Terminals {
     }
 }
 
-fn failed(error: io::Error) -> Refusal {
+pub(super) fn failed(error: io::Error) -> Refusal {
     tracing::warn!(%error, "terminal could not be opened");
     Refusal::Failed
 }
@@ -456,7 +464,7 @@ mod tests {
         let offer = terminals
             .offers()
             .into_iter()
-            .find(|offer| offer.shell == shell && offer.run_as == RunAs::Service)
+            .find(|offer| offer.program == Program::Shell(shell) && offer.run_as == RunAs::Service)
             .unwrap();
         assert!(offer.identity.contains('\\'));
         Trial::new(terminals.open(&offer, SIZE).unwrap())

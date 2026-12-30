@@ -46,6 +46,7 @@ permissions! {
     TerminalExecute => ("terminal.execute", true),
     FilesRead => ("files.read", false),
     FilesWrite => ("files.write", true),
+    SystemManage => ("system.manage", true),
     ScriptExecute => ("script.execute", true),
     ScriptManage => ("script.manage", true),
     PackageManage => ("package.manage", true),

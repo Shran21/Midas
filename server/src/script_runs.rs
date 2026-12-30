@@ -56,6 +56,7 @@ struct Entry {
     slot: Arc<Semaphore>,
     /// A terminal and a script do not wait for each other.
     terminal: Arc<Semaphore>,
+    tools: Arc<Semaphore>,
     offers: Offers,
 }
 
@@ -68,9 +69,15 @@ pub(crate) struct Offers {
     pub restarts: bool,
     pub patches: bool,
     pub terminal: bool,
+    pub tools: bool,
 }
 
 impl Offers {
+    /// Whether the agent takes any background work.
+    pub const fn any(self) -> bool {
+        self.scripts || self.restarts || self.patches || self.terminal || self.tools
+    }
+
     pub fn from(capabilities: &[String]) -> Self {
         let has = |name: &str| capabilities.iter().any(|capability| capability == name);
         let scripts = has(midas_protocol::script::CAPABILITY);
@@ -80,6 +87,7 @@ impl Offers {
             restarts: has(midas_protocol::restart::CAPABILITY),
             patches: has(midas_protocol::patches::CAPABILITY),
             terminal: has(midas_protocol::terminal::CAPABILITY),
+            tools: has(midas_protocol::tools::CAPABILITY),
         }
     }
 }
@@ -105,6 +113,7 @@ pub(crate) enum Order {
     /// Attends to a terminal and asks what can be opened.
     Terminal {
         terminal: Uuid,
+        tools: bool,
         inbound: mpsc::UnboundedSender<Body>,
     },
     /// What became of an earlier run.
@@ -121,7 +130,8 @@ pub(crate) struct Registration {
     authority: Arc<GrantAuthority>,
     orders: mpsc::Receiver<Order>,
     current: Option<Current>,
-    terminal: Option<Watched>,
+    /// The open terminal, and the open tools.
+    watched: [Option<Watched>; 2],
 }
 
 struct Watched {
@@ -159,6 +169,7 @@ impl Registry {
                 orders,
                 slot: Arc::new(Semaphore::new(1)),
                 terminal: Arc::new(Semaphore::new(1)),
+                tools: Arc::new(Semaphore::new(1)),
                 offers,
             },
         );
@@ -168,7 +179,7 @@ impl Registry {
             authority,
             orders: waiting,
             current: None,
-            terminal: None,
+            watched: [None, None],
         })
     }
 
@@ -177,10 +188,14 @@ impl Registry {
         self.reserve_slot(identity, |entry| Some(&entry.slot))
     }
 
-    /// The same connection, for one terminal at a time.
-    pub fn reserve_terminal(&self, identity: AgentIdentity) -> Result<Reserved> {
+    /// The same connection, for one terminal and one session of the tools at a time.
+    pub fn reserve_terminal(&self, identity: AgentIdentity, tools: bool) -> Result<Reserved> {
         self.reserve_slot(identity, |entry| {
-            entry.offers.terminal.then_some(&entry.terminal)
+            if tools {
+                entry.offers.tools.then_some(&entry.tools)
+            } else {
+                entry.offers.terminal.then_some(&entry.terminal)
+            }
         })
     }
 
@@ -258,19 +273,30 @@ impl Registration {
                     run: run.as_bytes().to_vec(),
                 }))
             }
-            Order::Terminal { terminal, inbound } => {
+            Order::Terminal {
+                terminal,
+                tools,
+                inbound,
+            } => {
                 let name = terminal.as_bytes().to_vec();
-                self.terminal = Some(Watched {
+                self.watched[usize::from(tools)] = Some(Watched {
                     terminal: name.clone(),
                     inbound,
                     ahead: 0,
                 });
                 Some(Body::TerminalPrepare(midas_protocol::terminal::Prepare {
                     terminal: name,
+                    tools,
                 }))
             }
             Order::Send(body) => {
-                if let (Body::TerminalTaken(taken), Some(watched)) = (&*body, &mut self.terminal) {
+                if let Body::TerminalTaken(taken) = &*body
+                    && let Some(watched) = self
+                        .watched
+                        .iter_mut()
+                        .flatten()
+                        .find(|watched| watched.terminal == taken.terminal)
+                {
                     watched.ahead = watched.ahead.saturating_sub(taken.bytes as usize);
                 }
                 Some(*body)
@@ -281,9 +307,6 @@ impl Registration {
     /// Passes the agent's message to the terminal it names. An agent that ignores the window
     /// loses its terminal, so it cannot fill the server's memory.
     pub fn receive_terminal(&mut self, message: Body) {
-        let Some(watched) = &mut self.terminal else {
-            return;
-        };
         let (terminal, bytes) = match &message {
             Body::TerminalChallenge(m) => (&m.terminal, 0),
             Body::TerminalOpened(m) => (&m.terminal, 0),
@@ -291,14 +314,17 @@ impl Registration {
             Body::TerminalEnded(m) => (&m.terminal, 0),
             _ => return,
         };
-        if *terminal != watched.terminal {
-            return;
-        }
+        let slot = self.watched.iter_mut().find(|slot| {
+            slot.as_ref()
+                .is_some_and(|watched| watched.terminal == *terminal)
+        });
+        let Some(slot) = slot else { return };
+        let Some(watched) = slot else { return };
         watched.ahead += bytes;
         if watched.ahead > 2 * midas_protocol::terminal::WINDOW
             || watched.inbound.send(message).is_err()
         {
-            self.terminal = None;
+            *slot = None;
         }
     }
 

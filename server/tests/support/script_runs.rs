@@ -329,7 +329,10 @@ fn connect_with(
     terminal: Option<midas_agent_core::terminal::Host>,
 ) -> Connected {
     let mut settings = settings(ctx, echo);
-    settings.terminal = terminal;
+    match terminal {
+        Some(host) if host.tools => settings.tools = Some(host),
+        terminal => settings.terminal = terminal,
+    }
     start_agent(settings)
 }
 
@@ -1788,13 +1791,16 @@ impl midas_agent_core::terminal::Control for Held {
 }
 impl midas_agent_core::terminal::Consoles for Shells {
     fn offers(&self) -> Vec<midas_agent_core::terminal::Offer> {
-        use midas_remote_auth::{script::Language, terminal::RunAs};
+        use midas_remote_auth::{
+            script::Language,
+            terminal::{Program, RunAs},
+        };
         [
             (RunAs::Service, "NT AUTHORITY\\SYSTEM"),
             (RunAs::User, "PROBA\\Kovács"),
         ]
         .map(|(run_as, identity)| midas_agent_core::terminal::Offer {
-            shell: Language::Cmd,
+            program: Program::Shell(Language::Cmd),
             run_as,
             identity: identity.into(),
         })
@@ -1808,7 +1814,7 @@ impl midas_agent_core::terminal::Consoles for Shells {
         self.opened
             .lock()
             .unwrap()
-            .push((offer.shell.as_str().into(), offer.identity.clone()));
+            .push((offer.program.name(), offer.identity.clone()));
         self.ended.store(false, Ordering::Release);
         let (sender, receiver) = std::sync::mpsc::channel();
         let (exit, closed) = <(Arc<AtomicBool>, Arc<AtomicBool>)>::default();
@@ -1893,6 +1899,7 @@ pub async fn terminal(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Ec
     let shells = Arc::new(Shells::default());
     let host = midas_agent_core::terminal::Host {
         consoles: shells.clone(),
+        tools: false,
         tenant: ctx.tenant,
         device: ctx.device,
     };
@@ -2052,4 +2059,224 @@ pub async fn terminal(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Ec
     );
     assert!(events[0].1.contains("Kovács"), "{}", events[0].1);
     serving.abort();
+}
+
+/// The agent's real file work in a folder of this test, beside made-up services.
+struct Workshop;
+struct Services;
+
+impl midas_agent_core::tools::System for Services {
+    fn services(
+        &self,
+    ) -> Result<Vec<midas_protocol::tools::Service>, midas_protocol::tools::Problem> {
+        Ok(vec![midas_protocol::tools::Service {
+            name: "Spooler".into(),
+            label: "Nyomtatásisor-kezelő".into(),
+            state: "running".into(),
+            automatic: true,
+        }])
+    }
+    fn service(
+        &self,
+        name: &str,
+        _: midas_protocol::tools::Action,
+    ) -> Result<(), midas_protocol::tools::Problem> {
+        match name {
+            "Spooler" => Ok(()),
+            _ => Err(midas_protocol::tools::Problem::NotFound),
+        }
+    }
+}
+
+impl midas_agent_core::terminal::Consoles for Workshop {
+    fn offers(&self) -> Vec<midas_agent_core::terminal::Offer> {
+        use midas_remote_auth::terminal::{Program, RunAs};
+        vec![midas_agent_core::terminal::Offer {
+            program: Program::Tools(midas_protocol::tools::Scope::ALL),
+            run_as: RunAs::Service,
+            identity: "NT AUTHORITY\\SYSTEM".into(),
+        }]
+    }
+    fn open(
+        &self,
+        offer: &midas_agent_core::terminal::Offer,
+        _: midas_protocol::terminal::Size,
+    ) -> Result<midas_agent_core::terminal::Console, midas_protocol::terminal::Refusal> {
+        let midas_remote_auth::terminal::Program::Tools(scope) = offer.program else {
+            return Err(midas_protocol::terminal::Refusal::Unavailable);
+        };
+        midas_agent_core::tools::open(scope, Box::new(|| Ok(Box::new(Services))))
+            .map_err(|_| midas_protocol::terminal::Refusal::Failed)
+    }
+}
+
+/// Files and services from the browser's socket to the device and back: only within the
+/// operator's rights, each change audited with its result.
+pub async fn tools(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo>) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+    let folder = std::env::temp_dir().join(format!("midas-server-tools-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&folder).unwrap();
+    let inside = |name: &str| folder.join(name).to_str().unwrap().to_owned();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let router = ctx.app.clone();
+    let serving = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let host = midas_agent_core::terminal::Host {
+        consoles: Arc::new(Workshop),
+        tools: true,
+        tenant: ctx.tenant,
+        device: ctx.device,
+    };
+    let agent = connect_with(ctx, echo, Some(host));
+    macro_rules! next {
+        ($socket:expr) => {
+            loop {
+                match tokio::time::timeout(Duration::from_secs(20), $socket.next()).await {
+                    Ok(Some(Ok(Message::Text(text)))) => {
+                        break serde_json::from_str::<Value>(&text).unwrap();
+                    }
+                    Ok(Some(Ok(Message::Close(_)))) | Ok(None) => break Value::Null,
+                    Ok(Some(Ok(_))) => {}
+                    other => panic!("the tools went silent: {other:?}"),
+                }
+            }
+        };
+    }
+    let text = |value: Value| Message::Text(value.to_string().into());
+    let connect = async |client: &Client| {
+        let path = format!(
+            "ws://{address}/api/tenants/{}/devices/{}/tools",
+            ctx.tenant, ctx.device
+        );
+        let mut request = path.into_client_request().unwrap();
+        let headers = request.headers_mut();
+        headers.insert("origin", ORIGIN.parse().unwrap());
+        headers.insert("cookie", client.cookie().parse().unwrap());
+        tokio_tungstenite::connect_async(request)
+            .await
+            .map(|(socket, _)| socket)
+    };
+    assert!(connect(ctx.outsider).await.is_err());
+    // Opens once the agent has connected; the answer names what was offered.
+    let start = async || {
+        for _ in 0..400 {
+            let mut socket = connect(ctx.manager).await.unwrap();
+            let hello = json!({ "csrf_token": ctx.manager.csrf() });
+            socket.send(text(hello)).await.unwrap();
+            let choices = next!(socket);
+            if choices["type"] == "choices" {
+                assert_eq!(choices["choices"][0]["shell"], "tools.rws");
+                let open = json!({ "type": "open", "shell": "tools.rws", "run_as": "service", "columns": 80, "rows": 25 });
+                socket.send(text(open)).await.unwrap();
+                assert_eq!(next!(socket), json!({ "type": "opened" }));
+                return socket;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the agent did not connect");
+    };
+    let mut socket = start().await;
+    macro_rules! ask {
+        ($socket:expr, $request:tt) => {{
+            $socket.send(text(json!($request))).await.unwrap();
+            next!($socket)
+        }};
+    }
+    let made = ask!(socket, { "type": "make_folder", "id": 1, "path": inside("új") });
+    assert_eq!(made, json!({ "type": "done", "id": 1 }));
+    let ready = ask!(socket, { "type": "upload", "id": 2, "folder": inside("új"), "name": "a.txt", "size": 5, "overwrite": false });
+    assert_eq!(ready, json!({ "type": "ready", "id": 2 }));
+    let mut data = vec![1u8];
+    data.extend_from_slice(&2u32.to_le_bytes());
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.extend_from_slice(b"hello");
+    socket.send(Message::Binary(data.into())).await.unwrap();
+    assert_eq!(next!(socket)["offset"], 5);
+    let stored = ask!(socket, { "type": "upload_end", "id": 2 });
+    assert_eq!(stored["type"], "stored", "{stored}");
+    let listing = ask!(socket, { "type": "list", "id": 3, "path": inside("új") });
+    assert_eq!(listing["entries"][0]["name"], "a.txt", "{listing}");
+    let sending = ask!(socket, { "type": "download", "id": 4, "path": inside("új/a.txt").replace('/', std::path::MAIN_SEPARATOR_STR) });
+    assert_eq!(sending["size"], 5, "{sending}");
+    let part = socket.next().await.unwrap().unwrap();
+    assert!(part.into_data().ends_with(b"hello"));
+    let sent = next!(socket);
+    assert_eq!(sent["sha256"], stored["sha256"]);
+    let services = ask!(socket, { "type": "services", "id": 5 });
+    assert_eq!(services["services"][0]["name"], "Spooler");
+    for (id, name, expected) in [(6, "Spooler", "done"), (7, "Nincs", "failed")] {
+        let answer =
+            ask!(socket, { "type": "service", "id": id, "name": name, "action": "restart" });
+        assert_eq!(answer["type"], expected);
+    }
+
+    // One session at a time; and with only the right to read, nothing changes.
+    let mut second = connect(ctx.manager).await.unwrap();
+    let hello = json!({ "csrf_token": ctx.manager.csrf() });
+    second.send(text(hello)).await.unwrap();
+    assert_eq!(next!(second)["reason"], "busy");
+    let deny = "INSERT INTO midas.permission_overrides (tenant_id, id, operator_id, permission, effect) SELECT $1, gen_random_uuid(), m.operator_id, p, 'deny' FROM midas.tenant_memberships m, unnest(ARRAY['files.write', 'system.manage']) p WHERE m.tenant_id = $1";
+    sqlx::query(deny)
+        .bind(ctx.tenant)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    let cut = ask!(socket, { "type": "make_folder", "id": 8, "path": inside("tilos") });
+    assert_eq!(cut["reason"], "denied", "{cut}");
+    assert!(!folder.join("tilos").exists());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut socket = start().await;
+    let refused = ask!(socket, { "type": "make_folder", "id": 1, "path": inside("tilos") });
+    assert_eq!(refused["problem"], "not_granted", "{refused}");
+    let listing = ask!(socket, { "type": "list", "id": 2, "path": inside("") });
+    assert_eq!(listing["type"], "listing", "{listing}");
+    sqlx::query("DELETE FROM midas.permission_overrides WHERE tenant_id = $1 AND effect = 'deny' AND permission IN ('files.write', 'system.manage')")
+        .bind(ctx.tenant).execute(&mut *admin).await.unwrap();
+    drop(socket);
+
+    let events: Vec<(String, String, String)> = sqlx::query_as("SELECT action, outcome, details::text FROM midas.tenant_audit WHERE tenant_id = $1 AND (action LIKE 'tools.%' OR action LIKE 'files.%' OR action LIKE 'service.%') ORDER BY sequence")
+        .bind(ctx.tenant).fetch_all(&mut *admin).await.unwrap();
+    let events: Vec<(String, String, Value)> = events
+        .into_iter()
+        .map(|(action, outcome, details)| {
+            (action, outcome, serde_json::from_str(&details).unwrap())
+        })
+        .collect();
+    let shown: Vec<(&str, &str, &str)> = events
+        .iter()
+        .map(|(action, outcome, details)| {
+            (
+                action.as_str(),
+                outcome.as_str(),
+                details["result"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown[..8],
+        [
+            ("tools.open", "success", "issued"),
+            ("files.change", "success", "done"),
+            ("files.upload", "success", "done"),
+            ("files.download", "success", "done"),
+            ("service.change", "success", "done"),
+            ("service.change", "failure", "not_found"),
+            ("files.change", "failure", "interrupted"),
+            ("tools.end", "success", "denied"),
+        ]
+    );
+    assert_eq!(events[0].2["shell"], "tools.rws");
+    assert_eq!(events[8].2["shell"], "tools.r");
+    assert_eq!(events[2].2["sha256"], stored["sha256"]);
+    agent.cut().await;
+    serving.abort();
+    let _ = std::fs::remove_dir_all(&folder);
 }

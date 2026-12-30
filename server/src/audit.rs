@@ -93,6 +93,13 @@ names!(Action {
     TerminalOpen => "terminal.open",
     TerminalStop => "terminal.stop",
     TerminalEnd => "terminal.end",
+    ToolsOpen => "tools.open",
+    ToolsEnd => "tools.end",
+    FileDownload => "files.download",
+    FileUpload => "files.upload",
+    FileChange => "files.change",
+    ProcessEnd => "process.end",
+    ServiceChange => "service.change",
 });
 names!(Outcome {
     Success => "success",

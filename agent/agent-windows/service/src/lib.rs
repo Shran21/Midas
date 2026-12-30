@@ -43,6 +43,7 @@ pub async fn run_agent(
             remote,
             scripts: Some(|root| Ok(std::sync::Arc::new(win::scripts::Scripts::new(root)?))),
             terminal: Some(|| Ok(std::sync::Arc::new(win::terminal::Terminals::new()?))),
+            tools: Some(|| Ok(std::sync::Arc::new(win::tools::Tools::new()?))),
             restarter: Some(std::sync::Arc::new(win::restart::Windows)),
             uptime: Some(win::restart::uptime),
             installer: Some(std::sync::Arc::new(win::packages::Packages)),

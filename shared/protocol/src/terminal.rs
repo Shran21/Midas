@@ -34,11 +34,15 @@ impl Size {
 pub struct Prepare {
     #[prost(bytes = "vec", tag = "1")]
     pub terminal: Vec<u8>,
+    /// Asks for the tools of `tools.rs` instead of a shell; one of each can be open.
+    #[prost(bool, tag = "2")]
+    pub tools: bool,
 }
 
 /// A shell and an account it can run as.
 #[derive(Clone, PartialEq, Message)]
 pub struct Choice {
+    /// A shell, or `tools.` with the letters of a scope.
     #[prost(string, tag = "1")]
     pub shell: String,
     /// `service`, `user` or `root`.

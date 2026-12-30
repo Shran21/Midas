@@ -16,6 +16,7 @@ pub mod restart;
 pub mod script;
 pub mod sessions;
 pub mod terminal;
+pub mod tools;
 
 /// Versions this build can speak.
 pub const SUPPORTED: VersionRange = VersionRange { min: 1, max: 1 };
@@ -241,6 +242,9 @@ pub struct Welcome {
     /// Present when the agent offers a terminal.
     #[prost(message, optional, tag = "9")]
     pub terminal: Option<remote::Context>,
+    /// Present when the agent offers files, processes and services.
+    #[prost(message, optional, tag = "10")]
+    pub tools: Option<remote::Context>,
 }
 
 /// Refused handshake; the server closes the connection after sending it.

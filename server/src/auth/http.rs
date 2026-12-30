@@ -412,6 +412,7 @@ pub fn router(state: Arc<WebAuth>) -> Router {
         .route("/api/setup/finish", post(setup_finish))
         .route("/api/session/socket", get(upgrade))
         .route("/api/tenants/{id}/devices/{device}/terminal", get(terminal))
+        .route("/api/tenants/{id}/devices/{device}/tools", get(tools))
         .layer(DefaultBodyLimit::max(65_536))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -2322,9 +2323,29 @@ const MAX_TYPED: usize = 64 * 1024;
 /// One terminal per socket. The first message proves that the page itself opened it.
 async fn terminal(
     State(state): State<Arc<WebAuth>>,
-    Path((tenant, device)): Path<(Uuid, Uuid)>,
+    Path(target): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
+) -> Result<Response> {
+    open_terminal(state, target, headers, ws, false).await
+}
+
+/// The same channel for files, processes and services.
+async fn tools(
+    State(state): State<Arc<WebAuth>>,
+    Path(target): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Result<Response> {
+    open_terminal(state, target, headers, ws, true).await
+}
+
+async fn open_terminal(
+    state: Arc<WebAuth>,
+    (tenant, device): (Uuid, Uuid),
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+    tools: bool,
 ) -> Result<Response> {
     check_origin(&headers, &state.origin, true)?;
     let enrollment = state.enrollment.clone().ok_or(Failure(
@@ -2343,6 +2364,7 @@ async fn terminal(
         token,
         tenant,
         device,
+        tools,
     };
     enrollment.terminal_allowed(&request).await?;
     Ok(ws

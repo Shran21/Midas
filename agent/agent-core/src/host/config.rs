@@ -96,6 +96,10 @@ pub struct Config {
     /// turns it on.
     #[serde(default)]
     pub terminal: bool,
+    /// Lets operators work with files, processes and services of this device. Off unless an
+    /// administrator of this device turns it on.
+    #[serde(default)]
+    pub tools: bool,
 }
 
 impl Config {
@@ -205,6 +209,7 @@ mod tests {
             remote_support: false,
             scripts: false,
             terminal: false,
+            tools: false,
             restarts: false,
             updates: false,
             applications: false,

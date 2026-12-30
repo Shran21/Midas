@@ -22,8 +22,8 @@ use midas_protocol::{
 };
 use midas_remote_auth::{
     Connection, Error, SignedGrant,
-    script::{Language, identity_valid},
-    terminal::{RunAs, verify},
+    script::identity_valid,
+    terminal::{Program, RunAs, verify},
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -37,10 +37,10 @@ const DRAIN: Duration = Duration::from_secs(5);
 /// Without a keystroke the terminal closes; an unwatched one is a risk.
 pub const IDLE: Duration = Duration::from_secs(30 * 60);
 
-/// A shell that can be opened and the account it would run as.
+/// A program that can be opened and the account it would run as.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
-    pub shell: Language,
+    pub program: Program,
     pub run_as: RunAs,
     pub identity: String,
 }
@@ -64,6 +64,7 @@ pub trait Control: Send {
 pub trait Consoles: Send + Sync + 'static {
     /// What can be opened right now.
     fn offers(&self) -> Vec<Offer>;
+    /// Opens the program of one of the offers, possibly with a narrower scope.
     fn open(&self, offer: &Offer, size: Size) -> Result<Console, Refusal>;
 }
 
@@ -71,6 +72,8 @@ pub trait Consoles: Send + Sync + 'static {
 #[derive(Clone)]
 pub struct Host {
     pub consoles: Arc<dyn Consoles>,
+    /// Whether it carries the tools instead of shells.
+    pub tools: bool,
     pub tenant: Uuid,
     pub device: Uuid,
 }
@@ -86,7 +89,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Host {
     /// The engine for a new connection; the server must name this very device.
     pub fn connect(&self, welcome: &Welcome) -> Result<Option<Engine>, Error> {
-        let Some(context) = &welcome.terminal else {
+        let context = if self.tools {
+            &welcome.tools
+        } else {
+            &welcome.terminal
+        };
+        let Some(context) = context else {
             return Ok(None);
         };
         if id(&context.tenant) != Some(self.tenant) || id(&context.device) != Some(self.device) {
@@ -178,6 +186,16 @@ impl Engine {
         }
     }
 
+    /// Whether a message is about the session this engine has announced or open.
+    pub fn knows(&self, asked: &[u8]) -> bool {
+        match &self.state {
+            State::Idle => false,
+            State::Prepared { terminal, .. } | State::Open { terminal, .. } => {
+                id(asked) == Some(*terminal)
+            }
+        }
+    }
+
     /// The next message for the server.
     pub async fn next(&mut self) -> Option<Body> {
         self.waiting.recv().await
@@ -259,7 +277,7 @@ impl Engine {
             answer.choices = offers
                 .iter()
                 .map(|offer| Choice {
-                    shell: offer.shell.as_str().into(),
+                    shell: offer.program.name(),
                     run_as: offer.run_as.as_str().into(),
                     identity: offer.identity.clone(),
                 })
@@ -315,11 +333,16 @@ impl Engine {
             return refuse(Refusal::Expired);
         }
         let Some(offer) = offers.into_iter().find(|offer| {
-            offer.shell == claims.shell
+            offer.program.covers(claims.program)
                 && offer.run_as == claims.run_as
                 && offer.identity == claims.identity
         }) else {
             return refuse(Refusal::Unavailable);
+        };
+        // No more than the grant says, whatever was offered.
+        let offer = Offer {
+            program: claims.program,
+            ..offer
         };
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
@@ -337,7 +360,7 @@ impl Engine {
             input,
             sizes,
         };
-        tracing::info!(%terminal, operator = %claims.operator, shell = offer.shell.as_str(), run_as = offer.run_as.as_str(), "terminal opening");
+        tracing::info!(%terminal, operator = %claims.operator, program = offer.program.name(), run_as = offer.run_as.as_str(), "terminal opening");
         let session = Session {
             terminal,
             consoles: self.consoles.clone(),
@@ -481,7 +504,12 @@ impl Session {
 }
 
 fn write(mut input: Box<dyn Write + Send>, keys: &blocking::Receiver<Vec<u8>>, shared: &Shared) {
-    while let Ok(data) = keys.recv() {
+    loop {
+        let data = match keys.recv_timeout(Duration::from_millis(200)) {
+            Ok(data) => data,
+            Err(blocking::RecvTimeoutError::Timeout) if !shared.stopped() => continue,
+            Err(_) => return,
+        };
         if shared.stopped() || input.write_all(&data).and_then(|()| input.flush()).is_err() {
             return;
         }

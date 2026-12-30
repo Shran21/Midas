@@ -20,8 +20,14 @@ use std::{
 };
 
 use midas_agent_core::terminal::{Console, Consoles, Control, Offer};
-use midas_protocol::terminal::{PIECE, Refusal, Size};
-use midas_remote_auth::{script::Language, terminal::RunAs};
+use midas_protocol::{
+    terminal::{PIECE, Refusal, Size},
+    tools::Scope,
+};
+use midas_remote_auth::{
+    script::Language,
+    terminal::{Program, RunAs},
+};
 use rustix::{
     fs::{Mode, OFlags},
     process::{Pid, Signal, kill_process},
@@ -138,8 +144,12 @@ impl Control for Held {
     }
 }
 
-/// Starts a shell as the account this process runs as.
-fn open(wanted: Language, size: Size) -> io::Result<Console> {
+/// Starts a shell, or the tools, as the account this process runs as.
+fn open(program: Program, size: Size) -> io::Result<Console> {
+    let wanted = match program {
+        Program::Shell(shell) => shell,
+        Program::Tools(scope) => return crate::tools::open(scope),
+    };
     let (program, arguments) =
         shell(wanted).ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
     let terminal = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)?;
@@ -194,13 +204,16 @@ fn open(wanted: Language, size: Size) -> io::Result<Console> {
 
 pub struct Terminals {
     identity: String,
+    /// Whether it offers the tools instead of shells.
+    tools: bool,
     socket: &'static Path,
 }
 
 impl Terminals {
-    pub fn new() -> Self {
+    pub fn new(tools: bool) -> Self {
         Self {
             identity: account().0,
+            tools,
             socket: Path::new(SOCKET),
         }
     }
@@ -209,12 +222,20 @@ impl Terminals {
 impl Consoles for Terminals {
     fn offers(&self) -> Vec<Offer> {
         let helper = std::fs::metadata(self.socket).is_ok_and(|file| file.file_type().is_socket());
-        [Language::Bash, Language::Powershell7]
+        let programs: Vec<Program> = if self.tools {
+            vec![Program::Tools(Scope::ALL)]
+        } else {
+            [Language::Bash, Language::Powershell7]
+                .into_iter()
+                .filter(|language| shell(*language).is_some())
+                .map(Program::Shell)
+                .collect()
+        };
+        programs
             .into_iter()
-            .filter(|language| shell(*language).is_some())
-            .flat_map(|shell| {
+            .flat_map(|program| {
                 let offer = |run_as, identity: &str| Offer {
-                    shell,
+                    program,
                     run_as,
                     identity: identity.into(),
                 };
@@ -229,9 +250,9 @@ impl Consoles for Terminals {
 
     fn open(&self, offer: &Offer, size: Size) -> Result<Console, Refusal> {
         match offer.run_as {
-            RunAs::Service => open(offer.shell, size).map_err(failed),
+            RunAs::Service => open(offer.program, size).map_err(failed),
             RunAs::Root => UnixStream::connect(self.socket)
-                .and_then(|stream| through(stream, offer.shell, size))
+                .and_then(|stream| through(stream, offer.program, size))
                 .map_err(failed),
             RunAs::User => Err(Refusal::Unavailable),
         }
@@ -347,10 +368,10 @@ impl Control for Remote {
     }
 }
 
-/// A root shell through the helper on the other end of `stream`.
-fn through(mut stream: UnixStream, shell: Language, size: Size) -> io::Result<Console> {
+/// A root shell, or root's tools, through the helper on the other end of `stream`.
+fn through(mut stream: UnixStream, program: Program, size: Size) -> io::Result<Console> {
     let mut hello = frame::size(size).to_vec();
-    hello.extend_from_slice(shell.as_str().as_bytes());
+    hello.extend_from_slice(program.name().as_bytes());
     frame::write(&mut stream, frame::HELLO, &hello)?;
     stream.set_read_timeout(Some(START))?;
     if frame::read(&mut stream)?.0 != frame::STARTED {
@@ -377,15 +398,19 @@ fn through(mut stream: UnixStream, shell: Language, size: Size) -> io::Result<Co
 /// The helper: one terminal between its two streams. When it returns, systemd ends whatever the
 /// shell left behind, also what detached itself.
 pub fn help(config: &Path) -> Result<(), String> {
-    if !crate::updates::trusted(config).is_some_and(|config| config.terminal) {
-        return Err("the terminal is off in the agent's configuration".into());
-    }
-    serve(io::stdin(), io::stdout()).map_err(|error| error.to_string())
+    let config =
+        crate::updates::trusted(config).ok_or("the agent's configuration is not root's alone")?;
+    let allowed = |program| match program {
+        Program::Shell(_) => config.terminal,
+        Program::Tools(_) => config.tools,
+    };
+    serve(io::stdin(), io::stdout(), allowed).map_err(|error| error.to_string())
 }
 
 fn serve(
     mut from: impl Read + Send + 'static,
     mut to: impl Write + Send + 'static,
+    allowed: impl Fn(Program) -> bool,
 ) -> io::Result<()> {
     let invalid = || io::Error::from(io::ErrorKind::InvalidData);
     let (kind, hello) = frame::read(&mut from)?;
@@ -396,8 +421,11 @@ fn serve(
     let size = frame::sized(size).ok_or_else(invalid)?;
     let wanted = std::str::from_utf8(name)
         .ok()
-        .and_then(Language::parse)
+        .and_then(Program::parse)
         .ok_or_else(invalid)?;
+    if !allowed(wanted) {
+        return Err(io::Error::other("it is off in the agent's configuration"));
+    }
     let Console {
         mut output,
         mut input,
@@ -467,6 +495,7 @@ mod tests {
         rows: 30,
     };
     const TIME: Duration = Duration::from_secs(30);
+    const BASH: Program = Program::Shell(Language::Bash);
 
     /// Reads until the text shows; what was read so far is returned.
     fn shows(output: &mut dyn Read, expected: &str) -> String {
@@ -539,24 +568,26 @@ mod tests {
 
     #[test]
     fn a_shell_talks_back_resizes_and_ends_with_its_jobs() {
-        talk(open(Language::Bash, SIZE).unwrap());
+        talk(open(BASH, SIZE).unwrap());
     }
 
     #[test]
     fn the_helper_carries_the_same_terminal() {
         let (agent, helper) = UnixStream::pair().unwrap();
-        let serving =
-            std::thread::spawn(move || serve(helper.try_clone().unwrap(), helper).unwrap());
-        talk(through(agent, Language::Bash, SIZE).unwrap());
+        let serving = std::thread::spawn(move || {
+            serve(helper.try_clone().unwrap(), helper, |_| true).unwrap()
+        });
+        talk(through(agent, BASH, SIZE).unwrap());
         serving.join().unwrap();
     }
 
     #[test]
     fn closing_ends_a_busy_shell_behind_the_helper() {
         let (agent, helper) = UnixStream::pair().unwrap();
-        let serving =
-            std::thread::spawn(move || serve(helper.try_clone().unwrap(), helper).unwrap());
-        let mut console = through(agent, Language::Bash, SIZE).unwrap();
+        let serving = std::thread::spawn(move || {
+            serve(helper.try_clone().unwrap(), helper, |_| true).unwrap()
+        });
+        let mut console = through(agent, BASH, SIZE).unwrap();
         console.input.write_all(b"yes\n").unwrap();
         shows(&mut *console.output, "y\r\ny");
         console.control.finish();
@@ -564,11 +595,23 @@ mod tests {
     }
 
     #[test]
+    fn the_helper_opens_only_what_is_turned_on() {
+        for program in [BASH, Program::parse("tools.r").unwrap()] {
+            let mut hello = frame::size(SIZE).to_vec();
+            hello.extend_from_slice(program.name().as_bytes());
+            let mut message = Vec::new();
+            frame::write(&mut message, frame::HELLO, &hello).unwrap();
+            let from = io::Cursor::new(message);
+            assert!(serve(from, io::sink(), |wanted| wanted != program).is_err());
+        }
+    }
+
+    #[test]
     fn the_helper_understands_nothing_else() {
         for hello in [&b""[..], b"\0\x50\0\x19zsh", b"\0\0\0\0bash"] {
             let mut message = Vec::new();
             frame::write(&mut message, frame::HELLO, hello).unwrap();
-            assert!(serve(io::Cursor::new(message), io::sink()).is_err());
+            assert!(serve(io::Cursor::new(message), io::sink(), |_| true).is_err());
         }
     }
 }

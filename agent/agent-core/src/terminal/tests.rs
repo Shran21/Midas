@@ -1,5 +1,5 @@
 use midas_protocol::terminal::{Close, Taken};
-use midas_remote_auth::{SigningKey, terminal::Claims};
+use midas_remote_auth::{SigningKey, script::Language, terminal::Claims};
 use prost::Message;
 
 use super::*;
@@ -61,7 +61,7 @@ impl Control for Held {
 impl Consoles for Echo {
     fn offers(&self) -> Vec<Offer> {
         vec![Offer {
-            shell: Language::Bash,
+            program: Program::Shell(Language::Bash),
             run_as: RunAs::Service,
             identity: "midas".into(),
         }]
@@ -108,6 +108,7 @@ impl Trial {
     fn prepare(&mut self) -> Challenge {
         let message = Body::TerminalPrepare(Prepare {
             terminal: self.name(),
+            tools: false,
         });
         match self.engine.receive(message, Instant::now()) {
             Some(Body::TerminalChallenge(challenge)) => challenge,
@@ -121,7 +122,7 @@ impl Trial {
             terminal: self.terminal,
             operator: Uuid::new_v4(),
             connection: self.connection,
-            shell: Language::Bash,
+            program: Program::Shell(Language::Bash),
             run_as: RunAs::Service,
             identity: "midas".into(),
             open_seconds: 60,

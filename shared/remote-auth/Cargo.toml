@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+midas-protocol = { path = "../protocol", version = "0.1.0" }
 prost.workspace = true
 ring.workspace = true
 uuid.workspace = true

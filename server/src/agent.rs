@@ -139,9 +139,7 @@ async fn serve(
     };
     let offers = crate::script_runs::Offers::from(&hello.capabilities);
     let mut scripts = match (&protocol.identities, &admission) {
-        (Some(identities), Some(admission))
-            if offers.scripts || offers.restarts || offers.patches || offers.terminal =>
-        {
+        (Some(identities), Some(admission)) if offers.any() => {
             match identities.script_agents.register(admission, offers) {
                 Ok(registration) => Some(registration),
                 Err(_) => return,
@@ -169,6 +167,11 @@ async fn serve(
         restarts: scripts
             .as_ref()
             .filter(|_| offers.restarts)
+            .zip(admission.as_ref())
+            .map(|(registration, admission)| registration.context(admission)),
+        tools: scripts
+            .as_ref()
+            .filter(|_| offers.tools)
             .zip(admission.as_ref())
             .map(|(registration, admission)| registration.context(admission)),
         terminal: scripts

@@ -298,6 +298,8 @@ pub struct Probes {
     pub scripts: Option<OpenScripts>,
     /// The platform's consoles; opened only when the configuration turns the terminal on.
     pub terminal: Option<OpenConsoles>,
+    /// The same for files, processes and services.
+    pub tools: Option<OpenConsoles>,
     /// Restarts this platform; offered only when the configuration turns restarts on.
     pub restarter: Option<Arc<dyn crate::restart::Restarter>>,
     pub uptime: Option<fn() -> Option<u64>>,
@@ -421,23 +423,26 @@ pub async fn serve(
             }
         }
     });
-    let terminal = probes.terminal.filter(|_| config.terminal).and_then(|open| {
+    let consoles = |open: Option<OpenConsoles>, tools: bool| {
         let (tenant, device) = crate::enrollment::device_identity(&certificate)?;
-        match open() {
+        match open?() {
             Ok(consoles) => {
-                tracing::info!("the terminal is on");
+                tracing::info!(tools, "the terminal is on");
                 Some(crate::terminal::Host {
                     consoles,
+                    tools,
                     tenant,
                     device,
                 })
             }
             Err(error) => {
-                tracing::error!(%error, "the terminal is disabled: no console could be prepared");
+                tracing::error!(tools, %error, "the terminal is disabled: no console could be prepared");
                 None
             }
         }
-    });
+    };
+    let terminal = consoles(probes.terminal.filter(|_| config.terminal), false);
+    let tools = consoles(probes.tools.filter(|_| config.tools), true);
     let restarts = probes
         .restarter
         .filter(|_| config.restarts)
@@ -497,6 +502,7 @@ pub async fn serve(
         remote,
         scripts,
         terminal,
+        tools,
         restarts,
         patches,
         uptime: probes.uptime,
@@ -539,6 +545,7 @@ mod tests {
             remote: None,
             scripts: None,
             terminal: None,
+            tools: None,
             restarter: None,
             uptime: None,
             updater: None,

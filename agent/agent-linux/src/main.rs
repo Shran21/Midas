@@ -4,6 +4,8 @@ mod inventory;
 mod scripts;
 #[cfg(unix)]
 mod terminal;
+#[cfg(unix)]
+mod tools;
 mod updates;
 
 use std::{path::PathBuf, process::ExitCode, sync::Arc};
@@ -140,9 +142,13 @@ fn main() -> ExitCode {
                     #[cfg(not(unix))]
                     scripts: None,
                     #[cfg(unix)]
-                    terminal: Some(|| Ok(Arc::new(terminal::Terminals::new()))),
+                    terminal: Some(|| Ok(Arc::new(terminal::Terminals::new(false)))),
                     #[cfg(not(unix))]
                     terminal: None,
+                    #[cfg(unix)]
+                    tools: Some(|| Ok(Arc::new(terminal::Terminals::new(true)))),
+                    #[cfg(not(unix))]
+                    tools: None,
                     // The agent's account may not restart the system.
                     restarter: None,
                     uptime: Some(uptime),

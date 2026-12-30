@@ -31,6 +31,8 @@ pub struct Settings {
     pub patches: Option<crate::patches::Host>,
     /// Present only when the configuration turns the terminal on.
     pub terminal: Option<crate::terminal::Host>,
+    /// The same for files, processes and services.
+    pub tools: Option<crate::terminal::Host>,
     /// Seconds since the operating system started, where the platform tells.
     pub uptime: Option<fn() -> Option<u64>>,
     pub host: String,
@@ -65,6 +67,7 @@ impl Settings {
             restarts: None,
             patches: None,
             terminal: None,
+            tools: None,
             uptime: None,
             host,
             port,
@@ -171,6 +174,7 @@ async fn session(
                 midas_protocol::patches::CAPABILITY,
                 midas_protocol::patches::PACKAGES_CAPABILITY,
                 midas_protocol::terminal::CAPABILITY,
+                midas_protocol::tools::CAPABILITY,
             ]
             .contains(&name.as_str())
         })
@@ -194,6 +198,9 @@ async fn session(
     }
     if settings.terminal.is_some() {
         capabilities.push(midas_protocol::terminal::CAPABILITY.into());
+    }
+    if settings.tools.is_some() {
+        capabilities.push(midas_protocol::tools::CAPABILITY.into());
     }
     let hello = Body::Hello(Hello {
         min_version: settings.supported.min,
@@ -263,6 +270,14 @@ async fn session(
         None if welcome.terminal.is_some() => return Outcome::Failed(Reason::Handshake),
         None => None,
     };
+    let mut tools = match &settings.tools {
+        Some(host) => match host.connect(&welcome) {
+            Ok(engine) => engine,
+            Err(_) => return Outcome::Failed(Reason::Handshake),
+        },
+        None if welcome.tools.is_some() => return Outcome::Failed(Reason::Handshake),
+        None => None,
+    };
     let keepalive = Duration::from_secs(
         welcome
             .keepalive_seconds
@@ -328,6 +343,11 @@ async fn session(
                 }
             }
             message = next_terminal(&mut terminal) => {
+                if send(&mut socket, message, keepalive).await.is_err() {
+                    return Outcome::Ended { connected };
+                }
+            }
+            message = next_terminal(&mut tools) => {
                 if send(&mut socket, message, keepalive).await.is_err() {
                     return Outcome::Ended { connected };
                 }
@@ -469,8 +489,8 @@ async fn session(
                     | Body::TerminalResize(_)
                     | Body::TerminalClose(_)),
                 ) => {
-                    if let Some(terminal) = &mut terminal
-                        && let Some(answer) = terminal.receive(message, Instant::now())
+                    if let Some(engine) = addressed(&message, &mut terminal, &mut tools)
+                        && let Some(answer) = engine.receive(message, Instant::now())
                         && send(&mut socket, answer, keepalive).await.is_err()
                     {
                         return Outcome::Ended { connected };
@@ -567,6 +587,28 @@ async fn next_restart(restarts: &mut Option<crate::restart::Engine>) -> Body {
         return message;
     }
     std::future::pending().await
+}
+
+/// Which of the two a terminal message is for.
+fn addressed<'a>(
+    message: &Body,
+    terminal: &'a mut Option<crate::terminal::Engine>,
+    tools: &'a mut Option<crate::terminal::Engine>,
+) -> Option<&'a mut crate::terminal::Engine> {
+    let asked = match message {
+        Body::TerminalPrepare(message) if message.tools => return tools.as_mut(),
+        Body::TerminalPrepare(_) => return terminal.as_mut(),
+        Body::TerminalOpen(message) => &message.terminal,
+        Body::TerminalInput(message) => &message.terminal,
+        Body::TerminalTaken(message) => &message.terminal,
+        Body::TerminalResize(message) => &message.terminal,
+        Body::TerminalClose(message) => &message.terminal,
+        _ => return None,
+    };
+    [terminal, tools]
+        .into_iter()
+        .flatten()
+        .find(|engine| engine.knows(asked))
 }
 
 /// The next message of the open terminal; without one this never resolves.
