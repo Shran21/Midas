@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- One setup.exe: the Visual C++ runtime PostgreSQL and eturnal need, then the server's package. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:bal="http://schemas.microsoft.com/wix/BalExtension"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <Bundle Name="MIDAS Server" Version="$(var.Version)" Manufacturer="MIDAS"
+          UpgradeCode="5E0F4A6D-1B7C-4F2E-8A39-0D6C1E5B7F28">
+    <BootstrapperApplicationRef Id="WixStandardBootstrapperApplication.HyperlinkLicense">
+      <bal:WixStandardBootstrapperApplication LicenseUrl="https://github.com/Shran21/Midas/blob/main/LICENSE"
+                                              SuppressOptionsUI="yes" />
+    </BootstrapperApplicationRef>
+    <util:RegistrySearch Id="RuntimeVersion" Root="HKLM" Win64="yes" Variable="RuntimeVersion"
+                         Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Value="Version" />
+    <Chain>
+      <ExePackage Id="Runtime" SourceFile="$(var.Runtime)" PerMachine="yes" Permanent="yes" Vital="yes"
+                  InstallCommand="/install /quiet /norestart"
+                  DetectCondition="RuntimeVersion AND RuntimeVersion &gt;= v$(var.RuntimeVersion)">
+        <!-- A newer one is already there; a restart is only needed when an old one was in use. -->
+        <ExitCode Value="1638" Behavior="success" />
+        <ExitCode Value="3010" Behavior="scheduleReboot" />
+      </ExePackage>
+      <MsiPackage Id="Server" SourceFile="$(var.Package)" Vital="yes" DisplayInternalUI="no" />
+    </Chain>
+  </Bundle>
+</Wix>

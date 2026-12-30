@@ -198,7 +198,24 @@ impl Settings {
 fn plain(value: &str) -> bool {
     !value
         .chars()
-        .any(|c| c.is_control() || matches!(c, '"' | '\\' | '$' | '`'))
+        .any(|c| c.is_control() || matches!(c, '"' | '$' | '`') || (c == '\\' && !cfg!(windows)))
+}
+
+/// Reads back what `render` wrote, and an administrator's additions in the same form.
+pub fn parse(text: &str) -> Result<Vec<(String, String)>, String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let (name, value) = line.split_once('=').ok_or("a line has no = sign")?;
+            let value = value.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|rest| rest.strip_suffix('"'))
+                .unwrap_or(value);
+            Ok((name.trim().to_owned(), value.to_owned()))
+        })
+        .collect()
 }
 
 /// Lines of a systemd environment file.

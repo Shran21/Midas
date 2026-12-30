@@ -119,6 +119,47 @@ fn the_server_knows_every_setting_written_for_it() {
 }
 
 #[test]
+fn a_service_starts_from_the_same_file_as_the_systemd_unit() {
+    let settings = with(
+        "[relay]\nhost = \"relay.example.com\"\naddress = \"192.0.2.1\"\n[mail]\nhost = \"smtp.example.com\"\nfrom = \"MIDAS <midas@example.com>\"",
+    )
+    .unwrap();
+    let url = "postgres://midas_server:secret@127.0.0.1:5432/midas";
+    let text = settings::render(&Layout::default().environment(&settings, url)).unwrap();
+    let mut lines = settings::parse(&text).unwrap();
+    lines.extend(settings::parse("# more\n\nMIDAS_DATABASE_POOL_SIZE=20\n").unwrap());
+    let (arguments, database) = crate::config::Arguments::from_settings(lines).unwrap();
+    arguments.validate().unwrap();
+    assert_eq!(arguments.bind.to_string(), "0.0.0.0:443");
+    assert_eq!(arguments.turn_urls.len(), 2);
+    assert_eq!(
+        arguments.smtp_from.as_deref(),
+        Some("MIDAS <midas@example.com>")
+    );
+    assert!(arguments.tls_key.unwrap().ends_with("tls.key"));
+    let database = database.unwrap();
+    assert_eq!((database.url.as_str(), database.connections), (url, 20));
+    assert!(database.local_plaintext);
+
+    let acme = Settings::parse("web_host = \"midas.example.com\"\nagent_host = \"agents.example.com\"\n[acme]\ncontact = \"admin@example.com\"\naccept_terms = true").unwrap();
+    let text = settings::render(&Layout::default().environment(&acme, url)).unwrap();
+    let (arguments, _) =
+        crate::config::Arguments::from_settings(settings::parse(&text).unwrap()).unwrap();
+    assert!(arguments.acme_accept_terms && !arguments.acme_production);
+    assert_eq!(arguments.acme_domain.len(), 2);
+
+    let wrong = |text: &str| {
+        crate::config::Arguments::from_settings(settings::parse(text).unwrap())
+            .err()
+            .unwrap()
+    };
+    assert!(wrong("MIDAS_BNID=x").contains("MIDAS_BNID"));
+    let error = wrong("MIDAS_SMTP_PORT=secret");
+    assert!(!error.contains("secret"), "{error}");
+    assert!(settings::parse("no sign").is_err());
+}
+
+#[test]
 fn the_password_verifier_is_the_one_postgres_makes() {
     use base64::Engine;
     // The example exchange of RFC 7677, section 3.

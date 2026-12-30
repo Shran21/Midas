@@ -8,11 +8,13 @@ import concurrent.futures
 import os
 import pathlib
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import time
+
+import trial_certificates
+import trial_versions
 
 SYSTEMS = {
     "debian:12": "apt",
@@ -32,13 +34,6 @@ RUN dnf install -y systemd procps-ng
 CMD ["/sbin/init"]
 """
 NAMES = ["midas.example.test", "agents.example.test", "relay.example.test"]
-EXTRA = {
-    "0.1.1": {"999912310001_trial.sql": "CREATE TABLE midas.installer_trial (id integer);\n"},
-    "0.1.2": {
-        "999912310001_trial.sql": "CREATE TABLE midas.installer_trial (id integer);\n",
-        "999912310002_broken.sql": "CREATE TABLE midas.half_done (id integer);\nSELECT 1 / 0;\n",
-    },
-}
 work = pathlib.Path(tempfile.mkdtemp(prefix="midas-install-"))
 root = pathlib.Path.cwd()
 
@@ -57,21 +52,8 @@ def build_packages():
              "--target", root / "target/portable"]
     subprocess.run([str(part) for part in build], check=True)
     yield "0.1.0", packages
-    for version, migrations in EXTRA.items():
-        source = work / f"source-{version}"
-        source.mkdir()
-        archive = subprocess.run(["git", "archive", "HEAD"], capture_output=True, check=True).stdout
-        subprocess.run(["tar", "-x", "-C", str(source)], input=archive, check=True)
-        shutil.copytree(root / "web-panel/dist", source / "web-panel/dist")
-        manifest = source / "Cargo.toml"
-        text = manifest.read_text(encoding="utf-8")
-        if text.count('\nversion = "0.1.0"\n') != 1:
-            raise SystemExit("the workspace version is not 0.1.0 any more; adapt the trial versions")
-        manifest.write_text(text.replace('\nversion = "0.1.0"\n', f'\nversion = "{version}"\n'),
-                            encoding="utf-8")
-        for name, sql in migrations.items():
-            (source / "server/migrations" / name).write_text(sql, encoding="utf-8")
-        run("cargo", "update", "--workspace", "--offline", cwd=source)
+    for version in trial_versions.LATER:
+        source = trial_versions.make(version, work / f"source-{version}")
         subprocess.run([str(part) for part in build + ["--source", source]], check=True)
         yield version, packages
 
@@ -87,24 +69,6 @@ def make_repositories():
         print(run(sys.executable, root / ".github/scripts/build-repository.py", "--packages", packages,
                   "--output", work / f"repository-{version}", "--key", fingerprint).stdout, flush=True)
     return fingerprint
-
-
-def make_certificates():
-    folder = work / "tls"
-    folder.mkdir()
-    curve = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"]
-    run("openssl", "req", "-x509", *curve, "-keyout", "ca.key", "-out", "ca.pem", "-days", "3",
-        "-subj", "/CN=Trial CA", "-addext", "keyUsage=critical,keyCertSign", cwd=folder)
-    for name, hosts in {"server": NAMES[:2], "other": ["other.example.test"]}.items():
-        run("openssl", "req", *curve, "-keyout", f"{name}.key", "-out", f"{name}.csr",
-            "-subj", f"/CN={hosts[0]}", cwd=folder)
-        (folder / f"{name}.ext").write_text(
-            "subjectAltName=" + ",".join(f"DNS:{host}" for host in hosts)
-            + "\nbasicConstraints=critical,CA:FALSE\n")
-        run("openssl", "x509", "-req", "-in", f"{name}.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
-            "-CAcreateserial", "-days", "3", "-extfile", f"{name}.ext", "-out", f"{name}.pem", cwd=folder)
-    (folder / "ca.key").unlink()
-    return folder
 
 
 class Machine:
@@ -269,7 +233,7 @@ def attempt(image, family, fingerprint, certificates):
 if os.environ.get("GITHUB_ACTIONS") != "true":
     raise SystemExit("this trial installs whole systems and runs only on CI machines")
 key = make_repositories()
-tls = make_certificates()
+tls = trial_certificates.make(work / "tls", NAMES[:2])
 with concurrent.futures.ThreadPoolExecutor(3) as pool:
     failed = [image for image in pool.map(
         lambda system: attempt(*system, key, tls), SYSTEMS.items()) if image]

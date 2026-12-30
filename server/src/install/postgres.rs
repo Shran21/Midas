@@ -4,37 +4,17 @@ use base64::Engine;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 
-use super::run;
-
-const BINARIES: [&str; 2] = ["/usr/lib/postgresql/18/bin", "/usr/pgsql-18/bin"];
-const RED_HAT_SETUP: &str = "/usr/pgsql-18/bin/postgresql-18-setup";
-const RED_HAT_DATA: &str = "/var/lib/pgsql/18/data/PG_VERSION";
+use super::{Layout, start_tool, system};
 
 /// The PostgreSQL 18 cluster on this machine, managed as its own superuser.
-pub struct Cluster {
+pub struct Cluster<'a> {
+    pub layout: &'a Layout,
     pub port: u16,
 }
 
-impl Cluster {
+impl Cluster<'_> {
     pub fn start(&self) -> Result<(), String> {
-        let unit = if Path::new(RED_HAT_SETUP).exists() {
-            if !Path::new(RED_HAT_DATA).exists() {
-                run(
-                    "env",
-                    &[
-                        "PGSETUP_INITDB_OPTIONS=--auth-local=peer --auth-host=scram-sha-256 --encoding=UTF8 --locale=C",
-                        RED_HAT_SETUP,
-                        "initdb",
-                    ],
-                    None,
-                )?;
-            }
-            "postgresql-18.service"
-        } else {
-            "postgresql.service"
-        };
-        binary("psql")?;
-        run("systemctl", &["enable", "--now", unit], None)?;
+        system::start_database(self.layout, self.port)?;
         let mut version = Err(String::new());
         for _ in 0..30 {
             version = self.sql("postgres", "SHOW server_version_num;");
@@ -81,13 +61,9 @@ impl Cluster {
         let partial = std::path::PathBuf::from(partial);
         let _ = std::fs::remove_file(&partial);
         let file = super::files::private(&partial).map_err(failed)?;
-        let tool = binary("pg_dump")?;
-        let port = self.port.to_string();
-        let status = std::process::Command::new("runuser")
-            .args([
-                "-u", "postgres", "--", &tool, "-p", &port, "-Fc", "-d", "midas",
-            ])
-            .current_dir("/")
+        let status = system::database_tool(self.layout, "pg_dump", self.port)?
+            .args(["-Fc", "-d", "midas"])
+            .current_dir(super::ANYWHERE)
             .stdin(std::process::Stdio::null())
             .stdout(file.try_clone().map_err(failed)?)
             .status()
@@ -101,44 +77,11 @@ impl Cluster {
     }
 
     fn sql(&self, database: &str, sql: &str) -> Result<String, String> {
-        let tool = binary("psql")?;
-        let port = self.port.to_string();
-        run(
-            "runuser",
-            &[
-                "-u",
-                "postgres",
-                "--",
-                &tool,
-                "-X",
-                "-q",
-                "-A",
-                "-t",
-                "-v",
-                "ON_ERROR_STOP=1",
-                "-p",
-                &port,
-                "-d",
-                database,
-                "-f",
-                "-",
-            ],
-            Some(sql),
-        )
+        let mut tool = system::database_tool(self.layout, "psql", self.port)?;
+        tool.args(["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1"])
+            .args(["-d", database, "-f", "-"]);
+        start_tool(tool, Some(sql))
     }
-}
-
-fn binary(name: &str) -> Result<String, String> {
-    BINARIES
-        .iter()
-        .map(|directory| format!("{directory}/{name}"))
-        .find(|path| Path::new(path).exists())
-        .ok_or_else(|| {
-            format!(
-                "{name} of PostgreSQL 18 from the PostgreSQL project's own packages is not \
-                 installed; install-server.sh sets up their repository"
-            )
-        })
 }
 
 /// The builtin provider sorts and folds the same way on every system and after every upgrade.

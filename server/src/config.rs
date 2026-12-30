@@ -85,7 +85,56 @@ pub struct Arguments {
     pub package_total_mib: u64,
 }
 
+/// The database settings, which the command line does not take.
+pub struct DatabaseSettings {
+    pub url: zeroize::Zeroizing<String>,
+    pub local_plaintext: bool,
+    pub connections: u32,
+}
+
 impl Arguments {
+    /// Takes the same names the environment has, for a process that cannot be given one.
+    pub fn from_settings(
+        lines: Vec<(String, String)>,
+    ) -> Result<(Self, Option<DatabaseSettings>), String> {
+        use clap::{ArgAction, CommandFactory};
+        let command = Self::command();
+        let mut words = vec![std::ffi::OsString::from("midas-server")];
+        let (mut url, mut local_plaintext, mut connections) = (None, false, 8);
+        for (name, value) in lines {
+            match name.as_str() {
+                "MIDAS_DATABASE_URL" => url = Some(zeroize::Zeroizing::new(value)),
+                "MIDAS_DATABASE_LOCAL_PLAINTEXT" => local_plaintext = value == "1",
+                "MIDAS_DATABASE_POOL_SIZE" => {
+                    connections = value.parse().map_err(|_| "invalid database pool size")?;
+                }
+                _ => {
+                    let argument = command
+                        .get_arguments()
+                        .find(|argument| argument.get_env().is_some_and(|env| *env == *name))
+                        .ok_or_else(|| format!("unknown setting {name}"))?;
+                    let long = argument.get_long().unwrap_or_default();
+                    if matches!(argument.get_action(), ArgAction::SetTrue) {
+                        if value == "true" {
+                            words.push(format!("--{long}").into());
+                        }
+                    } else {
+                        words.push(format!("--{long}={value}").into());
+                    }
+                }
+            }
+        }
+        // The message of a clap error would repeat values.
+        let arguments = <Self as clap::Parser>::try_parse_from(words)
+            .map_err(|error| format!("the settings do not fit together: {:?}", error.kind()))?;
+        let database = url.map(|url| DatabaseSettings {
+            url,
+            local_plaintext,
+            connections,
+        });
+        Ok((arguments, database))
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.tls_cert.is_none() && self.acme_domain.is_empty() {
             if self.auth_origin.is_some() {

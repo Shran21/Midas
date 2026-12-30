@@ -27,7 +27,11 @@ enum Action {
         config: PathBuf,
     },
     /// Back up and update the database, then restart the service; the packages run it too.
-    Upgrade,
+    Upgrade {
+        /// Do nothing on a machine that has not been set up yet.
+        #[arg(long)]
+        if_set_up: bool,
+    },
     /// Replace the server's own certificate.
     Certificate {
         #[arg(long)]
@@ -52,7 +56,8 @@ async fn main() -> ExitCode {
     let result = match Arguments::parse().action.unwrap_or(Action::Link) {
         Action::Link => link(&layout).await,
         Action::Install { config } => install(&layout, config).await,
-        Action::Upgrade => layout.upgrade().await.map_err(Into::into),
+        Action::Upgrade { if_set_up } if if_set_up && !layout.is_set_up() => Ok(()),
+        Action::Upgrade { .. } => layout.upgrade().await.map_err(Into::into),
         Action::Certificate { cert, key, ca } => layout
             .certificate(&cert, &key, ca.as_deref())
             .await

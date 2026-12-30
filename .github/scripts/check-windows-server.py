@@ -1,0 +1,224 @@
+"""Installs and upgrades the whole server on this Windows machine. Only for throwaway CI machines.
+
+    check-windows-server.py build <folder>    the setup of this version and of two later ones
+    check-windows-server.py trial <folder>    installs, upgrades and removes them
+
+The first setup carries the previous PostgreSQL and eturnal, so that all parts are upgraded.
+"""
+
+import json
+import os
+import pathlib
+import re
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+import trial_certificates
+import trial_versions
+
+NAMES = ["midas.example.test", "agents.example.test", "relay.example.test"]
+DATA = pathlib.Path(os.environ["ProgramData"], "MIDAS")
+PROGRAMS = pathlib.Path(os.environ["ProgramFiles"], "MIDAS")
+SETUP = PROGRAMS / "Server/midas-setup.exe"
+work = pathlib.Path(tempfile.mkdtemp(prefix="midas-trial-"))
+folder = pathlib.Path(sys.argv[2]).resolve()
+
+
+def run(*command, check=True, text=None, **options):
+    result = subprocess.run([str(part) for part in command], capture_output=True, input=text,
+                            encoding="utf-8", errors="replace", timeout=900, **options)
+    if check and result.returncode:
+        raise RuntimeError(f"{command[:4]} gave {result.returncode}:\n{result.stdout[-6000:]}\n{result.stderr[-6000:]}")
+    return result
+
+
+def powershell(script):
+    text = run("powershell", "-NoProfile", "-Command", f"{script} | ConvertTo-Json -Compress -Depth 3").stdout
+    found = json.loads(text) if text.strip() else []
+    return found if isinstance(found, list) else [found]
+
+
+def build():
+    target = pathlib.Path("target").resolve()
+    for version, components in [("0.1.0", "previous"), *((later, "current") for later in trial_versions.LATER)]:
+        source = pathlib.Path.cwd() if version == "0.1.0" else trial_versions.make(version, work / version)
+        subprocess.run(["cargo", "build", "--release", "--locked", "-p", "midas-server", "--bins",
+                        "--target-dir", str(target)], cwd=source, check=True)
+        subprocess.run([sys.executable, ".github/scripts/build-windows-setup.py", "--programs", str(target / "release"),
+                        "--source", str(source), "--output", str(folder / f"setup-{version}.exe"),
+                        "--components", components], check=True)
+
+
+def say(text):
+    print(f"{time.monotonic() - started:.0f} s: {text}", flush=True)
+
+
+def setup(version, *options, check=True):
+    log = work / f"setup-{version}{'-remove' if options else ''}.log"
+    result = run(folder / f"setup-{version}.exe", "/quiet", "/norestart", *options, "/log", log, check=False)
+    if check and result.returncode not in (0, 3010):
+        for part in sorted(work.glob(f"{log.stem}*.log")):
+            print(f"--- {part.name}\n{read(part)[-12000:]}", flush=True)
+        raise RuntimeError(f"setup {version} gave {result.returncode}")
+    return result.returncode
+
+
+def read(file):
+    data = file.read_bytes()
+    return data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", errors="replace")
+
+
+def refused(command, reason):
+    result = run(*command, check=False)
+    output = result.stdout + result.stderr
+    if result.returncode == 0 or not re.search(reason, output, re.I):
+        raise RuntimeError(f"{command} was not refused for {reason!r}:\n{output[-4000:]}")
+
+
+def sql(statement):
+    password = (DATA / "server/secrets/postgres.password").read_text()
+    return run(PROGRAMS / "PostgreSQL/bin/psql.exe", "-h", "127.0.0.1", "-U", "postgres", "-d", "midas",
+               "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-f", "-", text=statement,
+               env=dict(os.environ, PGPASSWORD=password)).stdout.strip()
+
+
+def services():
+    listing = powershell("Get-CimInstance Win32_Service | Where-Object { $_.Name -like 'Midas*' -or "
+                         "$_.DisplayName -like 'eturnal*' } | Select-Object Name, DisplayName, State, StartMode, StartName")
+    return {("relay" if entry["DisplayName"].startswith("eturnal") else entry["Name"]): entry for entry in listing}
+
+
+def healthy(version, postgres, relay):
+    assert run(SETUP, "--version").stdout.strip().endswith(version), run(SETUP, "--version").stdout
+    report = run(SETUP, "check").stdout
+    for part in ["database", "web panel", "agents' listener", "relay"]:
+        assert re.search(rf"^ok +{part}\r?$", report, re.M), report
+    context = ssl.create_default_context(cafile=str(work / "tls/ca.pem"))
+    with urllib.request.urlopen(f"https://{NAMES[0]}/", context=context, timeout=20) as page:
+        assert '<div id="root">' in page.read().decode()
+    found = services()
+    assert set(found) == {"MidasServer", "MidasPostgres", "relay"}, found
+    assert found["relay"]["DisplayName"] == f"eturnal_{relay}", found
+    for service in found.values():
+        assert service["State"] == "Running" and service["StartMode"] == "Auto", service
+        # None of them may run with the rights of the system.
+        assert service["StartName"] == rf"NT SERVICE\{service['Name']}", service
+    assert sql("SHOW server_version").startswith(postgres), sql("SHOW server_version")
+
+
+def guarded():
+    """Secrets are for the administrators and at most for the server."""
+    allowed = {"NT AUTHORITY\\SYSTEM", "BUILTIN\\Administrators"}
+    files = [DATA / "server/server.env", *(DATA / "server/secrets").iterdir(), *(DATA / "server/backups").iterdir()]
+    for file in [*files, DATA / "postgres/18", DATA / "postgres/18/postgresql.conf",
+                 pathlib.Path(os.environ["ProgramFiles"], "eturnal/etc/eturnal.yml")]:
+        entries = powershell(f"(Get-Acl '{file}').Access | ForEach-Object {{ $_.IdentityReference.Value }}")
+        others = {name for name in entries if name not in allowed}
+        service = {"postgres": "MidasPostgres", "eturnal": "ErlSrv|eturnal"}.get(
+            "postgres" if DATA / "postgres" in file.parents else "eturnal" if file.name == "eturnal.yml" else "", "MidasServer")
+        assert all(re.search(service, name) and name.startswith("NT SERVICE\\") for name in others), (file, entries)
+        if file.name in ("postgres.password", "database.password", "migrate.password", "server.env") or file.suffix == ".dump":
+            assert file.name == "server.env" or not others, (file, entries)
+
+
+def trial():
+    with open(r"C:\Windows\System32\drivers\etc\hosts", "a", encoding="ascii") as hosts:
+        hosts.write("\n" + "".join(f"127.0.0.1 {name}\n" for name in NAMES))
+    openssl = pathlib.Path(os.environ["ProgramFiles"], "Git/usr/bin/openssl.exe")
+    tls = trial_certificates.make(work / "tls", NAMES[:2], openssl)
+    address = powershell("(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | "
+                         "Select-Object -First 1).IPv4Address.IPAddress")[0]
+    settings = work / "setup.toml"
+
+    def configure(certificate):
+        settings.write_text(
+            f'web_host = "{NAMES[0]}"\nagent_host = "{NAMES[1]}"\n[certificate]\n'
+            f"cert = '{tls / certificate}.pem'\nkey = '{tls / certificate}.key'\nca = '{tls / 'ca.pem'}'\n"
+            f'[relay]\nhost = "{NAMES[2]}"\naddress = "{address}"\n', encoding="utf-8")
+
+    install = [SETUP, "install", "--config", settings]
+    setup("0.1.0")
+    say("setup.exe finished")
+    found = services()
+    assert {name: entry["State"] for name, entry in found.items()} == {"MidasServer": "Stopped", "MidasPostgres": "Stopped"}, found
+    configure("other")
+    refused(install, "does not cover midas.example.test")
+    configure("server")
+    links = [re.search(r"^https://midas\.example\.test/#setup=[0-9a-f]{64}\r?$", run(*install).stdout, re.M).group()
+             for _ in range(2)]
+    assert links[0] != links[1]
+    healthy("0.1.0", "18.6", "1.12.2")
+    guarded()
+    rules = run("netsh", "advfirewall", "firewall", "show", "rule", "name=MIDAS web panel").stdout
+    assert "443" in rules, rules
+    sql("INSERT INTO midas.tenants (id, name) VALUES (gen_random_uuid(), 'Trial')")
+    authority = (DATA / "server/agent-ca.pem").read_bytes()
+    say("installed, configured and checked")
+
+    # The way they come back with the machine: the server pulls its database along.
+    for name in ["MidasServer", "MidasPostgres"]:
+        run("powershell", "-NoProfile", "-Command", f"Stop-Service {name}")
+    run("powershell", "-NoProfile", "-Command", "Start-Service MidasServer")
+    for _ in range(30):
+        if run(SETUP, "check", check=False).returncode == 0:
+            break
+        time.sleep(1)
+    healthy("0.1.0", "18.6", "1.12.2")
+    say("back after a restart of the services")
+
+    setup("0.1.1")
+    healthy("0.1.1", "18.7", "1.12.3")
+    guarded()
+    assert sql("SELECT to_regclass('midas.installer_trial') IS NOT NULL") == "t"
+    assert sql("SELECT name FROM midas.tenants") == "Trial"
+    assert len(list((DATA / "server/backups").glob("midas-*.dump"))) == 1
+    assert (DATA / "server/agent-ca.pem").read_bytes() == authority
+    say("upgraded with PostgreSQL, the relay, a migration and a backup")
+
+    code = setup("0.1.2", check=False)
+    assert code not in (0, 3010), "the broken upgrade was accepted"
+    output = "".join(read(file) for file in work.glob("setup-0.1.2*.log"))
+    assert "division by zero" in output, output[-8000:]
+    for _ in range(60):
+        if run(SETUP, "check", check=False).returncode == 0:
+            break
+        time.sleep(1)
+    healthy("0.1.1", "18.7", "1.12.3")
+    assert sql("SELECT to_regclass('midas.half_done') IS NULL") == "t"
+    assert sql("SELECT name FROM midas.tenants") == "Trial"
+    say("a failed upgrade brought the previous version back by itself")
+
+    setup("0.1.1", "/uninstall")
+    assert not {"MidasServer", "MidasPostgres"} & set(services()), services()
+    assert not SETUP.exists() and (DATA / "server/setup.toml").exists() and (DATA / "postgres/18/PG_VERSION").exists()
+    say("removed; the data stayed")
+
+
+def diagnose():
+    print(json.dumps(services(), indent=1), flush=True)
+    for file in [*(DATA / "server/data/logs").glob("*.log"), *(DATA / "postgres/18/log").glob("*"),
+                 *pathlib.Path(os.environ["ProgramFiles"], "eturnal/log").glob("*"), *work.glob("*.log")]:
+        if file.is_file():
+            print(f"--- {file}\n{read(file)[-5000:]}", flush=True)
+    for name in ["System", "Application"]:
+        events = run("powershell", "-NoProfile", "-Command",
+                     f"Get-WinEvent -LogName {name} -MaxEvents 60 | Where-Object {{ $_.LevelDisplayName -ne 'Information' }} | "
+                     "Select-Object -First 20 | Format-List TimeCreated, ProviderName, Message", check=False).stdout
+        print(f"--- {name} events\n{events[-6000:]}", flush=True)
+
+
+started = time.monotonic()
+if os.environ.get("GITHUB_ACTIONS") != "true":
+    raise SystemExit("this trial installs a whole server and runs only on CI machines")
+if sys.argv[1] == "build":
+    build()
+else:
+    try:
+        trial()
+    except Exception:
+        diagnose()
+        raise

@@ -21,6 +21,9 @@ pub mod postgres;
 pub mod probe;
 pub mod relay;
 pub mod settings;
+#[cfg_attr(windows, path = "system_windows.rs")]
+#[cfg_attr(not(windows), path = "system_linux.rs")]
+mod system;
 #[cfg(test)]
 mod tests;
 
@@ -29,12 +32,22 @@ use settings::Settings;
 
 type Result<T> = std::result::Result<T, String>;
 
-const UNIT: &str = "midas-server.service";
-const ROOT: &str = "root:root";
-const SHARED: &str = "root:midas";
-const SERVICE: &str = "midas:midas";
-const RELAY_CONFIG: &str = "/etc/eturnal.yml";
 const KEPT_BACKUPS: usize = 3;
+/// The accounts that start a tool here may not be allowed into the administrator's own folder.
+const ANYWHERE: &str = if cfg!(windows) { "." } else { "/" };
+
+/// Who may read a file or use a folder besides the administrators.
+#[derive(Clone, Copy, Debug)]
+pub enum Access {
+    Administrators,
+    /// The server may enter the folder; its files say for themselves who may read them.
+    Shared,
+    /// Belongs to the server.
+    Service,
+    /// Not secret.
+    Everyone,
+    Relay,
+}
 
 /// Where the packages put things and this tool keeps them.
 pub struct Layout {
@@ -46,12 +59,7 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self {
-            config: "/etc/midas".into(),
-            state: "/var/lib/midas".into(),
-            backup: "/var/backups/midas".into(),
-            web: "/usr/share/midas/web".into(),
-        }
+        system::layout()
     }
 }
 
@@ -62,6 +70,10 @@ impl Layout {
 
     fn settings(&self) -> PathBuf {
         self.config.join("setup.toml")
+    }
+
+    pub fn is_set_up(&self) -> bool {
+        self.settings().exists()
     }
 
     fn read_settings(&self) -> Result<Settings> {
@@ -158,20 +170,26 @@ impl Layout {
         lines
     }
 
+    fn cluster(&self, settings: &Settings) -> Cluster<'_> {
+        Cluster {
+            layout: self,
+            port: settings.database.port,
+        }
+    }
+
     fn write_environment(&self, settings: &Settings) -> Result<()> {
         let url = self.url("server", "database.password", settings.database.port)?;
         let text = Zeroizing::new(settings::render(&self.environment(settings, &url))?);
         files::write(
             &self.config.join("server.env"),
             text.as_bytes(),
-            0o600,
-            ROOT,
+            Access::Administrators,
         )
     }
 
     /// First setup, or the same machine again after a change of its settings or a failure.
     pub async fn install(&self, config: &Path) -> Result<()> {
-        supported()?;
+        system::supported()?;
         let text = std::fs::read_to_string(config)
             .map_err(|error| format!("{} cannot be read: {error}", config.display()))?;
         let settings = Settings::parse(&text)?;
@@ -183,12 +201,13 @@ impl Layout {
                 before.web_host
             ));
         }
-        files::directory(&self.config, 0o750, SHARED)?;
-        files::directory(&self.config.join("secrets"), 0o750, SHARED)?;
-        files::directory(&self.state, 0o700, SERVICE)?;
-        files::directory(&self.state.join("packages"), 0o700, SERVICE)?;
-        files::directory(&self.state.join("acme"), 0o700, SERVICE)?;
-        files::directory(&self.backup, 0o700, ROOT)?;
+        files::directory(&self.config, Access::Shared)?;
+        files::directory(&self.config.join("secrets"), Access::Shared)?;
+        files::directory(&self.state, Access::Service)?;
+        files::directory(&self.state.join("packages"), Access::Service)?;
+        files::directory(&self.state.join("acme"), Access::Service)?;
+        files::directory(&self.state.join("logs"), Access::Service)?;
+        files::directory(&self.backup, Access::Administrators)?;
 
         if let Some(own) = &settings.certificate {
             step("Checking the certificate");
@@ -197,9 +216,7 @@ impl Layout {
         step("Creating the keys");
         self.create_secrets(&settings)?;
         step("Preparing the database");
-        let cluster = Cluster {
-            port: settings.database.port,
-        };
+        let cluster = self.cluster(&settings);
         cluster.start()?;
         let verifier = |name: &str| -> Result<String> {
             let password = Zeroizing::new(
@@ -211,35 +228,27 @@ impl Layout {
             &verifier("migrate.password")?,
             &verifier("database.password")?,
         )?;
-        files::write(&self.settings(), text.as_bytes(), 0o600, ROOT)?;
-        if let Some(relay) = &settings.relay {
+        files::write(&self.settings(), text.as_bytes(), Access::Administrators)?;
+        if let Some(relay) = &settings.relay
+            && !system::BRINGS_THE_RELAY
+        {
             step("Configuring the relay");
             self.configure_relay(relay)?;
         }
+        system::open_ports(&settings)?;
         self.upgrade().await
     }
 
     /// Brings the database to this version and starts the service; also what the packages run.
     pub async fn upgrade(&self) -> Result<()> {
-        supported()?;
+        system::supported()?;
         let settings = self.read_settings()?;
         let url = self.url("migrate", "migrate.password", settings.database.port)?;
-        run("systemctl", &["stop", UNIT], None)?;
-        // An upgrade of the whole system may be restarting the database right now.
-        let mut status = database::migration_status(&url, true).await;
-        for _ in 0..30 {
-            if status.is_ok() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            status = database::migration_status(&url, true).await;
-        }
-        let status = status.map_err(|error| {
-            format!(
-                "the database cannot be reached: {error}\n\
-                 The service stays stopped; start the database, then run midas-setup upgrade."
-            )
-        })?;
+        system::stop(system::SERVER)?;
+        self.cluster(&settings).start()?;
+        let status = database::migration_status(&url, true)
+            .await
+            .map_err(|error| format!("the database cannot be reached: {error}"))?;
         if status.newer {
             return Err(
                 "the database belongs to a newer version of MIDAS; install that version again, \
@@ -261,10 +270,16 @@ impl Layout {
                 )
             })?;
         }
+        if let Some(relay) = &settings.relay
+            && system::BRINGS_THE_RELAY
+        {
+            step("Updating the relay");
+            self.configure_relay(relay)?;
+        }
         self.write_environment(&settings)?;
         step("Starting the server");
-        run("systemctl", &["enable", UNIT], None)?;
-        run("systemctl", &["restart", UNIT], None)?;
+        system::enable(system::SERVER)?;
+        system::restart(system::SERVER)?;
         self.wait(&settings).await
     }
 
@@ -279,7 +294,7 @@ impl Layout {
                 Err(error) => last = error,
             }
         }
-        if settings.acme.is_some() && run("systemctl", &["is-active", UNIT], None).is_ok() {
+        if settings.acme.is_some() && system::is_active(system::SERVER) {
             println!(
                 "The server runs, but it has no trusted certificate yet: {last}\n\
                  Check that {} lead to this machine on port 443. Certificates of the test issuer \
@@ -289,7 +304,8 @@ impl Layout {
             return Ok(());
         }
         Err(format!(
-            "the server did not start: {last}\nSee journalctl -u {UNIT}"
+            "the server did not start: {last}\nIts log: {}",
+            system::LOG
         ))
     }
 
@@ -326,11 +342,11 @@ impl Layout {
         {
             println!("Warning: {warning}");
         }
-        files::write(&self.secret("tls.key"), &private, 0o400, SERVICE)?;
-        files::write(&self.config.join("tls.pem"), &chain, 0o644, ROOT)?;
+        files::write(&self.secret("tls.key"), &private, Access::Service)?;
+        files::write(&self.config.join("tls.pem"), &chain, Access::Everyone)?;
         let root = self.config.join("tls-ca.pem");
         match own {
-            Some(pem) => files::write(&root, &pem, 0o644, ROOT),
+            Some(pem) => files::write(&root, &pem, Access::Everyone),
             None => match std::fs::remove_file(&root) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     Err(format!("{}: {error}", root.display()))
@@ -342,13 +358,13 @@ impl Layout {
 
     /// Replaces the server's own certificate, for example after its renewal.
     pub async fn certificate(&self, cert: &Path, key: &Path, ca: Option<&Path>) -> Result<()> {
-        supported()?;
+        system::supported()?;
         let settings = self.read_settings()?;
         if settings.acme.is_some() {
             return Err("this server gets its certificate from Let's Encrypt by itself".into());
         }
         self.take_certificate(&settings, cert, key, ca)?;
-        run("systemctl", &["restart", UNIT], None)?;
+        system::restart(system::SERVER)?;
         self.wait(&settings).await
     }
 
@@ -361,8 +377,8 @@ impl Layout {
             (true, true) => {}
             (false, false) => {
                 let (pem, private) = agent_authority()?;
-                files::write(&certificate, pem.as_bytes(), 0o644, ROOT)?;
-                files::write(&key, private.as_bytes(), 0o400, SERVICE)?;
+                files::write(&certificate, pem.as_bytes(), Access::Everyone)?;
+                files::write(&key, private.as_bytes(), Access::Service)?;
             }
             // A new one would lock out every agent that trusts the old one.
             _ => {
@@ -376,16 +392,16 @@ impl Layout {
         let missing = |name: &str| !self.secret(name).exists();
         if missing("auth.key") {
             let key = Zeroizing::new(random::<32>()?);
-            files::write(&self.secret("auth.key"), &*key, 0o400, SERVICE)?;
+            files::write(&self.secret("auth.key"), &*key, Access::Service)?;
         }
-        for (name, owner, mode) in [
-            ("database.password", ROOT, 0o600),
-            ("migrate.password", ROOT, 0o600),
-            ("turn.secret", SERVICE, 0o400),
+        for (name, access) in [
+            ("database.password", Access::Administrators),
+            ("migrate.password", Access::Administrators),
+            ("turn.secret", Access::Service),
         ] {
             if missing(name) {
                 let secret = Zeroizing::new(hex::encode(random::<32>()?));
-                files::write(&self.secret(name), secret.as_bytes(), mode, owner)?;
+                files::write(&self.secret(name), secret.as_bytes(), access)?;
             }
         }
         if let Some(file) = settings
@@ -395,7 +411,7 @@ impl Layout {
         {
             match std::fs::read(file).map(Zeroizing::new) {
                 Ok(password) => {
-                    files::write(&self.secret("smtp.password"), &password, 0o400, SERVICE)?;
+                    files::write(&self.secret("smtp.password"), &password, Access::Service)?;
                 }
                 Err(error) if missing("smtp.password") => {
                     return Err(format!("{} cannot be read: {error}", file.display()));
@@ -412,26 +428,12 @@ impl Layout {
                 .map_err(|error| error.to_string())?,
         );
         let text = Zeroizing::new(relay::configuration(relay, secret.trim())?);
-        let path = Path::new(RELAY_CONFIG);
-        let kept = Path::new("/etc/eturnal.yml.before-midas");
-        if let Ok(before) = std::fs::read(path)
-            && !before.starts_with(relay::MARK.as_bytes())
-            && !kept.exists()
-        {
-            files::write(kept, &before, 0o600, ROOT)?;
-        }
-        files::write(path, text.as_bytes(), 0o640, "root:eturnal")?;
-        run("systemctl", &["enable", "eturnal.service"], None)?;
-        run("systemctl", &["restart", "eturnal.service"], None)?;
-        Ok(())
+        system::configure_relay(&text)
     }
 
     fn back_up(&self, settings: &Settings) -> Result<()> {
         let name = format!("midas-{:010}.dump", now().as_secs());
-        let cluster = Cluster {
-            port: settings.database.port,
-        };
-        cluster.dump(&self.backup.join(name))?;
+        self.cluster(settings).dump(&self.backup.join(name))?;
         let mut kept: Vec<_> = std::fs::read_dir(&self.backup)
             .map_err(|error| error.to_string())?
             .filter_map(|entry| Some(entry.ok()?.path()))
@@ -450,7 +452,7 @@ impl Layout {
 
     /// Reports every part of the installation; `Ok(false)` when one of them does not work.
     pub async fn check(&self, mail_to: Option<&str>) -> Result<bool> {
-        supported()?;
+        system::supported()?;
         let settings = self.read_settings()?;
         let mut good = true;
         let mut report = |name: &str, result: Result<()>| match result {
@@ -583,25 +585,18 @@ fn step(text: &str) {
     println!("{text} …");
 }
 
-fn supported() -> Result<()> {
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::MetadataExt;
-        match std::fs::metadata("/proc/self") {
-            Ok(process) if process.uid() == 0 => Ok(()),
-            _ => Err("run this as root".into()),
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    Err("this command sets up a Linux server".into())
-}
-
 /// Runs a system tool; its input may carry secrets, so only its own words get into the error.
 fn run(program: &str, arguments: &[&str], input: Option<&str>) -> Result<String> {
+    let mut command = Command::new(program);
+    command.args(arguments);
+    start_tool(command, input)
+}
+
+fn start_tool(mut command: Command, input: Option<&str>) -> Result<String> {
+    let program = command.get_program().to_string_lossy().into_owned();
     let failed = |error: std::io::Error| format!("{program} cannot be run: {error}");
-    let mut child = Command::new(program)
-        .args(arguments)
-        .current_dir(if cfg!(windows) { "." } else { "/" })
+    let mut child = command
+        .current_dir(ANYWHERE)
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -617,9 +612,12 @@ fn run(program: &str, arguments: &[&str], input: Option<&str>) -> Result<String>
     }
     let output = child.wait_with_output().map_err(failed)?;
     if !output.status.success() {
+        // Windows tools explain themselves on either stream.
+        let words = [&output.stderr, &output.stdout].map(|text| String::from_utf8_lossy(text));
         return Err(format!(
-            "{program} failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            "{program} failed: {} {}",
+            words[0].trim(),
+            words[1].trim()
         ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())

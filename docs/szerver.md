@@ -4,7 +4,7 @@
 
 ## Magyar
 
-A `just dev` csak loopback HTTP-kiszolgálót indít. A HTTPS külön bekapcsolható, TLS 1.3 protokollal. Éles szerverhez a [telepítő](telepites-linux.md) állítja be az itt leírtakat. Minden indítási beállítás környezeti változóból is megadható (`midas-server --help`).
+A `just dev` csak loopback HTTP-kiszolgálót indít. A HTTPS külön bekapcsolható, TLS 1.3 protokollal. Éles szerverhez a telepítő ([Linux](telepites-linux.md), [Windows](telepites-windows.md)) állítja be az itt leírtakat. Minden indítási beállítás környezeti változóból is megadható (`midas-server --help`).
 
 ### Webpanel
 
@@ -64,7 +64,7 @@ A tesztek valódi helyi TLS-kapcsolatot, HTTPS-állapotválaszt, helyes/idegen/h
 
 ## English
 
-`just dev` is loopback-only HTTP. For a real server the [installer](telepites-linux.md#english) sets up what is described here. Every startup option can also come from an environment variable (`midas-server --help`).
+`just dev` is loopback-only HTTP. For a real server the installer ([Linux](telepites-linux.md#english), [Windows](telepites-windows.md#english)) sets up what is described here. Every startup option can also come from an environment variable (`midas-server --help`).
 
 `--web-dir` (`MIDAS_WEB_DIR`) serves the result of `pnpm build` (`web-panel/dist`). The server loads it into memory at startup, so no request ever reaches the file system and a new panel needs a restart. A file with an unusual name or kind stops the startup. The browser may run programs only from the server's own address (`Content-Security-Policy`), no other site can embed the panel, and browsers that accept gzip get compressed files. Without it only the API works.
 

@@ -2153,6 +2153,7 @@ dependencies = [
  "webauthn-rs",
  "webauthn-rs-proto",
  "webpki-roots",
+ "windows-service",
  "x509-parser 0.18.1",
  "zeroize",
 ]

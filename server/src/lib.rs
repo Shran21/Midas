@@ -35,6 +35,9 @@ pub mod restarts;
 pub mod script_jobs;
 pub mod script_runs;
 pub mod scripts;
+pub mod serve;
+#[cfg(windows)]
+pub mod service;
 pub mod terminals;
 pub(crate) mod tools;
 pub mod transport;

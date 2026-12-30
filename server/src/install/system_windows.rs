@@ -1,0 +1,368 @@
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    time::{Duration, Instant},
+};
+
+use windows_service::{
+    service::{
+        Service, ServiceAccess, ServiceAction, ServiceActionType, ServiceFailureActions,
+        ServiceFailureResetPeriod, ServiceState,
+    },
+    service_manager::{ServiceManager, ServiceManagerAccess},
+};
+
+use super::{Access, Layout, Result, files, run, settings::Settings, start_tool};
+
+pub const SERVER: &str = crate::service::NAME;
+pub const LOG: &str = r"%ProgramData%\MIDAS\server\data\logs\server.log";
+/// The relay's installer is part of our package, so upgrading it is up to us as well.
+pub const BRINGS_THE_RELAY: bool = true;
+const DATABASE: &str = "MidasPostgres";
+const SYSTEM: &str = "*S-1-5-18";
+const ADMINISTRATORS: &str = "*S-1-5-32-544";
+
+fn known_folder(variable: &str, fallback: &str) -> PathBuf {
+    std::env::var_os(variable)
+        .unwrap_or_else(|| fallback.into())
+        .into()
+}
+
+fn vendor_data() -> PathBuf {
+    known_folder("ProgramData", r"C:\ProgramData").join("MIDAS")
+}
+
+fn programs() -> PathBuf {
+    known_folder("ProgramFiles", r"C:\Program Files").join("MIDAS")
+}
+
+pub fn layout() -> Layout {
+    let root = vendor_data().join("server");
+    Layout {
+        config: root.clone(),
+        state: root.join("data"),
+        backup: root.join("backups"),
+        web: programs().join("Server").join("web"),
+    }
+}
+
+pub fn supported() -> Result<()> {
+    manager(ServiceManagerAccess::CREATE_SERVICE)
+        .map_err(|_| "run this as an administrator".to_owned())?;
+    open(SERVER, ServiceAccess::empty()).map(|_| ())
+}
+
+/// Only SYSTEM and administrators, plus whoever is named; nothing is inherited from above.
+fn allow(path: &Path, folder: bool, others: &[String]) -> Result<()> {
+    let path = path.to_string_lossy();
+    let rights = if folder { ":(OI)(CI)F" } else { ":F" };
+    let mut arguments = vec![
+        path.to_string(),
+        "/inheritance:r".into(),
+        "/grant:r".into(),
+        format!("{SYSTEM}{rights}"),
+        format!("{ADMINISTRATORS}{rights}"),
+    ];
+    arguments.extend_from_slice(others);
+    let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
+    run("icacls", &arguments, None).map(|_| ())
+}
+
+pub fn permit(path: &Path, folder: bool, access: Access) -> Result<()> {
+    let server = |rights: &str| format!(r"NT SERVICE\{SERVER}:{rights}");
+    let others = match (access, folder) {
+        (Access::Administrators | Access::Relay, _) => vec![],
+        // Only the folder itself: each file inside says for itself who may read it.
+        (Access::Shared, _) => vec![server("(RX)")],
+        (Access::Service, true) => vec![server("(OI)(CI)M")],
+        (Access::Service | Access::Everyone, _) => vec![server("(R)")],
+    };
+    allow(path, folder, &others)
+}
+
+fn manager(access: ServiceManagerAccess) -> windows_service::Result<ServiceManager> {
+    ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT | access)
+}
+
+fn open(name: &str, access: ServiceAccess) -> Result<Service> {
+    manager(ServiceManagerAccess::empty())
+        .and_then(|manager| manager.open_service(name, ServiceAccess::QUERY_STATUS | access))
+        .map_err(|error| format!("the service {name} cannot be opened: {error}"))
+}
+
+fn reach(service: &Service, name: &str, wanted: ServiceState) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        let state = service
+            .query_status()
+            .map_err(|error| format!("{name}: {error}"))?
+            .current_state;
+        if state == wanted {
+            return Ok(());
+        }
+        let gave_up = wanted == ServiceState::Running && state == ServiceState::Stopped;
+        if started.elapsed() > Duration::from_secs(60)
+            || (gave_up && started.elapsed() > Duration::from_secs(3))
+        {
+            return Err(format!("the service {name} did not become {wanted:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+pub fn stop(name: &str) -> Result<()> {
+    let service = open(name, ServiceAccess::STOP)?;
+    if service
+        .query_status()
+        .is_ok_and(|status| status.current_state != ServiceState::Stopped)
+    {
+        let _ = service.stop();
+    }
+    reach(&service, name, ServiceState::Stopped)
+}
+
+fn start(name: &str) -> Result<()> {
+    let service = open(name, ServiceAccess::START)?;
+    if service
+        .query_status()
+        .is_ok_and(|status| status.current_state == ServiceState::Stopped)
+    {
+        service
+            .start::<&str>(&[])
+            .map_err(|error| format!("the service {name} cannot be started: {error}"))?;
+    }
+    reach(&service, name, ServiceState::Running)
+}
+
+/// Starts with the machine from now on, and again after a failure.
+fn keep(name: &str) -> Result<()> {
+    let failed = |error| format!("the service {name} cannot be configured: {error}");
+    let service = open(name, ServiceAccess::CHANGE_CONFIG | ServiceAccess::START)?;
+    run("sc.exe", &["config", name, "start=", "auto"], None)?;
+    let again = |seconds| ServiceAction {
+        action_type: ServiceActionType::Restart,
+        delay: Duration::from_secs(seconds),
+    };
+    service
+        .update_failure_actions(ServiceFailureActions {
+            reset_period: ServiceFailureResetPeriod::After(Duration::from_secs(86_400)),
+            reboot_msg: None,
+            command: None,
+            actions: Some(vec![again(5), again(30), again(60)]),
+        })
+        .map_err(failed)?;
+    service
+        .set_failure_actions_on_non_crash_failures(true)
+        .map_err(failed)?;
+    Ok(())
+}
+
+pub fn restart(name: &str) -> Result<()> {
+    stop(name)?;
+    start(name)
+}
+
+pub fn enable(name: &str) -> Result<()> {
+    keep(name)
+}
+
+pub fn is_active(name: &str) -> bool {
+    open(name, ServiceAccess::empty()).is_ok_and(|service| {
+        service
+            .query_status()
+            .is_ok_and(|status| status.current_state == ServiceState::Running)
+    })
+}
+
+fn database_folder() -> PathBuf {
+    vendor_data().join("postgres")
+}
+
+fn database_program(tool: &str) -> Result<PathBuf> {
+    let program = programs()
+        .join("PostgreSQL")
+        .join("bin")
+        .join(format!("{tool}.exe"));
+    match program.exists() {
+        true => Ok(program),
+        false => Err(format!("{} is missing", program.display())),
+    }
+}
+
+/// A PostgreSQL tool signed in as the superuser; its password stays out of the command line.
+pub fn database_tool(layout: &Layout, tool: &str, port: u16) -> Result<Command> {
+    let password = std::fs::read_to_string(layout.secret("postgres.password"))
+        .map(zeroize::Zeroizing::new)
+        .map_err(|error| format!("postgres.password cannot be read: {error}"))?;
+    let mut command = Command::new(database_program(tool)?);
+    command
+        .args(["-h", "127.0.0.1", "-U", "postgres", "-p", &port.to_string()])
+        .env("PGPASSWORD", password.trim())
+        .env("PGCLIENTENCODING", "UTF8");
+    Ok(command)
+}
+
+pub fn start_database(layout: &Layout, port: u16) -> Result<()> {
+    let folder = database_folder();
+    let data = folder.join("18");
+    if !data.join("PG_VERSION").exists() {
+        if std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).is_err() {
+            return Err(format!(
+                "port {port} is already in use on this machine; choose another database.port"
+            ));
+        }
+        let secret = layout.secret("postgres.password");
+        if !secret.exists() {
+            let password = zeroize::Zeroizing::new(hex::encode(super::random::<32>()?));
+            files::write(&secret, password.as_bytes(), Access::Administrators)?;
+        }
+        create_database_folder(&folder, &data, &secret, port)?;
+    }
+    keep(DATABASE)?;
+    start(DATABASE)
+}
+
+/// initdb gives up its administrator rights, so for its time the folder is also open to the
+/// account that runs it.
+fn create_database_folder(folder: &Path, data: &Path, secret: &Path, port: u16) -> Result<()> {
+    let user = run("whoami", &["/user", "/fo", "csv", "/nh"], None)?;
+    let user = user
+        .trim()
+        .rsplit(',')
+        .next()
+        .map(|sid| sid.trim_matches('"').to_owned())
+        .filter(|sid| sid.starts_with("S-1-"))
+        .ok_or("the current account could not be determined")?;
+    let service = format!(r"NT SERVICE\{DATABASE}:(OI)(CI)F");
+    std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+    allow(folder, true, &[service, format!("*{user}:(OI)(CI)F")])?;
+    let password = folder.join("first-password");
+    let _ = std::fs::remove_file(&password);
+    std::fs::copy(secret, &password).map_err(|error| format!("{}: {error}", password.display()))?;
+    let mut command = Command::new(database_program("initdb")?);
+    command
+        .arg("-D")
+        .arg(data)
+        .arg("--pwfile")
+        .arg(&password)
+        .args([
+            "-U",
+            "postgres",
+            "-A",
+            "scram-sha-256",
+            "-E",
+            "UTF8",
+            "--locale=C",
+        ])
+        .args(["--no-instructions", "--set", "listen_addresses=127.0.0.1"])
+        .args(["--set", &format!("port={port}")])
+        .args(["--set", "logging_collector=on"])
+        .args(["--set", "log_filename=postgresql-%a.log"])
+        .args(["--set", "log_truncate_on_rotation=on"]);
+    let created = start_tool(command, None);
+    std::fs::remove_file(&password).map_err(|error| format!("{}: {error}", password.display()))?;
+    if user != SYSTEM.trim_start_matches('*') {
+        run(
+            "icacls",
+            &[&folder.to_string_lossy(), "/remove:g", &format!("*{user}")],
+            None,
+        )?;
+    }
+    created.map(|_| ())
+}
+
+fn relay_home() -> PathBuf {
+    known_folder("ProgramFiles", r"C:\Program Files").join("eturnal")
+}
+
+/// The service name eturnal's installer chose for this version, when it is installed.
+fn relay_service(version: &str) -> Option<String> {
+    let answer = run(
+        "sc.exe",
+        &["getkeyname", &format!("eturnal_{version}")],
+        None,
+    )
+    .ok()?;
+    let name = answer.split('=').nth(1)?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// Installs the relay that came with this version, takes its service out of the system
+/// account and gives it the configuration.
+pub fn configure_relay(configuration: &str) -> Result<()> {
+    let folder = programs().join("Server").join("relay");
+    let installer = std::fs::read_dir(&folder)
+        .map_err(|error| format!("{}: {error}", folder.display()))?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .find(|name| name.starts_with("eturnal-") && name.ends_with("-x64.exe"))
+        .ok_or("the relay's installer is missing")?;
+    let version = installer
+        .trim_start_matches("eturnal-")
+        .trim_end_matches("-x64.exe");
+    const QUIET: [&str; 3] = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"];
+    let home = relay_home();
+    if relay_service(version).is_none() {
+        let previous = home.join("unins000.exe");
+        if previous.exists() {
+            run(&previous.to_string_lossy(), &QUIET, None)?;
+        }
+        run(&folder.join(&installer).to_string_lossy(), &QUIET, None)?;
+    }
+    let service = relay_service(version).ok_or("the relay's service was not created")?;
+    stop(&service)?;
+    let account = format!(r"NT SERVICE\{service}");
+    run("sc.exe", &["config", &service, "obj=", &account], None)?;
+    for name in ["log", "var"] {
+        let folder = home.join(name);
+        std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+        allow(&folder, true, &[format!("{account}:(OI)(CI)M")])?;
+    }
+    let path = home.join("etc").join("eturnal.yml");
+    files::write(
+        &path,
+        configuration
+            .replace("log_dir: stdout", "log_dir: log")
+            .as_bytes(),
+        Access::Relay,
+    )?;
+    allow(&path, false, &[format!("{account}:(R)")])?;
+    start(&service)
+}
+
+pub fn open_ports(settings: &Settings) -> Result<()> {
+    let mut rules = vec![
+        ("MIDAS web panel", "TCP", settings.web_port.to_string()),
+        ("MIDAS agents", "TCP", settings.agent_port.to_string()),
+    ];
+    if settings.relay.is_some() {
+        rules.extend([
+            ("MIDAS relay (TCP)", "TCP", "3478".to_owned()),
+            ("MIDAS relay (UDP)", "UDP", "3478,49152-65535".to_owned()),
+        ]);
+    }
+    for (name, protocol, ports) in rules {
+        let name = format!("name={name}");
+        // There is nothing to delete the first time.
+        let _ = run(
+            "netsh",
+            &["advfirewall", "firewall", "delete", "rule", &name],
+            None,
+        );
+        run(
+            "netsh",
+            &[
+                "advfirewall",
+                "firewall",
+                "add",
+                "rule",
+                &name,
+                "dir=in",
+                "action=allow",
+                &format!("protocol={protocol}"),
+                &format!("localport={ports}"),
+            ],
+            None,
+        )?;
+    }
+    Ok(())
+}

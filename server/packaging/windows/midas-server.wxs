@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- WiX Toolset v3. midas-setup does the setup itself; the package brings files and services. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="MIDAS Server" Language="1033" Version="$(var.Version)" Manufacturer="MIDAS"
+           UpgradeCode="0C0B6C0E-6B0A-4E0F-9C7D-6A2C7B0C5B19">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"
+             Description="MIDAS server with PostgreSQL 18 and the eturnal relay" />
+    <!-- Inside the transaction: when midas-setup cannot update the database, the old version returns. -->
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer MIDAS server is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="WINDOWSBUILD">
+      <RegistrySearch Id="WindowsBuild" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentBuildNumber" Type="raw" Win64="yes" />
+    </Property>
+    <Condition Message="The MIDAS server needs Windows Server 2022 or later.">
+      <![CDATA[Installed OR WINDOWSBUILD >= 20348]]>
+    </Condition>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="CommonAppDataFolder" />
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="VendorFolder" Name="MIDAS">
+          <Directory Id="ServerFolder" Name="Server">
+            <Directory Id="WebFolder" Name="web" />
+            <Directory Id="RelayFolder" Name="relay" />
+          </Directory>
+          <Directory Id="PostgresFolder" Name="PostgreSQL">
+            <Directory Id="PostgresBin" Name="bin" />
+          </Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="ServerFolder">
+      <Component Id="Server" Guid="4B7F5F5E-7C0F-4B57-9F0B-2C2D3A0F9E31" Win64="yes">
+        <File Id="ServerExe" Name="midas-server.exe" Source="$(var.Programs)\midas-server.exe" KeyPath="yes" />
+        <!-- Started and made automatic by midas-setup, once there is a configuration. -->
+        <ServiceInstall Id="ServerService" Name="MidasServer" DisplayName="MIDAS server"
+                        Description="Web panel, API and agent endpoint of MIDAS" Type="ownProcess"
+                        Start="demand" ErrorControl="normal" Account="NT SERVICE\MidasServer"
+                        Arguments="service">
+          <ServiceDependency Id="MidasPostgres" />
+        </ServiceInstall>
+        <ServiceControl Id="ServerControl" Name="MidasServer" Stop="both" Remove="uninstall" Wait="yes" />
+      </Component>
+      <Component Id="Setup" Guid="C3F0F2D4-9C27-4F61-8E2B-5D9B0E6B7A42" Win64="yes">
+        <File Id="SetupExe" Name="midas-setup.exe" Source="$(var.Programs)\midas-setup.exe" KeyPath="yes" />
+        <Environment Id="SetupPath" Name="PATH" Value="[ServerFolder]" Action="set" Part="last"
+                     Permanent="no" System="yes" />
+      </Component>
+      <Component Id="Sample" Guid="8D3B0C57-0F6E-4C4C-9D0E-1E5D7F2A6B53" Win64="yes">
+        <File Id="SampleFile" Name="setup.example.toml" Source="$(var.Packaging)\setup.example.toml" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="RelayFolder">
+      <Component Id="Relay" Guid="*" Win64="yes">
+        <File Id="RelayInstaller" Source="$(var.Relay)" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="PostgresBin">
+      <Component Id="PostgresService" Guid="F6A1D0B8-2E3C-4D7E-A5B4-7C9E8F1D2C64" Win64="yes">
+        <File Id="PgCtl" Name="pg_ctl.exe" Source="$(var.PgCtl)" KeyPath="yes" />
+        <ServiceInstall Id="DatabaseService" Name="MidasPostgres" DisplayName="MIDAS database"
+                        Description="PostgreSQL 18 of the MIDAS server" Type="ownProcess" Start="demand"
+                        ErrorControl="normal" Account="NT SERVICE\MidasPostgres"
+                        Arguments="runservice -N &quot;MidasPostgres&quot; -D &quot;[CommonAppDataFolder]MIDAS\postgres\18&quot; -w" />
+        <ServiceControl Id="DatabaseControl" Name="MidasPostgres" Stop="both" Remove="uninstall" Wait="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <CustomAction Id="SetUpgradeServer" Property="UpgradeServer"
+                  Value="&quot;[#SetupExe]&quot; upgrade --if-set-up" />
+    <CustomAction Id="UpgradeServer" BinaryKey="WixCA" DllEntry="WixQuietExec64" Execute="deferred"
+                  Impersonate="no" Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="SetUpgradeServer" Before="UpgradeServer">NOT (REMOVE = "ALL")</Custom>
+      <Custom Action="UpgradeServer" After="StartServices">NOT (REMOVE = "ALL")</Custom>
+    </InstallExecuteSequence>
+
+    <Feature Id="Main" Level="1">
+      <ComponentRef Id="Server" />
+      <ComponentRef Id="Setup" />
+      <ComponentRef Id="Sample" />
+      <ComponentRef Id="Relay" />
+      <ComponentRef Id="PostgresService" />
+      <ComponentGroupRef Id="WebFiles" />
+      <ComponentGroupRef Id="PostgresFiles" />
+    </Feature>
+  </Product>
+</Wix>
