@@ -10,6 +10,7 @@ pub mod audit;
 pub mod auth;
 pub mod authorization;
 pub mod channels;
+pub mod checkpoints;
 pub mod config;
 pub mod connector;
 pub mod database;

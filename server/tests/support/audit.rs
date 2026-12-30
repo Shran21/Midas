@@ -426,6 +426,78 @@ pub async fn verify(database: &Database, admin: &mut PgConnection, runtime: &PgP
         }
     }
 
+    let csrf_header = token.csrf().unwrap().to_string();
+    let signed = [
+        ("cookie", cookie.as_str()),
+        ("x-csrf-token", csrf_header.as_str()),
+    ];
+    let ask = |path: String, body: Value| {
+        let (app, signed) = (&app, &signed);
+        async move { post(app, &path, signed, body).await }
+    };
+    let page = ask(
+        format!("/api/tenants/{tenant}/audit/search"),
+        json!({ "limit": 2, "actor": user }),
+    )
+    .await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let page = json_body(page).await;
+    assert_eq!(page["records"].as_array().unwrap().len(), 2);
+    assert_eq!(page["operators"][user.to_string()], "Auditor");
+    assert_eq!(page["devices"][device.to_string()], "Audited");
+    for (path, body, status) in [
+        (
+            format!("/api/tenants/{tenant}/audit/search"),
+            json!({ "action": "no.such" }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            format!("/api/tenants/{foreign}/audit/search"),
+            json!({}),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "/api/platform/audit/search".into(),
+            json!({}),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "/api/platform/audit/verify".into(),
+            json!({}),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        assert_eq!(ask(path, body).await.status(), status);
+    }
+    let state = ask(format!("/api/tenants/{tenant}/audit/verify"), json!({})).await;
+    assert_eq!(state.status(), StatusCode::OK);
+    let state = json_body(state).await;
+    assert_eq!(state["first_invalid"], Value::Null);
+    assert_eq!(state["checkpoint"], Value::Null);
+    assert!(state["length"].as_i64().unwrap() >= 5);
+    sqlx::query("UPDATE midas.operators SET platform_admin = true WHERE id = $1")
+        .bind(user)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    let page = ask(
+        "/api/platform/audit/search".into(),
+        json!({ "action": "access.role_create" }),
+    )
+    .await;
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(page).await["records"][0]["details"]["name"],
+        "Audit readers"
+    );
+    let state = ask("/api/platform/audit/verify".into(), json!({})).await;
+    assert_eq!(json_body(state).await["first_invalid"], Value::Null);
+    sqlx::query("UPDATE midas.operators SET platform_admin = false WHERE id = $1")
+        .bind(user)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+
     let concurrent = join_all((0..24).map(|i| {
         let policy = &policy;
         async move {

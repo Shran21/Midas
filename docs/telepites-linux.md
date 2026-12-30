@@ -73,7 +73,7 @@ sudo midas-setup check --mail admin@example.com
 sudo midas-setup certificate --cert fullchain.pem --key privkey.pem
 ```
 
-Az első megnézi az adatbázist, a panelt, az agentek kapuját, a neveket, a relét és a levelezést. A második próbalevelet is küld. A harmadik lecseréli a saját tanúsítványt; a hibásat el sem fogadja. Let's Encrypt esetén a megújítás magától történik.
+Az első megnézi az adatbázist, a panelt, az agentek kapuját, a neveket, a relét, a levelezést és az [audit külső példányait](audit.md#külső-ellenőrzőpontok). A második próbalevelet is küld. A harmadik lecseréli a saját tanúsítványt; a hibásat el sem fogadja. Let's Encrypt esetén a megújítás magától történik.
 
 ### Mit igazol a CI?
 
@@ -158,7 +158,7 @@ sudo midas-setup check --mail admin@example.com
 sudo midas-setup certificate --cert fullchain.pem --key privkey.pem
 ```
 
-The first one looks at the database, the panel, the agents' listener, the names, the relay and the mail server. The second also sends a test message. The third replaces your own certificate and refuses a faulty one. With Let's Encrypt the renewal happens by itself.
+The first one looks at the database, the panel, the agents' listener, the names, the relay, the mail server and the [outside copies of the audit](audit.md#external-checkpoints). The second also sends a test message. The third replaces your own certificate and refuses a faulty one. With Let's Encrypt the renewal happens by itself.
 
 ### What does CI verify?
 

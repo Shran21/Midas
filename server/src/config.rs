@@ -72,6 +72,25 @@ pub struct Arguments {
     pub turn_secret_file: Option<PathBuf>,
     #[arg(long, env = "MIDAS_TURN_CREDENTIAL_SECONDS", default_value_t = 300)]
     pub turn_credential_seconds: u64,
+    /// Signs the audit checkpoints; without it none are made.
+    #[arg(long, env = "MIDAS_AUDIT_KEY_FILE")]
+    pub audit_key_file: Option<PathBuf>,
+    /// Folder for write-once copies of the checkpoints, on storage somebody else controls.
+    #[arg(long, env = "MIDAS_AUDIT_FOLDER", requires = "audit_key_file")]
+    pub audit_folder: Option<PathBuf>,
+    /// HTTPS receiver of the checkpoints.
+    #[arg(long, env = "MIDAS_AUDIT_URL", requires = "audit_key_file")]
+    pub audit_url: Option<webauthn_rs::prelude::Url>,
+    #[arg(long, env = "MIDAS_AUDIT_TOKEN_FILE", requires = "audit_url")]
+    pub audit_token_file: Option<PathBuf>,
+    /// The receiver's root, when it is not a public one.
+    #[arg(long, env = "MIDAS_AUDIT_CA", requires = "audit_url")]
+    pub audit_ca: Option<PathBuf>,
+    /// Mailbox that collects the checkpoints.
+    #[arg(long, env = "MIDAS_AUDIT_MAIL", requires_all = ["audit_key_file", "smtp_host"])]
+    pub audit_mail: Option<String>,
+    #[arg(long, env = "MIDAS_AUDIT_MINUTES", default_value_t = 60, value_parser = clap::value_parser!(u16).range(5..=1440))]
+    pub audit_minutes: u16,
     /// Directory of the built web panel; without it only the API is served.
     #[arg(long, env = "MIDAS_WEB_DIR")]
     pub web_dir: Option<PathBuf>,

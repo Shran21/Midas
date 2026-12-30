@@ -3,6 +3,7 @@ use std::{path::PathBuf, process::ExitCode, time::Duration};
 use clap::{Parser, Subcommand};
 use midas_server::{
     auth::{AuthError, setup},
+    checkpoints::{self, Evidence, Kind},
     database::{self, Database},
     install::Layout,
     transport::TransportError,
@@ -42,11 +43,31 @@ enum Action {
         #[arg(long)]
         ca: Option<PathBuf>,
     },
+    /// Audit checkpoints: show the key, or hold the log against copies kept elsewhere.
+    Audit {
+        #[command(subcommand)]
+        action: Audit,
+    },
     /// Check every part of the installation.
     Check {
         /// Also send a test message to this address.
         #[arg(long)]
         mail: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum Audit {
+    /// Print the public key; an auditor should keep it outside this server.
+    Key,
+    /// Look for rewritten, removed or missing entries.
+    Verify {
+        /// Folder with the checkpoint files that were kept outside this server.
+        #[arg(long)]
+        checkpoints: PathBuf,
+        /// The public key as it was noted when the server was set up.
+        #[arg(long)]
+        key: String,
     },
 }
 
@@ -62,6 +83,17 @@ async fn main() -> ExitCode {
             .certificate(&cert, &key, ca.as_deref())
             .await
             .map_err(Into::into),
+        Action::Audit { action: Audit::Key } => layout
+            .audit_key()
+            .map(|key| println!("{key}"))
+            .map_err(Into::into),
+        Action::Audit {
+            action: Audit::Verify { checkpoints, key },
+        } => match verify(&layout, checkpoints, &key).await {
+            Ok(true) => Ok(()),
+            Ok(false) => return ExitCode::FAILURE,
+            Err(error) => Err(error),
+        },
         Action::Check { mail } => match layout.check(mail.as_deref()).await {
             Ok(true) => Ok(()),
             Ok(false) => return ExitCode::FAILURE,
@@ -93,6 +125,67 @@ async fn install(layout: &Layout, config: PathBuf) -> Result<(), TransportError>
         Err(_) => return Err("the first administrator's link could not be issued".into()),
     }
     Ok(())
+}
+
+async fn verify(layout: &Layout, folder: PathBuf, key: &str) -> Result<bool, TransportError> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&folder)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            files.push((name, std::fs::read(entry.path())?));
+        }
+    }
+    let evidence = Evidence::read(files, key)?;
+    let Some((first, last)) = evidence.period() else {
+        return Err("the folder has no checkpoint signed with this key".into());
+    };
+    println!("{} checkpoints from {first} to {last}", evidence.len());
+    let (url, _) = layout.link_target()?;
+    let database = Database::connect(&url, true, 1).await?;
+    let report = checkpoints::compare(&database, &evidence).await?;
+    database.close().await;
+    println!(
+        "{} entries in {} chains; {} are newer than the last checkpoint",
+        report.entries, report.chains, report.uncovered
+    );
+    for name in &evidence.rejected {
+        println!("REJECTED    {name}: not signed with this key, or changed");
+    }
+    for number in &evidence.contradictions {
+        println!("CONFLICT    checkpoint {number} does not fit the others");
+    }
+    for number in &evidence.absent {
+        println!("NOT KEPT    checkpoint {number}");
+    }
+    for finding in &report.findings {
+        let what = match finding.kind {
+            Kind::Rewritten => "REWRITTEN  ",
+            Kind::CutShort => "CUT SHORT  ",
+            Kind::Removed => "REMOVED    ",
+            Kind::Broken => "BROKEN     ",
+        };
+        let shown = finding.shown_by.as_ref().map_or_else(
+            || "shown by the chain itself".to_owned(),
+            |(number, at)| format!("shown by checkpoint {number} of {at}"),
+        );
+        println!(
+            "{what} {}: entries {} to {}, {shown}",
+            finding.chain, finding.from, finding.to
+        );
+    }
+    let clean = report.findings.is_empty()
+        && evidence.rejected.is_empty()
+        && evidence.contradictions.is_empty();
+    println!(
+        "{}",
+        match (clean, evidence.absent.is_empty()) {
+            (true, true) => "The log agrees with every checkpoint.",
+            (true, false) => "The log agrees with the checkpoints that were kept.",
+            (false, _) => "The log does not agree with the evidence.",
+        }
+    );
+    Ok(clean)
 }
 
 async fn link(layout: &Layout) -> Result<(), TransportError> {

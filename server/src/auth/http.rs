@@ -54,6 +54,7 @@ pub struct WebAuth {
     pool: PgPool,
     authorizer: Authorizer,
     administration: Administration,
+    audit: crate::audit::Audit,
     enrollment: Option<Arc<crate::enrollment::Enrollment>>,
 }
 
@@ -76,6 +77,7 @@ impl WebAuth {
             pool: database.pool().clone(),
             authorizer: Authorizer::new(database),
             administration: Administration::new(database),
+            audit: crate::audit::Audit::new(database),
             enrollment: None,
         })
     }
@@ -414,6 +416,10 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             "/api/tenants/{id}/devices/{device}/{decision}",
             post(decide_device),
         )
+        .route("/api/tenants/{id}/audit/search", post(tenant_audit))
+        .route("/api/tenants/{id}/audit/verify", post(verify_tenant_audit))
+        .route("/api/platform/audit/search", post(platform_audit))
+        .route("/api/platform/audit/verify", post(verify_platform_audit))
         .route("/api/account/passkeys/start", post(enroll_start))
         .route("/api/account/passkeys/finish", post(enroll_finish))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
@@ -1989,6 +1995,107 @@ async fn directory_computers(
     Ok(Json(
         enrollment(&state)?
             .directory_computers(&state.sessions, &context.token, id)
+            .await?,
+    ))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuditQuery {
+    action: Option<String>,
+    outcome: Option<String>,
+    actor: Option<Uuid>,
+    subject: Option<Uuid>,
+    device: Option<Uuid>,
+    since: Option<i64>,
+    until: Option<i64>,
+    before: Option<i64>,
+    limit: Option<u16>,
+}
+
+impl AuditQuery {
+    fn filter(self) -> Result<crate::audit::Filter> {
+        use crate::audit::{Action, Outcome};
+        let unknown = Failure(StatusCode::BAD_REQUEST, "invalid_request");
+        Ok(crate::audit::Filter {
+            action: match self.action {
+                Some(name) => Some(Action::parse(&name).ok_or(unknown)?),
+                None => None,
+            },
+            outcome: match self.outcome {
+                Some(name) => Some(
+                    Outcome::parse(&name)
+                        .ok_or(Failure(StatusCode::BAD_REQUEST, "invalid_request"))?,
+                ),
+                None => None,
+            },
+            actor: self.actor,
+            subject: self.subject,
+            device: self.device,
+            since: self.since,
+            until: self.until,
+            before_sequence: self.before,
+            limit: self.limit.unwrap_or_default(),
+        })
+    }
+}
+
+async fn tenant_audit(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+    Json(query): Json<AuditQuery>,
+) -> Result<Json<crate::audit::View>> {
+    let filter = query.filter()?;
+    Ok(Json(
+        state
+            .audit
+            .tenant_view(
+                &state.authorizer,
+                &state.sessions,
+                &context.token,
+                id,
+                &filter,
+            )
+            .await?,
+    ))
+}
+
+async fn verify_tenant_audit(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<crate::checkpoints::State>> {
+    Ok(Json(
+        state
+            .audit
+            .tenant_state(&state.authorizer, &state.sessions, &context.token, id)
+            .await?,
+    ))
+}
+
+async fn platform_audit(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Json(query): Json<AuditQuery>,
+) -> Result<Json<crate::audit::View>> {
+    let filter = query.filter()?;
+    Ok(Json(
+        state
+            .audit
+            .platform_view(&state.sessions, &context.token, &filter)
+            .await?,
+    ))
+}
+
+async fn verify_platform_audit(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+) -> Result<Json<crate::checkpoints::State>> {
+    Ok(Json(
+        state
+            .audit
+            .platform_state(&state.sessions, &context.token)
             .await?,
     ))
 }

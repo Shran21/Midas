@@ -49,36 +49,22 @@ pub async fn run(
             args.turn_credential_seconds,
         )?);
     }
+    let mailer = Arc::new(mailer(&args)?);
+    if let (Some(database), Some(key)) = (&database, &args.audit_key_file) {
+        let checkpoints = checkpoints(&args, database, key, mailer.clone())?;
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                if let Err(error) = checkpoints.tick().await {
+                    tracing::error!(%error, "audit checkpoint failed");
+                }
+            }
+        });
+    }
     if let Some(enrollment) = enrollment.clone() {
-        let mailer = match &args.smtp_host {
-            Some(host) => {
-                let credentials = match (&args.smtp_user, &args.smtp_password_file) {
-                    (Some(user), Some(file)) => Some((
-                        user.clone(),
-                        zeroize::Zeroizing::new(
-                            std::fs::read_to_string(file)?.trim_end().to_owned(),
-                        ),
-                    )),
-                    _ => None,
-                };
-                let settings = crate::alerts::SmtpSettings {
-                    host: host.clone(),
-                    port: args.smtp_port,
-                    security: match args.smtp_security.as_str() {
-                        "tls" => crate::alerts::SmtpSecurity::Tls,
-                        "none" => crate::alerts::SmtpSecurity::None,
-                        _ => crate::alerts::SmtpSecurity::Starttls,
-                    },
-                    credentials,
-                    from: args.smtp_from.clone().unwrap_or_default(),
-                };
-                crate::alerts::Mailer::smtp(&settings)?
-            }
-            None => {
-                tracing::warn!("no SMTP relay configured; alert e-mail stays queued");
-                crate::alerts::Mailer::Disabled
-            }
-        };
+        let mailer = mailer.clone();
         let delivering = enrollment.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(30));
@@ -284,4 +270,73 @@ pub async fn run(
     result?;
     tracing::info!("server stopped");
     Ok(())
+}
+
+fn mailer(args: &Arguments) -> Result<crate::alerts::Mailer, TransportError> {
+    match &args.smtp_host {
+        Some(host) => {
+            let credentials = match (&args.smtp_user, &args.smtp_password_file) {
+                (Some(user), Some(file)) => Some((
+                    user.clone(),
+                    zeroize::Zeroizing::new(std::fs::read_to_string(file)?.trim_end().to_owned()),
+                )),
+                _ => None,
+            };
+            let settings = crate::alerts::SmtpSettings {
+                host: host.clone(),
+                port: args.smtp_port,
+                security: match args.smtp_security.as_str() {
+                    "tls" => crate::alerts::SmtpSecurity::Tls,
+                    "none" => crate::alerts::SmtpSecurity::None,
+                    _ => crate::alerts::SmtpSecurity::Starttls,
+                },
+                credentials,
+                from: args.smtp_from.clone().unwrap_or_default(),
+            };
+            crate::alerts::Mailer::smtp(&settings).map_err(Into::into)
+        }
+        None => {
+            tracing::warn!("no SMTP relay configured; alert e-mail stays queued");
+            Ok(crate::alerts::Mailer::Disabled)
+        }
+    }
+}
+
+fn checkpoints(
+    args: &Arguments,
+    database: &Database,
+    key: &std::path::Path,
+    mailer: Arc<crate::alerts::Mailer>,
+) -> Result<crate::checkpoints::Checkpoints, TransportError> {
+    use crate::checkpoints::{Checkpoints, Receiver, Signer, Sink};
+    let mut sinks = Vec::new();
+    if let Some(folder) = &args.audit_folder {
+        sinks.push(Sink::Folder(folder.clone()));
+    }
+    if let Some(url) = &args.audit_url {
+        let token = match &args.audit_token_file {
+            Some(file) => Some(zeroize::Zeroizing::new(std::fs::read_to_string(file)?)),
+            None => None,
+        };
+        let own = args.audit_ca.as_ref().map(std::fs::read).transpose()?;
+        let roots = crate::install::certificate::roots(own.as_deref())?;
+        sinks.push(Sink::Https(Box::new(Receiver::new(url, token, roots)?)));
+    }
+    if let Some(address) = &args.audit_mail {
+        sinks.push(Sink::Mail(address.clone()));
+    }
+    if sinks.is_empty() {
+        tracing::warn!("audit checkpoints stay on this server; a shortened log could go unnoticed");
+    }
+    Ok(Checkpoints::new(
+        database,
+        Signer::new(&*crate::config::authentication_key(key)?)?,
+        args.auth_origin
+            .as_ref()
+            .map(|origin| origin.origin().ascii_serialization())
+            .unwrap_or_default(),
+        Duration::from_secs(u64::from(args.audit_minutes) * 60),
+        sinks,
+        mailer,
+    ))
 }

@@ -117,6 +117,26 @@ pub fn configure_relay(configuration: &str) -> Result<()> {
     restart("eturnal.service")
 }
 
+/// The unit may write nowhere else, so a folder for checkpoints has to be named there.
+pub fn allow_folder(folder: Option<&Path>) -> Result<()> {
+    let directory = Path::new("/etc/systemd/system/midas-server.service.d");
+    let file = directory.join("midas-setup.conf");
+    match folder {
+        Some(folder) => {
+            std::fs::create_dir_all(directory)
+                .map_err(|error| format!("{}: {error}", directory.display()))?;
+            let text = format!("[Service]\nReadWritePaths=\"-{}\"\n", folder.display());
+            files::write(&file, text.as_bytes(), Access::Everyone)?;
+        }
+        None => match std::fs::remove_file(&file) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(format!("{}: {error}", file.display())),
+            Ok(()) => {}
+        },
+    }
+    run("systemctl", &["daemon-reload"], None).map(|_| ())
+}
+
 /// The firewall stays with the administrator; the package brings a service for firewalld.
 pub fn open_ports(_: &Settings) -> Result<()> {
     Ok(())

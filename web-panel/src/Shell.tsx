@@ -15,6 +15,7 @@ import {
   type TenantContext,
   watchSession,
 } from "./api";
+import { AuditView } from "./audit/AuditView";
 import { AlertsView } from "./devices/AlertsView";
 import { CommandPalette } from "./devices/CommandPalette";
 import { type Tab, useDeviceActions } from "./devices/DeviceMenu";
@@ -46,6 +47,7 @@ type Section =
   | "access"
   | "audit"
   | "customers"
+  | "platformAudit"
   | "sessions";
 
 /** Any of these opens the automation page; each part checks its own. */
@@ -66,6 +68,7 @@ const requirements: Record<Section, string[]> = {
   access: ["access.manage"],
   audit: ["audit.read"],
   customers: [],
+  platformAudit: [],
   sessions: [],
 };
 const tenantSections: [Section, IconName][] = [
@@ -353,6 +356,7 @@ export function Shell({
     access: t.accessDescription,
     audit: t.auditDescription,
     customers: t.customersAdminDescription,
+    platformAudit: t.platformAuditDescription,
     sessions: t.sessionsDescription,
   };
 
@@ -364,6 +368,17 @@ export function Shell({
         csrf={signedIn.csrf_token}
         fail={fail}
         onTenantCreated={() => setReload((n) => n + 1)}
+      />
+    );
+  } else if (section === "platformAudit" && signedIn.operator.platform_admin) {
+    content = (
+      <AuditView
+        key="platform"
+        tenant={null}
+        t={t}
+        language={language}
+        csrf={signedIn.csrf_token}
+        fail={fail}
       />
     );
   } else if (section === "sessions") {
@@ -538,6 +553,17 @@ export function Shell({
         confirmIdentity={confirmIdentity}
       />
     );
+  } else if (section === "audit" && tenantId && context.state === "ready") {
+    content = (
+      <AuditView
+        key={tenantId}
+        tenant={tenantId}
+        t={t}
+        language={language}
+        csrf={signedIn.csrf_token}
+        fail={fail}
+      />
+    );
   } else if (section === "alerts" && tenantId && context.state === "ready") {
     content = (
       <AlertsView
@@ -676,6 +702,7 @@ export function Shell({
             <div className="nav-group">
               <p className="nav-label">{t.platform}</p>
               {navItem("customers", "building")}
+              {navItem("platformAudit", "list")}
             </div>
           )}
           <div className="nav-group">
@@ -768,6 +795,7 @@ export function Shell({
               )}
               {section !== "sessions" &&
                 section !== "customers" &&
+                section !== "platformAudit" &&
                 tenantName &&
                 !device && (
                   <p className="eyebrow">

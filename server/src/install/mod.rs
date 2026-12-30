@@ -150,6 +150,26 @@ impl Layout {
                 ("MIDAS_TURN_SECRET_FILE", secret("turn.secret")),
             ]);
         }
+        lines.push(("MIDAS_AUDIT_KEY_FILE", secret("audit.key")));
+        let audit = &settings.audit;
+        if let Some(folder) = &audit.folder {
+            lines.push(("MIDAS_AUDIT_FOLDER", path(folder.clone())));
+        }
+        if let Some(url) = &audit.url {
+            lines.push(("MIDAS_AUDIT_URL", url.clone()));
+        }
+        if audit.token_file.is_some() {
+            lines.push(("MIDAS_AUDIT_TOKEN_FILE", secret("audit.token")));
+        }
+        if audit.ca.is_some() {
+            lines.push(("MIDAS_AUDIT_CA", path(self.config.join("audit-ca.pem"))));
+        }
+        if let Some(mail) = &audit.mail {
+            lines.push(("MIDAS_AUDIT_MAIL", mail.clone()));
+        }
+        if let Some(minutes) = audit.every_minutes {
+            lines.push(("MIDAS_AUDIT_MINUTES", minutes.to_string()));
+        }
         if let Some(mail) = &settings.mail {
             lines.extend([
                 ("MIDAS_SMTP_HOST", mail.host.clone()),
@@ -276,7 +296,10 @@ impl Layout {
             step("Updating the relay");
             self.configure_relay(relay)?;
         }
+        // A later version may need keys the first one did not have.
+        self.create_secrets(&settings)?;
         self.write_environment(&settings)?;
+        system::allow_folder(settings.audit.folder.as_deref())?;
         step("Starting the server");
         system::enable(system::SERVER)?;
         system::restart(system::SERVER)?;
@@ -390,9 +413,11 @@ impl Layout {
             }
         }
         let missing = |name: &str| !self.secret(name).exists();
-        if missing("auth.key") {
-            let key = Zeroizing::new(random::<32>()?);
-            files::write(&self.secret("auth.key"), &*key, Access::Service)?;
+        for name in ["auth.key", "audit.key"] {
+            if missing(name) {
+                let key = Zeroizing::new(random::<32>()?);
+                files::write(&self.secret(name), &*key, Access::Service)?;
+            }
         }
         for (name, access) in [
             ("database.password", Access::Administrators),
@@ -404,16 +429,28 @@ impl Layout {
                 files::write(&self.secret(name), secret.as_bytes(), access)?;
             }
         }
-        if let Some(file) = settings
+        // The administrator may remove the originals once we have our own copies.
+        let given = settings
             .mail
             .as_ref()
-            .and_then(|m| m.password_file.as_ref())
-        {
+            .and_then(|mail| mail.password_file.as_ref());
+        for (file, copy, access) in [
+            (given, self.secret("smtp.password"), Access::Service),
+            (
+                settings.audit.token_file.as_ref(),
+                self.secret("audit.token"),
+                Access::Service,
+            ),
+            (
+                settings.audit.ca.as_ref(),
+                self.config.join("audit-ca.pem"),
+                Access::Everyone,
+            ),
+        ] {
+            let Some(file) = file else { continue };
             match std::fs::read(file).map(Zeroizing::new) {
-                Ok(password) => {
-                    files::write(&self.secret("smtp.password"), &password, Access::Service)?;
-                }
-                Err(error) if missing("smtp.password") => {
+                Ok(content) => files::write(&copy, &content, access)?,
+                Err(error) if !copy.exists() => {
                     return Err(format!("{} cannot be read: {error}", file.display()));
                 }
                 Err(_) => {}
@@ -531,7 +568,45 @@ impl Layout {
             }
             None => println!("-       mail: not set up; alert e-mails stay queued"),
         }
+        match self.audit_copies(&settings).await {
+            Ok(copies) if copies.is_empty() => println!(
+                "-       audit checkpoints: kept only here; without a copy elsewhere a shortened \
+                 log could go unnoticed"
+            ),
+            Ok(copies) => {
+                for copy in copies {
+                    let owed = (copy.waiting > 0).then(|| {
+                        let why = copy.error.unwrap_or_else(|| "waiting".into());
+                        format!("{} not delivered ({why})", copy.waiting)
+                    });
+                    report(
+                        &format!("audit checkpoints ({})", copy.sink),
+                        owed.map_or(Ok(()), Err),
+                    );
+                }
+            }
+            Err(error) => report("audit checkpoints", Err(error)),
+        }
         Ok(good)
+    }
+
+    async fn audit_copies(&self, settings: &Settings) -> Result<Vec<crate::checkpoints::Copy>> {
+        let url = self.url("server", "database.password", settings.database.port)?;
+        let database = database::Database::connect(&url, true, 1)
+            .await
+            .map_err(|error| error.to_string())?;
+        let copies = crate::checkpoints::copies(&database)
+            .await
+            .map_err(|error| error.to_string());
+        database.close().await;
+        copies
+    }
+
+    /// The key an auditor compares the checkpoints with.
+    pub fn audit_key(&self) -> Result<String> {
+        let seed = crate::config::authentication_key(&self.secret("audit.key"))
+            .map_err(|error| format!("audit.key cannot be read: {error}"))?;
+        Ok(crate::checkpoints::Signer::new(&seed)?.public_key())
     }
 
     /// Database address and origin of an installed server, for the first administrator's link.

@@ -23,6 +23,8 @@ pub struct Settings {
     pub relay: Option<Relay>,
     pub mail: Option<Mail>,
     #[serde(default)]
+    pub audit: Audit,
+    #[serde(default)]
     pub database: Database,
 }
 
@@ -64,6 +66,18 @@ pub struct Mail {
     pub from: String,
     pub user: Option<String>,
     pub password_file: Option<PathBuf>,
+}
+
+/// Places outside this server that keep the audit checkpoints.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Audit {
+    pub folder: Option<PathBuf>,
+    pub url: Option<String>,
+    pub token_file: Option<PathBuf>,
+    pub ca: Option<PathBuf>,
+    pub mail: Option<String>,
+    pub every_minutes: Option<u16>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -149,7 +163,37 @@ impl Settings {
                 return Err("mail.security = \"none\" is only for a relay on this machine without a password".into());
             }
         }
+        let audit = &self.audit;
+        if audit
+            .folder
+            .as_ref()
+            .is_some_and(|folder| !folder.is_absolute())
+        {
+            return Err("audit.folder must be a full path".into());
+        }
+        if audit
+            .url
+            .as_ref()
+            .is_some_and(|url| !url.starts_with("https://"))
+        {
+            return Err("audit.url must be an https:// address".into());
+        }
+        if audit.url.is_none() && (audit.token_file.is_some() || audit.ca.is_some()) {
+            return Err("audit.token_file and audit.ca belong to audit.url".into());
+        }
+        if audit.mail.is_some() && self.mail.is_none() {
+            return Err("audit.mail needs a mail server in [mail]".into());
+        }
+        if audit
+            .every_minutes
+            .is_some_and(|minutes| !(5..=1440).contains(&minutes))
+        {
+            return Err("audit.every_minutes must be between 5 and 1440".into());
+        }
         for value in [
+            audit.url.as_deref(),
+            audit.mail.as_deref(),
+            audit.folder.as_ref().and_then(|folder| folder.to_str()),
             self.acme.as_ref().map(|acme| acme.contact.as_str()),
             self.mail.as_ref().map(|mail| mail.host.as_str()),
             self.mail.as_ref().map(|mail| mail.from.as_str()),

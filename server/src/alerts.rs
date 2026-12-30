@@ -182,6 +182,42 @@ impl Mailer {
             .map_err(|error| error.to_string())?;
         transport.send(message).await.map(|_| ()).map_err(failed)
     }
+
+    /// Sends one file to one address.
+    pub(crate) async fn send_file(
+        &self,
+        to: &str,
+        subject: &str,
+        text: &str,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> std::result::Result<(), String> {
+        use lettre::message::{Attachment, MultiPart, SinglePart};
+        let Self::Smtp { transport, from } = self else {
+            return Err("no mail server is set up".into());
+        };
+        let message = Message::builder()
+            .from(from.clone())
+            .to(to.parse().map_err(|_| "invalid e-mail address")?)
+            .subject(subject)
+            .multipart(
+                MultiPart::mixed()
+                    .singlepart(SinglePart::plain(text.to_owned()))
+                    .singlepart(
+                        Attachment::new(name.to_owned()).body(
+                            bytes,
+                            ContentType::parse("application/json")
+                                .map_err(|error| error.to_string())?,
+                        ),
+                    ),
+            )
+            .map_err(|error| error.to_string())?;
+        transport
+            .send(message)
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
 }
 
 type DueRow = (

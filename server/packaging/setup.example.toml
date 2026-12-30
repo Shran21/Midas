@@ -36,5 +36,14 @@ address = "203.0.113.10"            # this machine's public IPv4 address
 # user = "midas@example.com"
 # password_file = "/root/midas-smtp-password"
 
+# Signed checkpoints of the audit log, for a place the administrators of this server cannot reach.
+# Description: https://github.com/Shran21/Midas/blob/main/docs/audit.md
+# [audit]
+# folder = "/mnt/audit"              # an append-only share kept elsewhere
+# url = "https://archive.example.com/midas"
+# token_file = "/root/midas-audit-token"
+# mail = "auditor@example.com"       # needs [mail]
+# every_minutes = 60
+
 # [database]
 # port = 5432                       # of the PostgreSQL 18 cluster on this machine

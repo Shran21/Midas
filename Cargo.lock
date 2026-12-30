@@ -2130,6 +2130,7 @@ dependencies = [
  "openssl",
  "prost",
  "rcgen 0.14.10",
+ "ring",
  "rustls",
  "rustls-acme",
  "serde",

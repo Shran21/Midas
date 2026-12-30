@@ -14,6 +14,8 @@ mod audit;
 mod authentication;
 #[path = "support/authorization.rs"]
 mod authorization;
+#[path = "support/checkpoints.rs"]
+mod checkpoints;
 #[path = "support/directory.rs"]
 mod directory;
 #[path = "support/enrollment.rs"]
@@ -392,6 +394,8 @@ async fn postgres_isolates_tenants_and_reused_connections() {
     unattended::verify(&authentication_database, &mut admin).await;
     directory::verify(&authentication_database, &mut admin).await;
     enrollment::verify(&authentication_database, &mut admin).await;
+    checkpoints::verify(&authentication_database, &mut admin).await;
+    checkpoints::no_secrets(&mut admin).await;
     authentication_database.close().await;
     pool.close().await;
     database.close().await;

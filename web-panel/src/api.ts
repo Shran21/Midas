@@ -1,3 +1,4 @@
+import type { AuditPage, AuditQuery, AuditState } from "./audit/model";
 import type { JoinPlan } from "./domain/model";
 import type {
   DeviceMaintenance,
@@ -658,6 +659,16 @@ export const api = {
       method: "DELETE",
       csrf,
     }),
+  audit: (tenant: string | null, body: AuditQuery, csrf: string) =>
+    request<AuditPage>(
+      `${tenant ? `/api/tenants/${tenant}` : "/api/platform"}/audit/search`,
+      { method: "POST", body, csrf },
+    ),
+  verifyAudit: (tenant: string | null, csrf: string) =>
+    request<AuditState>(
+      `${tenant ? `/api/tenants/${tenant}` : "/api/platform"}/audit/verify`,
+      { method: "POST", body: {}, csrf },
+    ),
   remediations: (tenant: string) =>
     request<Remediation[]>(`/api/tenants/${tenant}/remediations`),
   createRemediation: (tenant: string, body: NewRemediation, csrf: string) =>

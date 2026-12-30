@@ -121,6 +121,18 @@ class Machine:
         result = self.shell(query, check=False)
         return result.stdout.strip() if result.returncode == 0 else ""
 
+    def evidence(self, count, clean=True):
+        """Waits for the checkpoints in the outside folder and holds the log against them."""
+        for _ in range(90):
+            if int(self.shell("ls /srv/midas-audit | wc -l").stdout) >= count:
+                break
+            time.sleep(1)
+        assert "ok      audit checkpoints (folder)" in self.shell("midas-setup check", check=False).stdout
+        key = self.shell("midas-setup audit key").stdout.strip()
+        result = self.shell(f"midas-setup audit verify --checkpoints /srv/midas-audit --key '{key}'", check=False)
+        assert (result.returncode == 0) == clean, result.stdout + result.stderr
+        return result.stdout
+
     def healthy(self, version):
         assert self.installed().startswith(version), self.installed()
         assert self.shell("systemctl is-active midas-server").stdout.strip() == "active"
@@ -152,7 +164,9 @@ class Machine:
                       self.name).stdout.strip()
         settings = (f'web_host = "{NAMES[0]}"\nagent_host = "{NAMES[1]}"\n[certificate]\n'
                     'cert = "/tls/CERT.pem"\nkey = "/tls/CERT.key"\nca = "/tls/ca.pem"\n'
-                    f'[relay]\nhost = "{NAMES[2]}"\naddress = "{address}"\n')
+                    f'[relay]\nhost = "{NAMES[2]}"\naddress = "{address}"\n'
+                    '[audit]\nfolder = "/srv/midas-audit"\n')
+        self.shell("install -d -o root -g midas -m 770 /srv/midas-audit")
         install = "midas-setup install --config /root/setup.toml"
         self.shell("cat > /root/setup.toml", text=settings.replace("CERT", "other"))
         self.refused(install, "does not cover midas.example.test")
@@ -171,6 +185,9 @@ class Machine:
                         "AND rolpassword LIKE 'SCRAM-SHA-256$%'") == "2"
         self.sql("INSERT INTO midas.tenants (id, name) VALUES (gen_random_uuid(), 'Trial')")
         authority = self.shell("sha256sum /etc/midas/agent-ca.pem /etc/midas/secrets/*").stdout
+        self.sql("INSERT INTO midas.tenant_audit (tenant_id, action, outcome, details) "
+                 "SELECT id, 'device.refresh', 'success', '{}' FROM midas.tenants, generate_series(1, 5)")
+        self.evidence(1)
         self.say("installed, configured and checked")
 
         run("docker", "restart", self.name)
@@ -206,7 +223,13 @@ class Machine:
         self.shell("export DEBIAN_FRONTEND=noninteractive; " + back)
         self.healthy("0.1.1")
         assert self.sql("SELECT name FROM midas.tenants") == "Trial"
-        self.say(f"went back after a failed upgrade; {time.monotonic() - started:.0f} s in all")
+        self.evidence(1)
+        self.sql("ALTER TABLE midas.tenant_audit DISABLE TRIGGER audit_immutable; "
+                 "DELETE FROM midas.tenant_audit WHERE sequence > 3; "
+                 "ALTER TABLE midas.tenant_audit ENABLE TRIGGER audit_immutable")
+        assert "CUT SHORT" in self.evidence(1, clean=False)
+        self.say(f"went back after a failed upgrade, and a shortened log was noticed; "
+                 f"{time.monotonic() - started:.0f} s in all")
 
     def diagnose(self):
         for command in ["systemctl --failed --no-pager", "journalctl -b --no-pager -n 120",

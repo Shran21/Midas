@@ -24,7 +24,10 @@ NAMES = ["midas.example.test", "agents.example.test", "relay.example.test"]
 DATA = pathlib.Path(os.environ["ProgramData"], "MIDAS")
 PROGRAMS = pathlib.Path(os.environ["ProgramFiles"], "MIDAS")
 SETUP = PROGRAMS / "Server/midas-setup.exe"
+OUTSIDE = pathlib.Path(r"C:\midas-audit")
 work = pathlib.Path(tempfile.mkdtemp(prefix="midas-trial-"))
+# PowerShell 7 hands down a module path that Windows PowerShell cannot load its own modules from.
+os.environ.pop("PSModulePath", None)
 folder = pathlib.Path(sys.argv[2]).resolve()
 
 
@@ -92,6 +95,19 @@ def services():
     return {("relay" if entry["DisplayName"].startswith("eturnal") else entry["Name"]): entry for entry in listing}
 
 
+def evidence(clean=True):
+    """Waits for a checkpoint in the outside folder and holds the log against it."""
+    for _ in range(90):
+        if any(OUTSIDE.iterdir()):
+            break
+        time.sleep(1)
+    assert "ok      audit checkpoints (folder)" in run(SETUP, "check", check=False).stdout
+    key = run(SETUP, "audit", "key").stdout.strip()
+    result = run(SETUP, "audit", "verify", "--checkpoints", OUTSIDE, "--key", key, check=False)
+    assert (result.returncode == 0) == clean, result.stdout + result.stderr
+    return result.stdout
+
+
 def healthy(version, postgres, relay):
     assert run(SETUP, "--version").stdout.strip().endswith(version), run(SETUP, "--version").stdout
     report = run(SETUP, "check").stdout
@@ -138,13 +154,16 @@ def trial():
         settings.write_text(
             f'web_host = "{NAMES[0]}"\nagent_host = "{NAMES[1]}"\n[certificate]\n'
             f"cert = '{tls / certificate}.pem'\nkey = '{tls / certificate}.key'\nca = '{tls / 'ca.pem'}'\n"
-            f'[relay]\nhost = "{NAMES[2]}"\naddress = "{address}"\n', encoding="utf-8")
+            f'[relay]\nhost = "{NAMES[2]}"\naddress = "{address}"\n'
+            f"[audit]\nfolder = '{OUTSIDE}'\n", encoding="utf-8")
 
     install = [SETUP, "install", "--config", settings]
     setup("0.1.0")
     say("setup.exe finished")
     found = services()
     assert {name: entry["State"] for name, entry in found.items()} == {"MidasServer": "Stopped", "MidasPostgres": "Stopped"}, found
+    OUTSIDE.mkdir()
+    run("icacls", OUTSIDE, "/grant", r"NT SERVICE\MidasServer:(OI)(CI)M")
     configure("other")
     refused(install, "does not cover midas.example.test")
     configure("server")
@@ -156,6 +175,9 @@ def trial():
     rules = run("netsh", "advfirewall", "firewall", "show", "rule", "name=MIDAS web panel").stdout
     assert "443" in rules, rules
     sql("INSERT INTO midas.tenants (id, name) VALUES (gen_random_uuid(), 'Trial')")
+    sql("INSERT INTO midas.tenant_audit (tenant_id, action, outcome, details) "
+        "SELECT id, 'device.refresh', 'success', '{}' FROM midas.tenants, generate_series(1, 5)")
+    evidence()
     authority = (DATA / "server/agent-ca.pem").read_bytes()
     say("installed, configured and checked")
 
@@ -191,6 +213,12 @@ def trial():
     assert sql("SELECT to_regclass('midas.half_done') IS NULL") == "t"
     assert sql("SELECT name FROM midas.tenants") == "Trial"
     say("a failed upgrade brought the previous version back by itself")
+    evidence()
+    sql("ALTER TABLE midas.tenant_audit DISABLE TRIGGER audit_immutable; "
+        "DELETE FROM midas.tenant_audit WHERE sequence > 3; "
+        "ALTER TABLE midas.tenant_audit ENABLE TRIGGER audit_immutable")
+    assert "CUT SHORT" in evidence(clean=False)
+    say("a shortened log was noticed with the outside copies")
 
     setup("0.1.1", "/uninstall")
     assert not {"MidasServer", "MidasPostgres"} & set(services()), services()

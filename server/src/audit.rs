@@ -17,7 +17,9 @@ macro_rules! names {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
         pub enum $name { $(#[serde(rename = $text)] $variant),+ }
         impl $name {
+            pub const ALL: &[Self] = &[$(Self::$variant),+];
             pub const fn as_str(self) -> &'static str { match self { $(Self::$variant => $text),+ } }
+            pub fn parse(text: &str) -> Option<Self> { Self::ALL.iter().copied().find(|name| name.as_str() == text) }
         }
     };
 }
@@ -359,7 +361,7 @@ async fn search(
         .collect()
 }
 
-async fn verify(
+pub(crate) async fn verify(
     connection: &mut PgConnection,
     tenant: Option<Uuid>,
 ) -> Result<Verification, AccessError> {
@@ -378,6 +380,42 @@ async fn verify(
         head_hash,
         first_invalid,
     })
+}
+
+#[derive(Debug, Serialize)]
+pub struct View {
+    pub records: Vec<Record>,
+    pub operators: std::collections::BTreeMap<Uuid, String>,
+    pub devices: std::collections::BTreeMap<Uuid, String>,
+}
+
+impl View {
+    async fn of(connection: &mut PgConnection, records: Vec<Record>) -> Result<Self, AccessError> {
+        let operators: Vec<Uuid> = records
+            .iter()
+            .flat_map(|record| [record.actor_operator_id, record.subject_operator_id])
+            .flatten()
+            .collect();
+        let devices: Vec<Uuid> = records
+            .iter()
+            .filter_map(|record| record.device_id)
+            .collect();
+        let operators: Vec<(Uuid, String)> =
+            sqlx::query_as("SELECT id, display_name FROM midas.operators WHERE id = ANY($1)")
+                .bind(operators)
+                .fetch_all(&mut *connection)
+                .await?;
+        let devices: Vec<(Uuid, String)> =
+            sqlx::query_as("SELECT id, name FROM midas.devices WHERE id = ANY($1)")
+                .bind(devices)
+                .fetch_all(connection)
+                .await?;
+        Ok(Self {
+            records,
+            operators: operators.into_iter().collect(),
+            devices: devices.into_iter().collect(),
+        })
+    }
 }
 
 pub struct Audit {
@@ -457,13 +495,90 @@ impl Audit {
         Ok(result)
     }
 
-    /// Internal trusted call; expose only behind future platform-level authority.
+    /// A page of the log with the names behind its identifiers.
+    pub async fn tenant_view(
+        &self,
+        authorizer: &Authorizer,
+        sessions: &Sessions,
+        token: &SessionToken,
+        tenant: Uuid,
+        filter: &Filter,
+    ) -> Result<View, AccessError> {
+        let records = self
+            .search_tenant(authorizer, sessions, token, tenant, filter)
+            .await?;
+        let mut tx = self.tenant_snapshot(tenant).await?;
+        let view = View::of(&mut tx, records).await?;
+        tx.commit().await?;
+        Ok(view)
+    }
+
+    /// Recomputes the chain and holds it against the newest checkpoint.
+    pub async fn tenant_state(
+        &self,
+        authorizer: &Authorizer,
+        sessions: &Sessions,
+        token: &SessionToken,
+        tenant: Uuid,
+    ) -> Result<crate::checkpoints::State, AccessError> {
+        let verified = self
+            .verify_tenant(authorizer, sessions, token, tenant)
+            .await?;
+        let mut tx = self.tenant_snapshot(tenant).await?;
+        let state = crate::checkpoints::state(&mut tx, Some(tenant), verified).await?;
+        tx.commit().await?;
+        Ok(state)
+    }
+
+    async fn platform_reader(
+        &self,
+        sessions: &Sessions,
+        token: &SessionToken,
+    ) -> Result<(), AccessError> {
+        let session = sessions.validate(token, false).await?;
+        let admin: Option<bool> = sqlx::query_scalar(
+            "SELECT platform_admin FROM midas.operators WHERE id = $1 AND enabled",
+        )
+        .bind(session.operator_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        match admin {
+            Some(true) => Ok(()),
+            _ => Err(AccessError::Denied),
+        }
+    }
+
+    /// The platform's own log, for platform administrators.
+    pub async fn platform_view(
+        &self,
+        sessions: &Sessions,
+        token: &SessionToken,
+        filter: &Filter,
+    ) -> Result<View, AccessError> {
+        self.platform_reader(sessions, token).await?;
+        let records = self.search_platform(filter).await?;
+        let mut connection = self.pool.acquire().await?;
+        View::of(&mut connection, records).await
+    }
+
+    pub async fn platform_state(
+        &self,
+        sessions: &Sessions,
+        token: &SessionToken,
+    ) -> Result<crate::checkpoints::State, AccessError> {
+        self.platform_reader(sessions, token).await?;
+        let verified = self.verify_platform().await?;
+        let mut connection = self.pool.acquire().await?;
+        Ok(crate::checkpoints::state(&mut connection, None, verified).await?)
+    }
+
+    /// Internal trusted call; expose only behind platform-level authority.
     pub async fn search_platform(&self, filter: &Filter) -> Result<Vec<Record>, AccessError> {
         let mut connection = self.pool.acquire().await?;
         search(&mut connection, None, filter).await
     }
 
-    /// Internal trusted call; expose only behind future platform-level authority.
+    /// Internal trusted call; expose only behind platform-level authority.
     pub async fn verify_platform(&self) -> Result<Verification, AccessError> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")

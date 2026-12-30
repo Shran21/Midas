@@ -329,6 +329,11 @@ pub fn configure_relay(configuration: &str) -> Result<()> {
     start(&service)
 }
 
+/// Rights on a folder elsewhere are up to whoever looks after that place.
+pub fn allow_folder(_: Option<&Path>) -> Result<()> {
+    Ok(())
+}
+
 pub fn open_ports(settings: &Settings) -> Result<()> {
     let mut rules = vec![
         ("MIDAS web panel", "TCP", settings.web_port.to_string()),
