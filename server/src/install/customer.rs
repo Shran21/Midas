@@ -98,7 +98,7 @@ impl Layout {
             .collect()
     }
 
-    fn customer(&self, id: Uuid) -> Result<Customer> {
+    pub(super) fn customer(&self, id: Uuid) -> Result<Customer> {
         let found = self.customers()?.into_iter().find(|one| one.id == id);
         found.ok_or_else(|| format!("there is no customer {id}"))
     }

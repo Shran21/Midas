@@ -5,7 +5,7 @@ use midas_server::{
     auth::{AuthError, setup},
     checkpoints::{self, Evidence, Kind},
     database::{self, Database},
-    install::{Layout, backup},
+    install::{Layout, backup, report},
     transport::TransportError,
 };
 use zeroize::Zeroizing;
@@ -101,6 +101,21 @@ enum Customer {
         #[arg(long)]
         output: PathBuf,
     },
+    /// Make the record of some days: contact, outages, measurements, alerts and failures.
+    Report {
+        #[arg(long)]
+        id: uuid::Uuid,
+        /// The first day, like 2027-02-01, from midnight in the server's time zone.
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        days: u16,
+        #[arg(long, value_enum, default_value = "hu")]
+        language: Language,
+        /// A new file only administrators can read; without it the record is printed.
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
     /// Delete everything for good; it stays in the backups until those are thinned out.
     Delete {
         #[arg(long)]
@@ -109,6 +124,12 @@ enum Customer {
         #[arg(long)]
         name: String,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Language {
+    Hu,
+    En,
 }
 
 #[derive(Subcommand)]
@@ -253,6 +274,19 @@ fn customer(layout: &Layout, action: Customer) -> Result<(), String> {
             Ok(())
         }
         Customer::Export { id, output } => layout.export_customer(id, &output).map(|_| ()),
+        Customer::Report {
+            id,
+            from,
+            days,
+            language,
+            output,
+        } => {
+            let language = match language {
+                Language::Hu => report::Language::Hungarian,
+                Language::En => report::Language::English,
+            };
+            layout.report_customer(id, report::day(&from)?, days, language, output.as_deref())
+        }
         Customer::Delete { id, name } => {
             layout.delete_customer(id, &name)?;
             println!(

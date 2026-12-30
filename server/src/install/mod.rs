@@ -23,6 +23,7 @@ pub mod files;
 pub mod postgres;
 pub mod probe;
 pub mod relay;
+pub mod report;
 pub mod settings;
 #[cfg_attr(windows, path = "system_windows.rs")]
 #[cfg_attr(not(windows), path = "system_linux.rs")]
