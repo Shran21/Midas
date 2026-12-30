@@ -243,7 +243,7 @@ def diagnose():
         for file in (DATA / "relay").glob("*.debug*"):
             print(f"--- {file}\n{read(file)[-6000:]}", flush=True)
     for file in [*(DATA / "server/data/logs").glob("*.log"), *(DATA / "postgres/18/log").glob("*"),
-                 *pathlib.Path(os.environ["ProgramFiles"], "eturnal/log").glob("*"), *work.glob("*.log")]:
+                 *(DATA / "relay/log").glob("*"), *work.glob("*.log")]:
         if file.is_file():
             print(f"--- {file}\n{read(file)[-5000:]}", flush=True)
     for name in ["System", "Application"]:

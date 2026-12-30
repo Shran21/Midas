@@ -288,6 +288,10 @@ fn create_database_folder(folder: &Path, data: &Path, secret: &Path, port: u16) 
     created.map(|_| ())
 }
 
+fn relay_data() -> PathBuf {
+    vendor_data().join("relay")
+}
+
 fn relay_home() -> PathBuf {
     known_folder("ProgramFiles", r"C:\Program Files").join("eturnal")
 }
@@ -330,21 +334,15 @@ pub fn configure_relay(configuration: &str) -> Result<()> {
     let account = format!(r"NT SERVICE\{service}");
     run("sc.exe", &["config", &service, "obj=", &account], None)?;
     set_up_erlang(&home, &format!("eturnal_{version}"), &account)?;
-    for name in ["log", "var"] {
-        let folder = home.join(name);
-        std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-        allow(&folder, true, &[format!("{account}:(OI)(CI)M")])?;
-    }
     let path = home.join("etc").join("eturnal.yml");
+    // Both would otherwise be looked for beside the program, where its account may not write.
+    let data = relay_data().to_string_lossy().replace('\\', "/");
     files::write(
         &path,
         configuration
             .replace(
                 "log_dir: stdout",
-                &format!(
-                    "log_dir: \"{}\"",
-                    home.join("log").to_string_lossy().replace('\\', "/")
-                ),
+                &format!("log_dir: \"{data}/log\"\n  run_dir: \"{data}/run\""),
             )
             .as_bytes(),
         Access::Relay,
@@ -371,7 +369,7 @@ fn set_up_erlang(home: &Path, service: &str, account: &str) -> Result<()> {
         })
         .ok_or("the relay's Erlang runtime is missing")?
         .join("bin");
-    let data = vendor_data().join("relay");
+    let data = relay_data();
     std::fs::create_dir_all(&data).map_err(|error| format!("{}: {error}", data.display()))?;
     allow(&data, true, &[format!("{account}:(OI)(CI)M")])?;
     files::write(
