@@ -50,6 +50,10 @@
         <Environment Id="SetupPath" Name="PATH" Value="[ServerFolder]" Action="set" Part="last"
                      Permanent="no" System="yes" />
       </Component>
+      <Component Id="Licences" Guid="2E0C9A5B-7D3C-4A55-9A63-6F0B8C1D4E27" Win64="yes">
+        <File Id="LicenceFile" Name="LICENSE.txt" Source="$(var.Licence)" KeyPath="yes" />
+        <File Id="NoticesFile" Name="THIRD-PARTY-NOTICES.txt" Source="$(var.Notices)" />
+      </Component>
       <Component Id="Sample" Guid="8D3B0C57-0F6E-4C4C-9D0E-1E5D7F2A6B53" Win64="yes">
         <File Id="SampleFile" Name="setup.example.toml" Source="$(var.Packaging)\setup.example.toml" KeyPath="yes" />
       </Component>
@@ -88,6 +92,7 @@
     <Feature Id="Main" Level="1">
       <ComponentRef Id="Server" />
       <ComponentRef Id="Setup" />
+      <ComponentRef Id="Licences" />
       <ComponentRef Id="Sample" />
       <ComponentRef Id="Relay" />
       <ComponentRef Id="PostgresService" />

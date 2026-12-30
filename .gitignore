@@ -12,3 +12,5 @@ dist/
 *.p12
 *.log
 __pycache__/
+/server/packaging/generated/
+/agent/agent-linux/packaging/generated/

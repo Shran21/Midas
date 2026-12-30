@@ -15,6 +15,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -133,6 +134,9 @@ if signer:
     programs = work / "programs"
 version = next(line.split('"')[1] for line in (source / "Cargo.toml").read_text(encoding="utf-8").splitlines()
                if line.startswith("version = "))
+notices = work / "THIRD-PARTY-NOTICES.txt"
+subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("sbom.py")), "notices", "--output", str(notices),
+                "--panel", "midas-server=x86_64-pc-windows-msvc"], check=True)
 database, control = postgres()
 relay = download(RELAY.format(chosen["relay"][0]), chosen["relay"][1])
 redistributable, runtime_version = runtime()
@@ -140,12 +144,12 @@ web = source / "web-panel/dist"
 sources = [packaging / "windows/midas-server.wxs", harvest(web, "WebFiles", "WebFolder", "Web"),
            harvest(database, "PostgresFiles", "PostgresFolder", "Postgres")]
 defines = {"Version": version, "Programs": programs, "Packaging": packaging, "Relay": relay,
-           "PgCtl": control, "Web": web, "Postgres": database}
+           "Notices": notices, "Licence": source / "LICENSE", "PgCtl": control, "Web": web, "Postgres": database}
 run(wix / "candle.exe", "-nologo", "-arch", "x64", "-ext", "WixUtilExtension",
     *(f"-d{name}={value}" for name, value in defines.items()), "-out", f"{work}\\", *sources)
 package = work / "midas-server.msi"
 # ICE61: the version range of a major upgrade is deliberate; the others concern harvested files.
-run(wix / "light.exe", "-nologo", "-ext", "WixUtilExtension", "-sice:ICE61", "-out", package,
+run(wix / "light.exe", "-nologo", "-spdb", "-ext", "WixUtilExtension", "-sice:ICE61", "-out", package,
     *(work / f"{pathlib.Path(file).stem}.wixobj" for file in sources))
 if signer:
     signer.sign(package)
@@ -153,7 +157,7 @@ run(wix / "candle.exe", "-nologo", "-ext", "WixBalExtension", "-ext", "WixUtilEx
     f"-dVersion={version}", f"-dRuntime={redistributable}", f"-dRuntimeVersion={runtime_version}",
     f"-dPackage={package}", "-out", work / "setup.wixobj", packaging / "windows/setup.wxs")
 options.output.parent.mkdir(parents=True, exist_ok=True)
-run(wix / "light.exe", "-nologo", "-ext", "WixBalExtension", "-ext", "WixUtilExtension",
+run(wix / "light.exe", "-nologo", "-spdb", "-ext", "WixBalExtension", "-ext", "WixUtilExtension",
     "-out", options.output.resolve(), work / "setup.wixobj")
 if signer:
     # The setup leaves a copy of its own engine behind for removal; that one needs a signature too.

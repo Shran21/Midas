@@ -88,6 +88,7 @@ depends = "libc6 (>= 2.34), adduser, postgresql-18"
 recommends = "eturnal"
 maintainer-scripts = "packaging/debian"
 assets = [
+  ["packaging/generated/*", "usr/share/doc/midas-server/", "644"],
   ["target/release/midas-server", "usr/bin/midas-server", "755"],
   ["target/release/midas-setup", "usr/bin/midas-setup", "755"],
   ["packaging/midas-server.service", "usr/lib/systemd/system/midas-server.service", "644"],
@@ -105,6 +106,7 @@ summary = "MIDAS server"
 description = "Web panel, API and agent endpoint of MIDAS. Set it up with midas-setup."
 auto-req = "disabled"
 assets = [
+  { source = "packaging/generated/*", dest = "/usr/share/doc/midas-server/", mode = "644", doc = true },
   { source = "target/release/midas-server", dest = "/usr/bin/midas-server", mode = "755" },
   { source = "target/release/midas-setup", dest = "/usr/bin/midas-setup", mode = "755" },
   { source = "packaging/midas-server.service", dest = "/usr/lib/systemd/system/midas-server.service", mode = "644" },

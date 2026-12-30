@@ -1,0 +1,145 @@
+name: Release
+
+# A tag such as v0.2.0 makes a draft release, which a person looks through and publishes. Started
+# by hand, it builds and proves the same files for a trial and publishes nothing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: Linux packages, source and bills of materials
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+      - name: Check what is being released
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          MIDAS_RELEASE_KEYS: ${{ vars.MIDAS_RELEASE_KEYS }}
+          MIDAS_WINDOWS_SIGNING: ${{ vars.MIDAS_WINDOWS_SIGNING }}
+        run: python .github/scripts/release-files.py ready
+      - name: Install toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Install package manager
+        run: npm install --global pnpm@12.16.1
+      - name: Install packaging tools
+        run: cargo install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1
+      - name: Build the web panel
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Build the packages
+        env:
+          MIDAS_RELEASE_KEYS: ${{ vars.MIDAS_RELEASE_KEYS }}
+        run: python .github/scripts/build-packages.py --output target/files
+      - name: Pack the source
+        run: python .github/scripts/source-package.py --output target/files
+      - name: Write the bills of materials
+        run: python .github/scripts/release-files.py lists target/files
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-linux
+          path: target/files
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  windows:
+    name: Windows installers
+    needs: linux
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+      - name: Install toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Install package manager
+        run: npm install --global pnpm@12.16.1
+      - name: Build the web panel
+        run: pnpm install --frozen-lockfile && pnpm build
+        shell: bash
+      - name: Build the installers
+        env:
+          MIDAS_RELEASE_KEYS: ${{ vars.MIDAS_RELEASE_KEYS }}
+          MIDAS_RELEASE_SIGNER: ${{ vars.MIDAS_RELEASE_SIGNER }}
+          MIDAS_WINDOWS_SIGNING: ${{ vars.MIDAS_WINDOWS_SIGNING }}
+        run: python .github/scripts/release-files.py windows target/files
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-windows
+          path: target/files
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    name: Checksums, proof of origin and draft
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    # Only this job may speak for the project, and it runs nothing that was downloaded.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: release-*
+          path: files
+          merge-multiple: true
+      - name: Write the checksums
+        run: python .github/scripts/release-files.py sums files
+      - name: Prove where the files come from
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-checksums: files/SHA256SUMS
+      - name: Check the proof as a user would
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+        run: |
+          cd files
+          sha256sum --check --strict SHA256SUMS
+          for file in *; do
+            [ "$file" = SHA256SUMS ] || gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-ref "$REF"
+          done
+          echo changed >> THIRD-PARTY-NOTICES.txt
+          if gh attestation verify THIRD-PARTY-NOTICES.txt --repo "$GITHUB_REPOSITORY"; then
+            echo "a changed file was accepted" >&2
+            exit 1
+          fi
+          sed -i '$d' THIRD-PARTY-NOTICES.txt
+          sha256sum --check --strict --quiet SHA256SUMS
+      - name: Draft the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "MIDAS ${TAG#v}" \
+            --notes-file .github/release-notes.md files/*

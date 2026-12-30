@@ -48,3 +48,5 @@ jobs:
         run: pnpm audit --audit-level low
       - name: Audit vendored dependencies
         run: pnpm audit:vendored
+      - name: Write and check the bills of materials
+        run: python .github/scripts/check-sbom.py

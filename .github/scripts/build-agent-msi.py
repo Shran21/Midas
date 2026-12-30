@@ -8,6 +8,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import signing
@@ -34,11 +35,14 @@ for program in programs:
 if signer:
     signer.sign(*programs)
 options.output.parent.mkdir(parents=True, exist_ok=True)
+subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("sbom.py")), "notices",
+                "--output", str(work / "THIRD-PARTY-NOTICES.txt"), "midas-agent-windows=x86_64-pc-windows-msvc"], check=True)
 subprocess.run([wix / "candle.exe", "-nologo", "-arch", "x64", "-ext", "WixUtilExtension", f"-dVersion={version}",
-                f"-dAgentPath={programs[0]}", f"-dTrayPath={programs[1]}", "-out", work / "agent.wixobj",
+                f"-dAgentPath={programs[0]}", f"-dTrayPath={programs[1]}",
+                f"-dNotices={work / 'THIRD-PARTY-NOTICES.txt'}", f"-dLicence={options.source / 'LICENSE'}", "-out", work / "agent.wixobj",
                 options.source / "agent/agent-windows/installer/midas-agent.wxs"], check=True)
 # ICE61: the package may also replace a newer agent, but only when that agent asked for it.
-subprocess.run([wix / "light.exe", "-nologo", "-ext", "WixUtilExtension", "-sice:ICE61",
+subprocess.run([wix / "light.exe", "-nologo", "-spdb", "-ext", "WixUtilExtension", "-sice:ICE61",
                 "-out", options.output.resolve(), work / "agent.wixobj"], check=True)
 if signer:
     signer.sign(options.output)

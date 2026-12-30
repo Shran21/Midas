@@ -39,6 +39,7 @@ section = "admin"
 priority = "optional"
 maintainer-scripts = "packaging/debian"
 assets = [
+  ["packaging/generated/*", "usr/share/doc/midas-agent/", "644"],
   ["target/release/midas-agent-linux", "usr/bin/midas-agent", "755"],
   ["packaging/midas-agent.service", "usr/lib/systemd/system/midas-agent.service", "644"],
   ["packaging/midas-agent-update.socket", "usr/lib/systemd/system/midas-agent-update.socket", "644"],
@@ -53,6 +54,7 @@ assets = [
 [package.metadata.generate-rpm]
 name = "midas-agent"
 assets = [
+  { source = "packaging/generated/*", dest = "/usr/share/doc/midas-agent/", mode = "644", doc = true },
   { source = "target/release/midas-agent-linux", dest = "/usr/bin/midas-agent", mode = "755" },
   { source = "packaging/midas-agent.service", dest = "/usr/lib/systemd/system/midas-agent.service", mode = "644" },
   { source = "packaging/midas-agent-update.socket", dest = "/usr/lib/systemd/system/midas-agent-update.socket", mode = "644" },

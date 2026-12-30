@@ -9,6 +9,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 
 IMAGE = "rockylinux/rockylinux:9"
 TOOLCHAIN = "1.99.1-x86_64-unknown-linux-gnu"
@@ -64,6 +65,13 @@ for program in ["midas-server", "midas-setup", "midas-agent-linux"]:
 
 output.mkdir(parents=True, exist_ok=True)
 for package, directory in PROGRAMS.items():
+    # The packages carry the licences of everything that is compiled into them.
+    generated = source / directory / "packaging/generated"
+    generated.mkdir(exist_ok=True)
+    subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("sbom.py")), "notices",
+                    "--output", str(generated / "THIRD-PARTY-NOTICES.txt"),
+                    *(["--panel"] if package == "midas-server" else []), f"{package}=x86_64-unknown-linux-gnu"], check=True)
+    shutil.copy(source / "LICENSE", generated)
     run("cargo", "deb", "--no-build", "--no-strip", "--locked", "-p", package, "--output", output,
         env=dict(os.environ, CARGO_TARGET_DIR=str(target)))
     run("cargo", "generate-rpm", "-p", directory, "--target-dir", target, "--output", output)
