@@ -18,6 +18,8 @@ pub const SERVER: &str = crate::service::NAME;
 pub const LOG: &str = r"%ProgramData%\MIDAS\server\data\logs\server.log";
 /// The relay's installer is part of our package, so upgrading it is up to us as well.
 pub const BRINGS_THE_RELAY: bool = true;
+/// No service manager reads it for the server here, so the server's account has to.
+pub const ENVIRONMENT: Access = Access::Service;
 const DATABASE: &str = "MidasPostgres";
 const SYSTEM: &str = "*S-1-5-18";
 const ADMINISTRATORS: &str = "*S-1-5-32-544";
@@ -131,7 +133,15 @@ fn start(name: &str) -> Result<()> {
             .start::<&str>(&[])
             .map_err(|error| format!("the service {name} cannot be started: {error}"))?;
     }
-    reach(&service, name, ServiceState::Running)
+    reach(&service, name, ServiceState::Running)?;
+    // A program that gives up at once has still been running for a moment.
+    std::thread::sleep(Duration::from_secs(2));
+    match is_active(name) {
+        true => Ok(()),
+        false => Err(format!(
+            "the service {name} started but stopped again at once"
+        )),
+    }
 }
 
 /// Starts with the machine from now on, and again after a failure.
@@ -164,6 +174,13 @@ pub fn restart(name: &str) -> Result<()> {
 
 pub fn enable(name: &str) -> Result<()> {
     keep(name)
+}
+
+/// After a failed upgrade the installer puts the previous files and services back, which it
+/// cannot do while they are in use.
+pub fn stand_down() {
+    let _ = stop(SERVER);
+    let _ = stop(DATABASE);
 }
 
 pub fn is_active(name: &str) -> bool {
@@ -312,6 +329,7 @@ pub fn configure_relay(configuration: &str) -> Result<()> {
     stop(&service)?;
     let account = format!(r"NT SERVICE\{service}");
     run("sc.exe", &["config", &service, "obj=", &account], None)?;
+    set_up_erlang(&home, &format!("eturnal_{version}"), &account)?;
     for name in ["log", "var"] {
         let folder = home.join(name);
         std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
@@ -332,6 +350,48 @@ pub fn configure_relay(configuration: &str) -> Result<()> {
 /// Rights on a folder elsewhere are up to whoever looks after that place.
 pub fn allow_folder(_: Option<&Path>) -> Result<()> {
     Ok(())
+}
+
+/// Erlang keeps a cookie in the home folder of its account and starts a helper that looks up
+/// nodes. The account gets a folder of its own, and the helper stays on this machine.
+fn set_up_erlang(home: &Path, service: &str, account: &str) -> Result<()> {
+    let programs = std::fs::read_dir(home)
+        .map_err(|error| format!("{}: {error}", home.display()))?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .find(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("erts-"))
+        })
+        .ok_or("the relay's Erlang runtime is missing")?
+        .join("bin");
+    let data = vendor_data().join("relay");
+    std::fs::create_dir_all(&data).map_err(|error| format!("{}: {error}", data.display()))?;
+    allow(&data, true, &[format!("{account}:(OI)(CI)M")])?;
+    let path = data.to_string_lossy();
+    let (drive, rest) = path.split_at(path.find('\\').unwrap_or_default());
+    // The installer's first start left the helper running with the rights of the system.
+    let _ = run(
+        &programs.join("epmd.exe").to_string_lossy(),
+        &["-kill"],
+        None,
+    );
+    run(
+        &programs.join("erlsrv.exe").to_string_lossy(),
+        &[
+            "set",
+            service,
+            "-env",
+            &format!("HOMEDRIVE={drive}"),
+            "-env",
+            &format!("HOMEPATH={rest}"),
+            "-env",
+            &format!("USERPROFILE={path}"),
+            "-env",
+            "ERL_EPMD_ADDRESS=127.0.0.1",
+        ],
+        None,
+    )
+    .map(|_| ())
 }
 
 pub fn open_ports(settings: &Settings) -> Result<()> {

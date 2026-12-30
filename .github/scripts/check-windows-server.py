@@ -227,7 +227,18 @@ def trial():
 
 
 def diagnose():
-    print(json.dumps(services(), indent=1), flush=True)
+    found = services()
+    print(json.dumps(found, indent=1), flush=True)
+    relay = pathlib.Path(os.environ["ProgramFiles"], "eturnal")
+    tool = next(relay.glob("erts-*/bin/erlsrv.exe"), None)
+    if tool and "relay" in found and found["relay"]["State"] != "Running":
+        name = found["relay"]["DisplayName"]
+        print(run(tool, "list", name, check=False).stdout, flush=True)
+        run(tool, "set", name, "-debugtype", "reuse", "-workdir", DATA / "relay", check=False)
+        run(tool, "start", name, check=False)
+        time.sleep(8)
+        for file in (DATA / "relay").glob("*.debug*"):
+            print(f"--- {file}\n{read(file)[-6000:]}", flush=True)
     for file in [*(DATA / "server/data/logs").glob("*.log"), *(DATA / "postgres/18/log").glob("*"),
                  *pathlib.Path(os.environ["ProgramFiles"], "eturnal/log").glob("*"), *work.glob("*.log")]:
         if file.is_file():

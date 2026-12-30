@@ -203,7 +203,7 @@ impl Layout {
         files::write(
             &self.config.join("server.env"),
             text.as_bytes(),
-            Access::Administrators,
+            system::ENVIRONMENT,
         )
     }
 
@@ -262,6 +262,14 @@ impl Layout {
     /// Brings the database to this version and starts the service; also what the packages run.
     pub async fn upgrade(&self) -> Result<()> {
         system::supported()?;
+        let result = self.bring_up_to_date().await;
+        if result.is_err() {
+            system::stand_down();
+        }
+        result
+    }
+
+    async fn bring_up_to_date(&self) -> Result<()> {
         let settings = self.read_settings()?;
         let url = self.url("migrate", "migrate.password", settings.database.port)?;
         system::stop(system::SERVER)?;

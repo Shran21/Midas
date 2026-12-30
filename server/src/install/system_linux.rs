@@ -3,6 +3,8 @@ use std::{path::Path, process::Command};
 use super::{Access, Layout, Result, files, relay, run, settings::Settings};
 
 pub const SERVER: &str = "midas-server.service";
+/// systemd reads it as root before it starts the server.
+pub const ENVIRONMENT: Access = Access::Administrators;
 pub const LOG: &str = "journalctl -u midas-server.service";
 /// The package manager upgrades the relay.
 pub const BRINGS_THE_RELAY: bool = false;
@@ -56,6 +58,9 @@ pub fn restart(name: &str) -> Result<()> {
 pub fn enable(name: &str) -> Result<()> {
     run("systemctl", &["enable", name], None).map(|_| ())
 }
+
+/// The service is stopped already, and the package manager leaves the rest as it is.
+pub fn stand_down() {}
 
 pub fn is_active(name: &str) -> bool {
     run("systemctl", &["is-active", name], None).is_ok()

@@ -36,14 +36,14 @@ A `midas-setup install` ellenőrzi a tanúsítványt, létrehozza a kulcsokat é
 | `MidasPostgres` | `NT SERVICE\MidasPostgres` | adatbázis, csak a gépen belül érhető el |
 | `eturnal_<verzió>` | saját virtuális fiók | relé, ha van `[relay]` beállítás |
 
-Mindhárom saját, jelszó nélküli virtuális fiókkal fut, rendszerjog nélkül. Az eturnal telepítője rendszerfiókot adna a relének; a MIDAS ezt azonnal lecseréli. A titkokat csak a SYSTEM, a rendszergazdák és az a szolgáltatás olvashatja, amelyiknek kell; az adatbázisjelszavakat a szerver fiókja sem.
+Mindhárom saját, jelszó nélküli virtuális fiókkal fut, rendszerjog nélkül. Az eturnal telepítője rendszerfiókot adna a relének; a MIDAS ezt azonnal lecseréli. A titkokat csak a SYSTEM, a rendszergazdák és az a szolgáltatás olvashatja, amelyiknek kell; az adatbázis rendszergazdai és migrációs jelszavát a szerver fiókja sem.
 
 | Hely | Tartalom |
 | --- | --- |
 | `%ProgramFiles%\MIDAS\` | a szerver, a panel és a PostgreSQL programjai |
 | `%ProgramData%\MIDAS\server\` | beállítások, `secrets\`, `backups\`, csomagtár és napló (`data\logs\server.log`, legfeljebb 6 × 10 MB) |
 | `%ProgramData%\MIDAS\postgres\18\` | az adatbázis |
-| `%ProgramFiles%\eturnal\` | a relé |
+| `%ProgramFiles%\eturnal\`, `%ProgramData%\MIDAS\relay\` | a relé és a saját adatai |
 
 **A `%ProgramData%\MIDAS\server` elvesztése az összes agent újbóli beiratkozását jelenti.** Mentsd a gépen kívülre, titkosítva. A program eltávolítása az adatokat a helyükön hagyja.
 
@@ -109,14 +109,14 @@ The setup can also be started with its window. Fill in the sample after the seco
 | `MidasPostgres` | `NT SERVICE\MidasPostgres` | database, reachable only from the machine itself |
 | `eturnal_<version>` | a virtual account of its own | relay, when `[relay]` is set |
 
-Each of them runs under its own virtual account without a password and without the rights of the system. The installer of eturnal would give the relay the system account; MIDAS replaces that at once. Secrets can be read only by SYSTEM, the administrators and the service that needs them; the database passwords not even by the server's account.
+Each of them runs under its own virtual account without a password and without the rights of the system. The installer of eturnal would give the relay the system account; MIDAS replaces that at once. Secrets can be read only by SYSTEM, the administrators and the service that needs them; the administrator's and the migration password of the database not even by the server's account.
 
 | Place | Contents |
 | --- | --- |
 | `%ProgramFiles%\MIDAS\` | the programs of the server, the panel and PostgreSQL |
 | `%ProgramData%\MIDAS\server\` | settings, `secrets\`, `backups\`, the package library and the log (`data\logs\server.log`, at most 6 × 10 MB) |
 | `%ProgramData%\MIDAS\postgres\18\` | the database |
-| `%ProgramFiles%\eturnal\` | the relay |
+| `%ProgramFiles%\eturnal\`, `%ProgramData%\MIDAS\relay\` | the relay and its own data |
 
 **Losing `%ProgramData%\MIDAS\server` means enrolling every agent again.** Keep an encrypted copy off the machine. Removing the program leaves the data in place.
 
