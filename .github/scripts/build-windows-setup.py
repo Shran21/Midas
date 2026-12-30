@@ -45,6 +45,8 @@ source, programs = options.source.resolve(), options.programs.resolve()
 packaging = source / "server/packaging"
 chosen = COMPONENTS[options.components]
 work = pathlib.Path(tempfile.mkdtemp(prefix="midas-setup-"))
+# PowerShell 7 hands down a module path that Windows PowerShell cannot load its own modules from.
+os.environ.pop("PSModulePath", None)
 wix = pathlib.Path(os.environ.get("WIX", r"C:\Program Files (x86)\WiX Toolset v3.14")) / "bin"
 
 
