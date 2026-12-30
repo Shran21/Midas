@@ -23,6 +23,7 @@ pub mod metrics;
 pub mod packages;
 pub mod patches;
 pub mod policy;
+pub mod remediation;
 pub mod remote_grants;
 pub mod remote_requests;
 pub mod remote_sessions;

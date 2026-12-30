@@ -105,6 +105,7 @@ export function DeviceScripts(props: Props) {
                 <small className="muted">
                   {c.version(run.version)} · {moment(run.created_at, language)}
                   {run.operator && ` · ${run.operator}`}
+                  {run.alert_id && ` · ${c.forAlert}`}
                 </small>
               </div>
               <button

@@ -73,9 +73,21 @@ Az elveszett kimenet nem pótolható, csak a megszakadásig megérkezett része 
 - Titkos érték nem ütemezhető, mert a rendszer nem tárolja.
 - A várakozó futás az eszközoldalon visszavonható. Az ütemezés leállítása a várakozó futásait is visszavonja, a már futó szkriptet nem állítja le.
 
+### Automatikus javítás
+
+Az **Automatizálás** nézetben szabály köthető egy riasztásfajtához: ha egy gépen ilyen riasztás nyílik, a szabály lefuttatja a megadott szkriptváltozatot. A szabály az egész ügyfélre vagy egy eszközcsoportra szól.
+
+- Szabály egészségriasztásra köthető: leállt szolgáltatás, frissítés, vírusvédelem, titkosítás, tárhely. Elérhetetlen gépre nem, mert azon semmi sem futtatható.
+- A riasztásnak előbb a megadott ideig fenn kell állnia (alapból 5 perc). A nyugtázott riasztás már emberi kézben van, arra nem indul semmi.
+- Az ismétlődést három korlát fogja: riasztásonként legfeljebb 1–5 futás (alapból 1), ugyanazon a gépen szünet a futások között (alapból 6 óra), és óránként legfeljebb ennyi gépen indulhat (alapból 20). Az utolsó azt akadályozza meg, hogy egy mindenütt jelentkező hiba egyszerre az összes gépen szkriptet indítson. Tíz percen belül visszatérő hiba ugyanannak a riasztásnak számít.
+- A futás ugyanazon az úton megy, mint az ütemezett: megvárja a karbantartási ablakot és az aktív távsegítés végét, aláírt engedéllyel és gépenként egyszer indul, legfeljebb egy órát vár. A szabályban külön engedélyezhető, hogy a karbantartási ablakon kívül is fusson.
+- Ha a riasztás a várakozás közben megszűnik, valaki nyugtázza, vagy a szabályt kikapcsolják, a még el nem indult futás visszavonódik.
+- A futások a riasztás alatt látszanak, az eredményükkel együtt. A riasztást nem a szkript zárja le, hanem a gép következő ellenőrzése, ha a hiba valóban megszűnt.
+- A szabályhoz az egész ügyfélre szóló `script.execute` jog és friss passkey kell, a bekapcsoláshoz is. A kikapcsolás és a törlés nem kér passkeyt. A kiszolgáló minden futás előtt újra ellenőrzi a szabály készítőjének jogát. Titkos érték nem adható meg.
+
 ### Audit
 
-Rögzített: a szkript létrehozása, új verziója, átnevezése és archiválása, az ütemezés létrehozása és leállítása, a futás kérése vagy elutasítása, az engedély kiadása és a futás vége. Az utólag egyeztetett vég külön bejegyzést kap. A futásnál szerepel a szkript, a verzió, a kivonat, a paraméterek, az engedélynél a futtató fiók is. Titkos paraméter értéke, a szkript szövege és a kimenet nem kerül az auditba. Titkos érték az adatbázisba sem kerül, de a szkript kiírhatja a kimenetére; ezt a szkript írójának kell elkerülnie.
+Rögzített: a szkript létrehozása, új verziója, átnevezése és archiválása, az ütemezés létrehozása és leállítása, a javítószabály létrehozása, ki- és bekapcsolása és törlése, a futás kérése vagy elutasítása, az engedély kiadása és a futás vége. Az utólag egyeztetett vég külön bejegyzést kap. A futásnál szerepel a szkript, a verzió, a kivonat, a paraméterek, az engedélynél a futtató fiók is. Titkos paraméter értéke, a szkript szövege és a kimenet nem kerül az auditba. Titkos érték az adatbázisba sem kerül, de a szkript kiírhatja a kimenetére; ezt a szkript írójának kell elkerülnie.
 
 ### API
 
@@ -90,6 +102,8 @@ Rögzített: a szkript létrehozása, új verziója, átnevezése és archivál�
 | `GET`, `DELETE …/script-runs/{futás}` | állapot és kimenet, leállítás vagy visszavonás |
 | `GET`, `POST /api/tenants/{id}/script-jobs` | ütemezések, új ütemezés |
 | `DELETE …/script-jobs/{ütemezés}` | ütemezés leállítása |
+| `GET`, `POST /api/tenants/{id}/remediations` | javítószabályok, új szabály |
+| `PUT`, `DELETE …/remediations/{szabály}` | be- és kikapcsolás, törlés |
 
 ### Ellenőrzés
 
@@ -166,9 +180,21 @@ Lost output cannot be recovered; only what arrived before the interruption is sh
 - A secret value cannot be scheduled, because it is not stored.
 - A waiting run can be withdrawn on the device page. Stopping a schedule also withdraws its waiting runs; it does not stop a script that is already running.
 
+### Automatic remediation
+
+In the **Automation** view a rule can be tied to a kind of alert: when such an alert opens on a device, the rule runs the given script version. A rule covers the whole customer or one device group.
+
+- A rule can answer health alerts: a stopped service, updates, antivirus, encryption, storage. It cannot answer an unreachable device, because nothing can run on it.
+- The alert first has to last for the given time (5 minutes by default). An acknowledged alert is already in a person's hands, so nothing starts for it.
+- Three limits control repetition: at most 1–5 runs for one alert (1 by default), a pause between runs on the same device (6 hours by default), and the number of devices it may start on within an hour (20 by default). The last one keeps a fault that shows up everywhere from starting a script on every device at once. A fault that returns within ten minutes counts as the same alert.
+- The run takes the same route as a scheduled one: it waits for the maintenance window and the end of active remote support, starts with a signed grant and once per device, and waits for at most an hour. A rule can separately allow running outside the maintenance window.
+- When the alert goes away while the run waits, somebody acknowledges it, or the rule is turned off, the run that has not started is withdrawn.
+- The runs show under the alert together with their results. The script does not close the alert; the device's next check does, when the fault is really gone.
+- A rule needs the customer-wide `script.execute` right and a fresh passkey, also for turning it on. Turning it off and removing it do not ask for a passkey. The server checks the right of the rule's creator again before every run. A secret value cannot be given.
+
 ### Audit
 
-Recorded: creating, versioning, renaming and archiving a script, creating and stopping a schedule, the request for a run or its refusal, issuing the grant, and the end of the run. An ending reconciled later gets an entry of its own. A run's entry names the script, version, digest and parameters, and the grant's entry also the account. The value of a secret parameter, the script's text and the output never enter the audit. A secret value does not reach the database either, but the script itself may print it; its author has to avoid that.
+Recorded: creating, versioning, renaming and archiving a script, creating and stopping a schedule, creating, switching and removing a remediation rule, the request for a run or its refusal, issuing the grant, and the end of the run. An ending reconciled later gets an entry of its own. A run's entry names the script, version, digest and parameters, and the grant's entry also the account. The value of a secret parameter, the script's text and the output never enter the audit. A secret value does not reach the database either, but the script itself may print it; its author has to avoid that.
 
 ### API
 
@@ -183,6 +209,8 @@ Recorded: creating, versioning, renaming and archiving a script, creating and st
 | `GET`, `DELETE …/script-runs/{run}` | state and output, stop or withdraw |
 | `GET`, `POST /api/tenants/{id}/script-jobs` | schedules, new schedule |
 | `DELETE …/script-jobs/{job}` | stop a schedule |
+| `GET`, `POST /api/tenants/{id}/remediations` | remediation rules, new rule |
+| `PUT`, `DELETE …/remediations/{rule}` | turn on or off, remove |
 
 ### Verification
 

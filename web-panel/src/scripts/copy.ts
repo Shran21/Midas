@@ -92,6 +92,7 @@ const hu = {
     window_short: "a szkript időkorlátja hosszabb a karbantartási ablaknál",
     no_window: "a szervernek nincs karbantartási ablaka",
   } as Record<string, string>,
+  forAlert: "riasztásra indult",
   jobs: "Ütemezett szkriptek",
   jobsHint:
     "A futás megvárja, amíg a gép elérhető és szabad. Ha a megadott ideig nem az, lejár.",
@@ -158,7 +159,9 @@ const hu = {
       case "cancelled":
         return run.reason === "connection"
           ? "Leállt, mert megszakadt a kapcsolat"
-          : "Leállítva";
+          : run.reason === "resolved"
+            ? "Visszavonva indulás előtt, mert már nem volt rá szükség"
+            : "Leállítva";
       case "lost":
         return run.reason === "interrupted"
           ? "Elindult, de megszakadt; az eredmény nem ismert"
@@ -269,6 +272,7 @@ const en: {
       "the script's time limit is longer than the maintenance window",
     no_window: "the server has no maintenance window",
   },
+  forAlert: "started for an alert",
   jobs: "Scheduled scripts",
   jobsHint:
     "A run waits until the device is reachable and free. If that does not happen in the given time, it expires.",
@@ -336,7 +340,9 @@ const en: {
       case "cancelled":
         return run.reason === "connection"
           ? "Stopped because the connection broke"
-          : "Stopped";
+          : run.reason === "resolved"
+            ? "Withdrawn before it started, because it was no longer needed"
+            : "Stopped";
       case "lost":
         return run.reason === "interrupted"
           ? "Started but was interrupted; the result is unknown"

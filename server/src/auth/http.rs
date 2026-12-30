@@ -325,6 +325,14 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             get(script_run).delete(cancel_script_run),
         )
         .route(
+            "/api/tenants/{id}/remediations",
+            get(remediations).post(create_remediation),
+        )
+        .route(
+            "/api/tenants/{id}/remediations/{rule}",
+            axum::routing::put(change_remediation).delete(remove_remediation),
+        )
+        .route(
             "/api/tenants/{id}/script-jobs",
             get(script_jobs).post(create_script_job),
         )
@@ -1630,6 +1638,53 @@ async fn cancel_script_run(
         .cancel_script_run(&state.sessions, &context.token, tenant, device, run)
         .await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+async fn remediations(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<crate::remediation::Rule>>> {
+    Ok(Json(
+        enrollment(&state)?
+            .remediations(&state.sessions, &context.token, id)
+            .await?,
+    ))
+}
+
+async fn create_remediation(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<crate::remediation::NewRule>,
+) -> Result<(StatusCode, Json<serde_json::Value>)> {
+    let rule = enrollment(&state)?
+        .create_remediation(&state.sessions, &context.token, id, &body)
+        .await?;
+    Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": rule }))))
+}
+
+async fn change_remediation(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, rule)): Path<(Uuid, Uuid)>,
+    Json(body): Json<crate::remediation::RuleChange>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .change_remediation(&state.sessions, &context.token, id, rule, Some(&body))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_remediation(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, rule)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .change_remediation(&state.sessions, &context.token, id, rule, None)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn script_jobs(

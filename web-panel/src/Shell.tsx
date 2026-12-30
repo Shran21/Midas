@@ -29,6 +29,7 @@ import { Patches } from "./patches/Patches";
 import { permissionNames } from "./permissions";
 import { type Preferences, remember, stored } from "./preferences";
 import { errorText, PreferenceControls } from "./SignIn";
+import { Remediations } from "./scripts/Remediations";
 import { ScriptJobs } from "./scripts/ScriptJobs";
 import { ScriptLibrary } from "./scripts/ScriptLibrary";
 import { freshPasskey } from "./unattended/model";
@@ -577,6 +578,18 @@ export function Shell({
         {context.value.tenant_wide.includes("script.execute") && (
           <ScriptJobs
             key={`jobs-${tenantId}`}
+            tenant={tenantId}
+            t={t}
+            language={language}
+            csrf={signedIn.csrf_token}
+            changes={changes}
+            fail={fail}
+            confirmIdentity={confirmIdentity}
+          />
+        )}
+        {context.value.tenant_wide.includes("script.execute") && (
+          <Remediations
+            key={`remediations-${tenantId}`}
             tenant={tenantId}
             t={t}
             language={language}

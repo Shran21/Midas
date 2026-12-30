@@ -1512,3 +1512,196 @@ pub async fn packages(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Ec
     stop.send_replace(true);
     searching.await.unwrap();
 }
+
+/// A rule answers an alert once, within its limits, and the alert shows what came of it.
+pub async fn remediation(ctx: &Context<'_>, admin: &mut PgConnection, echo: &Arc<Echo>) {
+    let base = format!("/api/tenants/{}", ctx.tenant);
+    let rules = format!("{base}/remediations");
+    let send = async |method: &str, path: &str, body: Option<Value>| {
+        let (status, value, _) = call(ctx.app, method, path, Some(ctx.manager), body, &[]).await;
+        (status, value)
+    };
+    let tick = async || ctx.enrollment.script_tick().await.unwrap();
+    let ran = || echo.ran.lock().unwrap().len();
+    let device = format!("{base}/devices/{}", ctx.device);
+    let new = json!({
+        "name": "Futás javító",
+        "version": {
+            "language": "bash", "body": "echo", "timeout_seconds": 60,
+            "parameters": [
+                { "name": "Path", "required": true },
+                { "name": "Token", "secret": true },
+            ],
+        },
+    });
+    let (status, script) = send("POST", &format!("{base}/scripts"), Some(new)).await;
+    assert_eq!(status, StatusCode::CREATED, "{script}");
+    let script = script["id"].clone();
+    let rule = || {
+        json!({
+            "alert_kind": "health.trial", "severity": "critical", "level": "tenant",
+            "scope": ctx.tenant, "script": script, "version": 1, "parameters": { "Path": "x" },
+            "delay_seconds": 300, "max_runs": 2, "pause_seconds": 600, "hourly": 1,
+            "outside_window": false,
+        })
+    };
+    for (field, value) in [
+        ("alert_kind", json!("device.offline")),
+        ("max_runs", json!(9)),
+        ("parameters", json!({ "Path": "x", "Token": "hunter2" })),
+    ] {
+        let mut invalid = rule();
+        invalid[field] = value;
+        assert_eq!(
+            send("POST", &rules, Some(invalid)).await.0,
+            StatusCode::BAD_REQUEST,
+            "{field}"
+        );
+    }
+    let (status, created) = send("POST", &rules, Some(rule())).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let one = format!("{rules}/{}", created["id"].as_str().unwrap());
+
+    let alert = uuid::Uuid::new_v4();
+    let raise = "INSERT INTO midas.alerts (tenant_id, id, device_id, kind, severity, summary, opened_at) VALUES ($1, $2, $3, 'health.trial', 'warning', 'Próba', clock_timestamp())";
+    sqlx::query(raise)
+        .bind(ctx.tenant)
+        .bind(alert)
+        .bind(ctx.device)
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    let answers = async |admin: &mut PgConnection| -> Vec<(String, Option<String>, Option<i32>)> {
+        sqlx::query_as("SELECT status, reason, exit_code FROM midas.script_runs WHERE tenant_id = $1 AND alert_id = $2 ORDER BY script_runs.created_at")
+            .bind(ctx.tenant).bind(alert).fetch_all(&mut *admin).await.unwrap()
+    };
+    macro_rules! change {
+        ($set:literal) => {
+            sqlx::query(concat!(
+                "UPDATE midas.alerts SET ",
+                $set,
+                " WHERE tenant_id = $1 AND id = $2"
+            ))
+            .bind(ctx.tenant)
+            .bind(alert)
+            .execute(&mut *admin)
+            .await
+            .unwrap()
+        };
+    }
+    // Not severe enough, then not long enough.
+    tick().await;
+    change!("severity = 'critical'");
+    tick().await;
+    assert_eq!(answers(admin).await, []);
+
+    // Nothing is made for a device that does not run scripts.
+    let may_run = async |admin: &mut PgConnection, on: bool| {
+        sqlx::query("UPDATE midas.devices SET capabilities = CASE WHEN $3 THEN array_append(capabilities, $2) ELSE array_remove(capabilities, $2) END WHERE id = $1")
+            .bind(ctx.device).bind(midas_protocol::script::STATE_CAPABILITY).bind(on)
+            .execute(&mut *admin).await.unwrap();
+    };
+    may_run(admin, false).await;
+    change!("opened_at = opened_at - interval '10 minutes'");
+    tick().await;
+    assert_eq!(answers(admin).await, []);
+    may_run(admin, true).await;
+
+    // The device is away: one answer waits, and goes when somebody takes the alert over.
+    for _ in 0..3 {
+        tick().await;
+    }
+    assert_eq!(
+        answers(admin).await,
+        [("waiting".to_owned(), Some("offline".to_owned()), None)]
+    );
+    change!("acknowledged_at = clock_timestamp(), acknowledged_by = NULL");
+    tick().await;
+    assert_eq!(
+        answers(admin).await,
+        [("cancelled".to_owned(), Some("resolved".to_owned()), None)]
+    );
+    change!("acknowledged_at = NULL");
+
+    // Neither the pause nor the hour's limit lets it start again at once.
+    let agent = connect(ctx, echo);
+    let before = ran();
+    let earlier = async |admin: &mut PgConnection, minutes: i32| {
+        sqlx::query("UPDATE midas.script_runs SET created_at = created_at - make_interval(mins => $3) WHERE tenant_id = $1 AND alert_id = $2")
+            .bind(ctx.tenant).bind(alert).bind(minutes).execute(&mut *admin).await.unwrap();
+    };
+    tick().await;
+    assert_eq!(answers(admin).await.len(), 1, "pause");
+    earlier(admin, 20).await;
+    tick().await;
+    assert_eq!(answers(admin).await.len(), 1, "the hour's limit");
+    earlier(admin, 120).await;
+    for _ in 0..200 {
+        tick().await;
+        if answers(admin)
+            .await
+            .last()
+            .is_some_and(|(status, ..)| status == "exited")
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(
+        answers(admin).await[1],
+        ("exited".to_owned(), None, Some(4))
+    );
+    assert_eq!(ran(), before + 1);
+
+    // Two answers were all this alert may have.
+    earlier(admin, 180).await;
+    for _ in 0..3 {
+        tick().await;
+    }
+    assert_eq!(answers(admin).await.len(), 2);
+    assert_eq!(ran(), before + 1);
+    agent.cut().await;
+
+    // The alert carries its answers and stays open: the script does not judge itself.
+    let (_, alerts) = send("GET", &format!("{device}/alerts"), None).await;
+    let shown = alerts
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|shown| shown["id"] == alert.to_string())
+        .unwrap()
+        .clone();
+    assert_eq!(shown["resolved_at"], Value::Null);
+    assert_eq!(
+        (
+            &shown["runs"][0]["status"],
+            &shown["runs"][0]["exit_code"],
+            &shown["runs"][0]["script"]
+        ),
+        (&json!("exited"), &json!(4), &json!("Futás javító"))
+    );
+    let (_, listed) = send("GET", &rules, None).await;
+    assert_eq!(
+        (&listed[0]["runs"], &listed[0]["failed"]),
+        (&json!(2), &json!(1))
+    );
+    let off = Some(json!({ "enabled": false }));
+    assert_eq!(
+        send("PUT", &one, off.clone()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(send("PUT", &one, off).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(send("DELETE", &one, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(send("GET", &rules, None).await.1, json!([]));
+    for cleanup in [
+        "DELETE FROM midas.script_runs WHERE tenant_id = $1 AND alert_id = $2",
+        "DELETE FROM midas.alerts WHERE tenant_id = $1 AND id = $2",
+    ] {
+        sqlx::query(cleanup)
+            .bind(ctx.tenant)
+            .bind(alert)
+            .execute(&mut *admin)
+            .await
+            .unwrap();
+    }
+}

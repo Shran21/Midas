@@ -355,6 +355,8 @@ pub struct RunSummary {
     pub job_id: Option<Uuid>,
     pub due_at: Option<i64>,
     pub expires_at: Option<i64>,
+    /// The alert it answered, when a rule started it.
+    pub alert_id: Option<Uuid>,
 }
 crate::database::postgres_row!(RunSummary {
     id,
@@ -371,7 +373,8 @@ crate::database::postgres_row!(RunSummary {
     finished_at,
     job_id,
     due_at,
-    expires_at
+    expires_at,
+    alert_id
 });
 
 #[derive(Debug, Serialize)]
@@ -399,7 +402,7 @@ pub struct Runnable {
 macro_rules! run_sql {
     ($tail:literal) => {
         concat!(
-            "SELECT r.id, r.script_id, s.name, r.version, o.display_name AS operator, r.identity, r.status, r.reason, r.exit_code, extract(epoch FROM r.created_at)::bigint AS created_at, extract(epoch FROM r.started_at)::bigint AS started_at, extract(epoch FROM r.finished_at)::bigint AS finished_at, r.job_id, extract(epoch FROM r.due_at)::bigint AS due_at, extract(epoch FROM r.expires_at)::bigint AS expires_at FROM midas.script_runs r JOIN midas.scripts s ON s.tenant_id = r.tenant_id AND s.id = r.script_id LEFT JOIN midas.operators o ON o.id = r.operator_id ",
+            "SELECT r.id, r.script_id, s.name, r.version, o.display_name AS operator, r.identity, r.status, r.reason, r.exit_code, extract(epoch FROM r.created_at)::bigint AS created_at, extract(epoch FROM r.started_at)::bigint AS started_at, extract(epoch FROM r.finished_at)::bigint AS finished_at, r.job_id, extract(epoch FROM r.due_at)::bigint AS due_at, extract(epoch FROM r.expires_at)::bigint AS expires_at, r.alert_id FROM midas.script_runs r JOIN midas.scripts s ON s.tenant_id = r.tenant_id AND s.id = r.script_id LEFT JOIN midas.operators o ON o.id = r.operator_id ",
             $tail
         )
     };

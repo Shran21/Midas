@@ -85,6 +85,8 @@ names!(Action {
     ScriptArchive => "script.archive",
     ScriptJobCreate => "script.job_create",
     ScriptJobCancel => "script.job_cancel",
+    RemediationCreate => "remediation.create",
+    RemediationChange => "remediation.change",
     ScriptRunRequest => "script.run_request",
     ScriptRunGranted => "script.run_granted",
     ScriptRunEnd => "script.run_end",

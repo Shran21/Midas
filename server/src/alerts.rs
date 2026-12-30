@@ -275,6 +275,15 @@ pub struct AlertView {
     pub notifications_sent: i64,
     pub notifications_pending: i64,
     pub notifications_failed: i64,
+    /// The scripts that answered it, as a JSON list, newest first.
+    #[serde(serialize_with = "json")]
+    pub runs: String,
+}
+
+fn json<S: serde::Serializer>(text: &str, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    serde_json::from_str::<serde_json::Value>(text)
+        .map_err(serde::ser::Error::custom)?
+        .serialize(serializer)
 }
 crate::database::postgres_row!(AlertView {
     id,
@@ -291,7 +300,8 @@ crate::database::postgres_row!(AlertView {
     acknowledged_by,
     notifications_sent,
     notifications_pending,
-    notifications_failed
+    notifications_failed,
+    runs
 });
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -410,7 +420,7 @@ impl Enrollment {
             .authorize_view(&identity, target, Permission::MonitorRead)
             .await?;
         let mut tx = self.tenant_tx(tenant).await?;
-        let alerts = sqlx::query_as("SELECT a.id, a.device_id, d.name AS device_name, a.kind, a.severity, a.summary, extract(epoch FROM a.opened_at)::bigint AS opened_at, extract(epoch FROM a.last_seen_at)::bigint AS last_seen_at, a.occurrences, extract(epoch FROM a.resolved_at)::bigint AS resolved_at, extract(epoch FROM a.acknowledged_at)::bigint AS acknowledged_at, a.acknowledged_by, count(n.id) FILTER (WHERE n.status = 'sent') AS notifications_sent, count(n.id) FILTER (WHERE n.status = 'pending') AS notifications_pending, count(n.id) FILTER (WHERE n.status = 'failed') AS notifications_failed FROM midas.alerts a JOIN midas.devices d ON d.id = a.device_id LEFT JOIN midas.alert_notifications n ON n.alert_id = a.id WHERE NOT $1 OR a.resolved_at IS NULL GROUP BY a.tenant_id, a.id, d.name ORDER BY a.opened_at DESC LIMIT 200")
+        let alerts = sqlx::query_as("SELECT a.id, a.device_id, d.name AS device_name, a.kind, a.severity, a.summary, extract(epoch FROM a.opened_at)::bigint AS opened_at, extract(epoch FROM a.last_seen_at)::bigint AS last_seen_at, a.occurrences, extract(epoch FROM a.resolved_at)::bigint AS resolved_at, extract(epoch FROM a.acknowledged_at)::bigint AS acknowledged_at, a.acknowledged_by, count(n.id) FILTER (WHERE n.status = 'sent') AS notifications_sent, count(n.id) FILTER (WHERE n.status = 'pending') AS notifications_pending, count(n.id) FILTER (WHERE n.status = 'failed') AS notifications_failed, (SELECT coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'script', s.name, 'version', r.version, 'status', r.status, 'reason', r.reason, 'exit_code', r.exit_code, 'created_at', extract(epoch FROM r.created_at)::bigint) ORDER BY r.created_at DESC), '[]')::text FROM midas.script_runs r JOIN midas.scripts s ON s.tenant_id = r.tenant_id AND s.id = r.script_id WHERE r.tenant_id = a.tenant_id AND r.alert_id = a.id) AS runs FROM midas.alerts a JOIN midas.devices d ON d.id = a.device_id LEFT JOIN midas.alert_notifications n ON n.alert_id = a.id WHERE NOT $1 OR a.resolved_at IS NULL GROUP BY a.tenant_id, a.id, d.name ORDER BY a.opened_at DESC LIMIT 200")
             .bind(open_only).fetch_all(&mut *tx).await?;
         tx.commit().await?;
         Ok(alerts)

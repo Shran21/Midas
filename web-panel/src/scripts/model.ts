@@ -74,6 +74,8 @@ export type RunSummary = {
   job_id: string | null;
   due_at: number | null;
   expires_at: number | null;
+  /** The alert it answered, when a rule started it. */
+  alert_id: string | null;
 };
 export type RunView = RunSummary & {
   parameters: { name: string; value?: string; secret: boolean }[];

@@ -147,6 +147,7 @@ struct WaitingRow {
     script: Uuid,
     version: i32,
     operator: Uuid,
+    outside_window: bool,
     name: String,
     archived: bool,
     language: String,
@@ -160,6 +161,7 @@ crate::database::postgres_row!(WaitingRow {
     script,
     version,
     operator,
+    outside_window,
     name,
     archived,
     language,
@@ -169,7 +171,7 @@ crate::database::postgres_row!(WaitingRow {
 });
 
 /// The columns that name a run in the audit.
-struct RunName {
+pub(crate) struct RunName {
     id: Uuid,
     device: Uuid,
     script: Uuid,
@@ -204,7 +206,12 @@ macro_rules! returning {
     };
 }
 
-async fn record_end(tx: &mut Tx<'_>, tenant: Uuid, run: &RunName, ending: &Settled) -> Result<()> {
+pub(crate) async fn record_end(
+    tx: &mut Tx<'_>,
+    tenant: Uuid,
+    run: &RunName,
+    ending: &Settled,
+) -> Result<()> {
     let outcome = match (ending.status, ending.code) {
         ("exited", Some(0)) | ("cancelled", _) => Outcome::Success,
         ("refused" | "expired", _) => Outcome::Denied,
@@ -232,7 +239,7 @@ async fn record_end(tx: &mut Tx<'_>, tenant: Uuid, run: &RunName, ending: &Settl
 
 /// What the agent's record makes of a run whose end was not heard.
 #[derive(Debug, PartialEq, Eq)]
-struct Settled {
+pub(crate) struct Settled {
     status: &'static str,
     reason: Option<&'static str>,
     code: Option<i32>,
@@ -240,7 +247,7 @@ struct Settled {
 }
 
 impl Settled {
-    const fn new(status: &'static str, reason: Option<&'static str>) -> Self {
+    pub(crate) const fn new(status: &'static str, reason: Option<&'static str>) -> Self {
         Self {
             status,
             reason,
@@ -441,6 +448,9 @@ impl Enrollment {
     pub async fn script_tick(self: &Arc<Self>) -> Result<()> {
         for tenant in self.tenants().await? {
             // One customer's trouble does not stop the others' jobs.
+            if let Err(error) = self.remediation_round(tenant).await {
+                tracing::error!(%tenant, ?error, "alerts could not be answered");
+            }
             if let Err(error) = self.script_round(tenant).await {
                 tracing::error!(%tenant, ?error, "script scheduling failed");
             }
@@ -486,7 +496,7 @@ impl Enrollment {
         // The agent's record is asked only while it surely still has it.
         let lost: Vec<(Uuid, Uuid)> = sqlx::query_as("SELECT DISTINCT ON (device_id) device_id, id FROM midas.script_runs WHERE status = 'lost' AND NOT settled AND created_at > clock_timestamp() - interval '30 days' ORDER BY device_id, created_at")
             .fetch_all(&mut *tx).await?;
-        let waiting: Vec<WaitingRow> = sqlx::query_as("SELECT r.id, r.device_id AS device, r.script_id AS script, r.version, j.operator_id AS operator, s.name, s.archived, v.language, v.body, v.timeout_seconds AS timeout, r.parameters::text AS parameters FROM midas.script_runs r JOIN midas.script_jobs j ON j.tenant_id = r.tenant_id AND j.id = r.job_id JOIN midas.scripts s ON s.tenant_id = r.tenant_id AND s.id = r.script_id JOIN midas.script_versions v ON v.tenant_id = r.tenant_id AND v.script_id = r.script_id AND v.version = r.version WHERE r.status = 'waiting' ORDER BY r.due_at, r.created_at, r.id LIMIT $1")
+        let waiting: Vec<WaitingRow> = sqlx::query_as("SELECT r.id, r.device_id AS device, r.script_id AS script, r.version, r.operator_id AS operator, r.outside_window, s.name, s.archived, v.language, v.body, v.timeout_seconds AS timeout, r.parameters::text AS parameters FROM midas.script_runs r JOIN midas.scripts s ON s.tenant_id = r.tenant_id AND s.id = r.script_id JOIN midas.script_versions v ON v.tenant_id = r.tenant_id AND v.script_id = r.script_id AND v.version = r.version WHERE r.status = 'waiting' AND r.operator_id IS NOT NULL ORDER BY r.due_at, r.created_at, r.id LIMIT $1")
             .bind(ROUND).fetch_all(&mut *tx).await?;
         tx.commit().await?;
         for (device, run) in &lost {
@@ -533,11 +543,13 @@ impl Enrollment {
         tenant: Uuid,
         row: &WaitingRow,
     ) -> Result<std::result::Result<Reserved, &'static str>> {
-        let mut tx = self.tenant_tx(tenant).await?;
-        let blocked = maintenance::blocked(&mut tx, row.device, row.timeout.into()).await?;
-        tx.commit().await?;
-        if let Some(reason) = blocked {
-            return Ok(Err(reason));
+        if !row.outside_window {
+            let mut tx = self.tenant_tx(tenant).await?;
+            let blocked = maintenance::blocked(&mut tx, row.device, row.timeout.into()).await?;
+            tx.commit().await?;
+            if let Some(reason) = blocked {
+                return Ok(Err(reason));
+            }
         }
         let identity = AgentIdentity {
             tenant,

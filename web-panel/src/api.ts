@@ -19,6 +19,7 @@ import type {
   VersionSpec,
   VersionView,
 } from "./scripts/model";
+import type { NewRemediation, Remediation } from "./scripts/remediation";
 
 export type Method =
   | "passkey"
@@ -188,6 +189,12 @@ export type MetricsView = {
     disk_total: number;
   }[];
 };
+export type AlertRun = Pick<RunSummary, "status" | "reason" | "exit_code"> & {
+  id: string;
+  script: string;
+  version: number;
+  created_at: number;
+};
 export type AlertView = {
   id: string;
   device_id: string;
@@ -204,6 +211,8 @@ export type AlertView = {
   notifications_sent: number;
   notifications_pending: number;
   notifications_failed: number;
+  /** The scripts that answered it, newest first. */
+  runs: AlertRun[];
 };
 export type Group = { id: string; name: string; priority: number };
 export type PendingDevice = {
@@ -632,6 +641,30 @@ export const api = {
     }),
   cancelScriptJob: (tenant: string, job: string, csrf: string) =>
     request<void>(`/api/tenants/${tenant}/script-jobs/${job}`, {
+      method: "DELETE",
+      csrf,
+    }),
+  remediations: (tenant: string) =>
+    request<Remediation[]>(`/api/tenants/${tenant}/remediations`),
+  createRemediation: (tenant: string, body: NewRemediation, csrf: string) =>
+    request<{ id: string }>(`/api/tenants/${tenant}/remediations`, {
+      method: "POST",
+      body,
+      csrf,
+    }),
+  switchRemediation: (
+    tenant: string,
+    rule: string,
+    enabled: boolean,
+    csrf: string,
+  ) =>
+    request<void>(`/api/tenants/${tenant}/remediations/${rule}`, {
+      method: "PUT",
+      body: { enabled },
+      csrf,
+    }),
+  removeRemediation: (tenant: string, rule: string, csrf: string) =>
+    request<void>(`/api/tenants/${tenant}/remediations/${rule}`, {
       method: "DELETE",
       csrf,
     }),

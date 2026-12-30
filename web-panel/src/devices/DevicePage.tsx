@@ -21,7 +21,9 @@ import { DeviceWindow } from "../maintenance/DeviceWindow";
 import { DevicePatches } from "../patches/DevicePatches";
 import { SessionPicker } from "../remote/SessionPicker";
 import { errorText } from "../SignIn";
+import { scriptCopy } from "../scripts/copy";
 import { DeviceScripts } from "../scripts/DeviceScripts";
+import { remediationCopy } from "../scripts/remediation";
 import { UnattendedPolicy } from "../unattended/UnattendedPolicy";
 import {
   actionIcons,
@@ -887,6 +889,17 @@ export function AlertTable({
                   {alert.acknowledged_at &&
                     ` · ${t.acknowledgedAt}: ${moment(alert.acknowledged_at, language)}`}
                 </span>
+                {alert.runs.length > 0 && (
+                  <ul className="scripts-devices">
+                    {alert.runs.map((run) => (
+                      <li key={run.id}>
+                        {remediationCopy[language].answered(run.script)} (
+                        {moment(run.created_at, language)}):{" "}
+                        {scriptCopy[language].status(run)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </span>
               {!alert.resolved_at && !alert.acknowledged_at && allowed && (
                 <button
