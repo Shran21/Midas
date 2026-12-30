@@ -16,6 +16,8 @@ use super::{Event, Exit, Job};
 const POLL: Duration = Duration::from_millis(20);
 /// After the script itself ended, a program it left behind may hold its output open this long.
 const DRAIN: Duration = Duration::from_secs(2);
+/// A program that was just ended still holds its working directory for a moment on Windows.
+const RELEASE: Duration = Duration::from_secs(5);
 const BLOCK: usize = 16 * 1024;
 
 /// Every process the script started, itself included.
@@ -53,8 +55,16 @@ impl Workplace {
 
 impl Drop for Workplace {
     fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_dir_all(&self.0) {
-            tracing::warn!(%error, "script directory not removed");
+        let until = Instant::now() + RELEASE;
+        while let Err(error) = std::fs::remove_dir_all(&self.0) {
+            if error.kind() == io::ErrorKind::NotFound {
+                return;
+            }
+            if Instant::now() >= until {
+                tracing::warn!(%error, "script directory not removed");
+                return;
+            }
+            std::thread::sleep(POLL);
         }
     }
 }
@@ -163,5 +173,32 @@ fn forward(
             Err(failure) if failure.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => return,
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn a_folder_still_held_for_a_moment_is_removed_all_the_same() {
+        let path = std::env::temp_dir().join(format!("midas-workplace-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        let file = path.join("script.cmd");
+        std::fs::write(&file, "secret").unwrap();
+        // Nobody may delete the file while this handle is open.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&file)
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(held);
+        });
+        drop(Workplace(path.clone()));
+        assert!(!path.exists());
+        release.join().unwrap();
     }
 }
