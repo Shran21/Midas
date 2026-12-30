@@ -94,6 +94,9 @@ pub struct Arguments {
     /// Directory of the built web panel; without it only the API is served.
     #[arg(long, env = "MIDAS_WEB_DIR")]
     pub web_dir: Option<PathBuf>,
+    /// Folder beside the backups for notes of revoked credentials.
+    #[arg(long, env = "MIDAS_REVOCATION_DIR")]
+    pub revocation_dir: Option<PathBuf>,
     /// Existing private directory for uploaded installers; without it there is no package library.
     #[arg(long, env = "MIDAS_PACKAGE_DIR")]
     pub package_dir: Option<PathBuf>,

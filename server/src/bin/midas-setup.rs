@@ -5,7 +5,7 @@ use midas_server::{
     auth::{AuthError, setup},
     checkpoints::{self, Evidence, Kind},
     database::{self, Database},
-    install::Layout,
+    install::{Layout, backup},
     transport::TransportError,
 };
 use zeroize::Zeroizing;
@@ -48,12 +48,49 @@ enum Action {
         #[command(subcommand)]
         action: Audit,
     },
+    /// Encrypted backups: make one now, or a new key for them.
+    Backup {
+        #[command(subcommand)]
+        action: Backup,
+    },
+    /// Set up this freshly installed machine from a backup of the server.
+    Restore {
+        /// The backup file.
+        #[arg(long)]
+        from: PathBuf,
+        /// File with the recovery key, AGE-SECRET-KEY-1...
+        #[arg(long)]
+        key_file: PathBuf,
+        /// The server's own key, as it was noted together with the recovery key.
+        #[arg(long)]
+        signed_by: String,
+        /// Settings for the new machine, when its addresses or folders differ.
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// The notes of revoked devices; without this, the folder "revoked" beside the backup.
+        #[arg(long)]
+        revoked: Option<PathBuf>,
+        /// Go on without the notes: devices revoked after the backup are let in again.
+        #[arg(long, conflicts_with = "revoked")]
+        without_revoked: bool,
+        /// Give up the data of MIDAS that the database on this machine already has.
+        #[arg(long)]
+        replace: bool,
+    },
     /// Check every part of the installation.
     Check {
         /// Also send a test message to this address.
         #[arg(long)]
         mail: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum Backup {
+    /// Make a backup now.
+    Run,
+    /// Make a new recovery key; earlier backups still need the earlier one.
+    Key,
 }
 
 #[derive(Subcommand)]
@@ -68,6 +105,9 @@ enum Audit {
         /// The public key as it was noted when the server was set up.
         #[arg(long)]
         key: String,
+        /// Number of a checkpoint made after a restoration you know about.
+        #[arg(long)]
+        restored: Vec<i64>,
     },
 }
 
@@ -88,12 +128,54 @@ async fn main() -> ExitCode {
             .map(|key| println!("{key}"))
             .map_err(Into::into),
         Action::Audit {
-            action: Audit::Verify { checkpoints, key },
-        } => match verify(&layout, checkpoints, &key).await {
+            action:
+                Audit::Verify {
+                    checkpoints,
+                    key,
+                    restored,
+                },
+        } => match verify(&layout, checkpoints, &key, &restored).await {
             Ok(true) => Ok(()),
             Ok(false) => return ExitCode::FAILURE,
             Err(error) => Err(error),
         },
+        Action::Backup {
+            action: Backup::Run,
+        } => layout
+            .back_up_now()
+            .map(|path| println!("{}", path.display()))
+            .map_err(Into::into),
+        Action::Backup {
+            action: Backup::Key,
+        } => new_key(&layout).map_err(Into::into),
+        Action::Restore {
+            from,
+            key_file,
+            signed_by,
+            config,
+            revoked,
+            without_revoked,
+            replace,
+        } => {
+            let revoked = match (revoked, without_revoked) {
+                (Some(folder), _) => Some(folder),
+                (None, true) => None,
+                (None, false) => Some(from.with_file_name(backup::REVOKED)),
+            };
+            restore(
+                &layout,
+                &key_file,
+                backup::Request {
+                    from: &from,
+                    key: "",
+                    signed_by: &signed_by,
+                    config: config.as_deref(),
+                    revoked: revoked.as_deref(),
+                    replace,
+                },
+            )
+            .await
+        }
         Action::Check { mail } => match layout.check(mail.as_deref()).await {
             Ok(true) => Ok(()),
             Ok(false) => return ExitCode::FAILURE,
@@ -111,6 +193,10 @@ async fn main() -> ExitCode {
 
 async fn install(layout: &Layout, config: PathBuf) -> Result<(), TransportError> {
     layout.install(&config).await?;
+    if layout.needs_backup_key() {
+        new_key(layout)?;
+        println!("First backup: {}\n", layout.back_up_now()?.display());
+    }
     let (url, origin) = layout.link_target()?;
     let database = Database::connect(&url, true, 1).await?;
     let token = setup::issue_token(&database, lifetime()?).await;
@@ -127,7 +213,61 @@ async fn install(layout: &Layout, config: PathBuf) -> Result<(), TransportError>
     Ok(())
 }
 
-async fn verify(layout: &Layout, folder: PathBuf, key: &str) -> Result<bool, TransportError> {
+fn new_key(layout: &Layout) -> Result<(), String> {
+    let key = layout.new_backup_key()?;
+    println!(
+        "Keep these two away from this server. Nobody can restore a backup without them, and the \
+         recovery key is not shown again:\n  recovery key: {}\n  server's key: {}\n",
+        *key,
+        layout.audit_key()?
+    );
+    Ok(())
+}
+
+async fn restore(
+    layout: &Layout,
+    key_file: &std::path::Path,
+    request: backup::Request<'_>,
+) -> Result<(), TransportError> {
+    let text = Zeroizing::new(
+        std::fs::read_to_string(key_file)
+            .map_err(|error| format!("{} cannot be read: {error}", key_file.display()))?,
+    );
+    // The file may also have the comments and the public half that age-keygen writes.
+    let key = text
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("AGE-SECRET-KEY-"))
+        .ok_or("the key file has no line with AGE-SECRET-KEY-1...")?;
+    if let Some(folder) = request.revoked
+        && !folder.is_dir()
+    {
+        return Err(format!(
+            "{} is missing. It says which devices were revoked after the backup; give its place \
+             with --revoked, or let those devices in again with --without-revoked",
+            folder.display()
+        )
+        .into());
+    }
+    let without = request.revoked.is_none();
+    layout.restore(backup::Request { key, ..request }).await?;
+    println!(
+        "The server is restored. An emergency stop holds for all of it: sign in, look through the \
+         devices, the operators and their roles, then lift it.\n\
+         The earlier server must not start again: both would answer to the same devices."
+    );
+    if without {
+        println!("Devices revoked after the backup can connect again. Revoke them once more.");
+    }
+    Ok(())
+}
+
+async fn verify(
+    layout: &Layout,
+    folder: PathBuf,
+    key: &str,
+    known: &[i64],
+) -> Result<bool, TransportError> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(&folder)? {
         let entry = entry?;
@@ -158,6 +298,15 @@ async fn verify(layout: &Layout, folder: PathBuf, key: &str) -> Result<bool, Tra
     for number in &evidence.absent {
         println!("NOT KEPT    checkpoint {number}");
     }
+    for setback in &evidence.setbacks {
+        println!(
+            "SET BACK    checkpoint {} of {}: the server returned to its backup of {}",
+            setback.number, setback.at, setback.backup_at
+        );
+        for (chain, from, to) in &setback.lost {
+            println!("LOST        {chain}: entries {from} to {to}, logged after that backup");
+        }
+    }
     for finding in &report.findings {
         let what = match finding.kind {
             Kind::Rewritten => "REWRITTEN  ",
@@ -176,7 +325,11 @@ async fn verify(layout: &Layout, folder: PathBuf, key: &str) -> Result<bool, Tra
     }
     let clean = report.findings.is_empty()
         && evidence.rejected.is_empty()
-        && evidence.contradictions.is_empty();
+        && evidence.contradictions.is_empty()
+        && evidence
+            .setbacks
+            .iter()
+            .all(|setback| known.contains(&setback.number));
     println!(
         "{}",
         match (clean, evidence.absent.is_empty()) {

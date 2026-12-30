@@ -132,6 +132,17 @@ impl Enrollment {
         })
     }
 
+    /// How the backups of the whole server are doing.
+    pub async fn platform_backup(
+        &self,
+        sessions: &Sessions,
+        token: &SessionToken,
+    ) -> Result<Option<crate::install::backup::State>> {
+        let identity = sessions.validate(token, false).await?;
+        platform_admin(&self.pool, &identity, false).await?;
+        Ok(crate::install::backup::read_state(&self.pool).await?)
+    }
+
     async fn active_stop(&self, scope: Option<Uuid>) -> Result<Option<Stop>> {
         Ok(sqlx::query_as("SELECT s.reason, o.display_name AS started_by, extract(epoch FROM s.started_at)::bigint AS started_at FROM midas.emergency_stops s LEFT JOIN midas.operators o ON o.id = s.started_by WHERE s.lifted_at IS NULL AND s.tenant_id IS NOT DISTINCT FROM $1")
             .bind(scope).fetch_optional(&self.pool).await?)

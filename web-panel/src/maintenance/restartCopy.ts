@@ -59,7 +59,9 @@ const hu = {
       case "returned":
         return "Újraindult és visszatért";
       case "cancelled":
-        return "Visszavonva vagy megszakítva";
+        return reason === "restored"
+          ? "Visszavonva a szerver visszaállításakor"
+          : "Visszavonva vagy megszakítva";
       case "expired":
         return "Lejárt, nem indult újra";
       case "refused":
@@ -142,7 +144,9 @@ const en: {
       case "returned":
         return "Restarted and returned";
       case "cancelled":
-        return "Withdrawn or interrupted";
+        return reason === "restored"
+          ? "Withdrawn when the server was restored"
+          : "Withdrawn or interrupted";
       case "expired":
         return "Expired without a restart";
       case "refused":

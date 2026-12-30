@@ -180,6 +180,7 @@ export const auditCopy: Record<Language, AuditText> = {
       "domain.join_verify": "Tartományi tagság igazolása",
       "emergency.stop": "Vészleállítás indítása",
       "emergency.lift": "Vészleállítás feloldása",
+      "server.restore": "Szerver visszaállítása mentésből",
     },
   },
   en: {
@@ -319,6 +320,7 @@ export const auditCopy: Record<Language, AuditText> = {
       "domain.join_verify": "Domain membership confirmed",
       "emergency.stop": "Emergency stop started",
       "emergency.lift": "Emergency stop lifted",
+      "server.restore": "Server restored from a backup",
     },
   },
 };

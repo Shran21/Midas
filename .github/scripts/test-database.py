@@ -66,6 +66,7 @@ with tempfile.TemporaryDirectory(prefix='midas-postgres-', dir=temporary_root) a
         run('pg_ctl', '-D', data, '-l', work / 'postgres.log', '-o', f'-h 127.0.0.1 -p {port}', '-w', 'start')
         started = True
         run('createdb', '-h', '127.0.0.1', '-p', port, '-U', 'midas_test_admin', 'midas_test_isolation')
+        environment['MIDAS_TEST_POSTGRES_BIN'] = str(binary_path)
         environment['MIDAS_TEST_DATABASE_ADMIN_URL'] = f'postgresql://midas_test_admin:{password}@127.0.0.1:{port}/midas_test_isolation'
         result = stream(command, environment)
     finally:

@@ -162,7 +162,9 @@ const hu = {
           ? "Leállt, mert megszakadt a kapcsolat"
           : run.reason === "resolved"
             ? "Visszavonva indulás előtt, mert már nem volt rá szükség"
-            : "Leállítva";
+            : run.reason === "restored"
+              ? "Visszavonva a szerver visszaállításakor; azóta lefuthatott"
+              : "Leállítva";
       case "lost":
         return run.reason === "interrupted"
           ? "Elindult, de megszakadt; az eredmény nem ismert"
@@ -344,7 +346,9 @@ const en: {
           ? "Stopped because the connection broke"
           : run.reason === "resolved"
             ? "Withdrawn before it started, because it was no longer needed"
-            : "Stopped";
+            : run.reason === "restored"
+              ? "Withdrawn when the server was restored; it may have run since"
+              : "Stopped";
       case "lost":
         return run.reason === "interrupted"
           ? "Started but was interrupted; the result is unknown"

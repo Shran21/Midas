@@ -1,4 +1,5 @@
 import type { AuditPage, AuditQuery, AuditState } from "./audit/model";
+import type { BackupState } from "./backup/model";
 import type { JoinPlan } from "./domain/model";
 import type { Ended, Stops } from "./halt/model";
 import type {
@@ -665,6 +666,7 @@ export const api = {
       `${tenant ? `/api/tenants/${tenant}` : "/api/platform"}/audit/search`,
       { method: "POST", body, csrf },
     ),
+  backup: () => request<BackupState>("/api/platform/backup"),
   emergencyStops: (tenant: string | null) =>
     request<Stops>(
       `${tenant ? `/api/tenants/${tenant}` : "/api/platform"}/emergency-stop`,

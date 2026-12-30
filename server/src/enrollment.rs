@@ -326,6 +326,8 @@ pub struct Enrollment {
     pub(crate) terminal_live: crate::script_runs::Live,
     pub(crate) pool: PgPool,
     pub(crate) authorizer: Authorizer,
+    /// Wakes whoever notes revocations outside the database.
+    pub revoked: Arc<tokio::sync::Notify>,
     authority: Authority,
     live: Live,
     /// Tenants whose device list changed; the panel refetches what the operator may see.
@@ -345,6 +347,7 @@ impl Enrollment {
             pool: database.pool().clone(),
             authorizer: Authorizer::new(database),
             authority,
+            revoked: Arc::default(),
             halt: crate::halt::shared(),
             remote_sessions: Default::default(),
             script_agents: Default::default(),
@@ -737,6 +740,7 @@ impl Enrollment {
             .await?;
         tx.commit().await?;
         self.signal(device, |signal| signal.revoked = true);
+        self.revoked.notify_one();
         self.changed(tenant);
         Ok(())
     }

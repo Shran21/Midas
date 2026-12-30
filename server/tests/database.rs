@@ -30,6 +30,8 @@ mod remote_grants;
 mod remote_sessions;
 #[path = "support/remote_transport.rs"]
 mod remote_transport;
+#[path = "support/restored.rs"]
+mod restored;
 #[path = "support/script_runs.rs"]
 mod script_runs;
 #[path = "support/scripts.rs"]
@@ -395,6 +397,8 @@ async fn postgres_isolates_tenants_and_reused_connections() {
     directory::verify(&authentication_database, &mut admin).await;
     enrollment::verify(&authentication_database, &mut admin).await;
     checkpoints::verify(&authentication_database, &mut admin).await;
+    let urls = [url.as_str(), &runtime_url, &migrator_url];
+    restored::verify(&authentication_database, &mut admin, urls).await;
     checkpoints::no_secrets(&mut admin).await;
     authentication_database.close().await;
     pool.close().await;

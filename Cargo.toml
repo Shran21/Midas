@@ -28,6 +28,7 @@ hex = "0.4"
 hmac = "0.13"
 md-5 = "0.11"
 sha1 = "0.11"
+bech32 = { version = "0.12", default-features = false, features = ["alloc"] }
 base64 = "0.22"
 sha2 = "0.11"
 totp-rs = { version = "6", default-features = false, features = ["std", "otpauth", "zeroize"] }
@@ -39,7 +40,8 @@ zeroize = { version = "1", features = ["derive"] }
 axum = { version = "0.8.9", features = ["ws"] }
 tokio-tungstenite = "0.29"
 prost = "0.14"
-time = "0.3"
+time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
+tar = { version = "0.4", default-features = false }
 sysinfo = { version = "0.40.1", default-features = false, features = ["system", "disk", "network", "user"] }
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }

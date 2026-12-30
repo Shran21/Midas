@@ -48,6 +48,17 @@ pub struct Body {
     /// Hash of the previous checkpoint's body, so that a missing one is noticed.
     pub previous: String,
     pub chains: Vec<Chain>,
+    /// Only the first one after the server returned to a backup has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored: Option<Restored>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Restored {
+    pub backup_at: String,
+    /// The last checkpoint the backup knew; those between it and this one tell of a lost past.
+    pub after: i64,
 }
 
 /// What leaves the server: the exact signed text, its signature and the key to compare.
@@ -69,8 +80,15 @@ fn decode(text: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
-fn signed(body: &str) -> Vec<u8> {
-    [DOMAIN, body.as_bytes()].concat()
+fn signed(domain: &[u8], body: &str) -> Vec<u8> {
+    [domain, body.as_bytes()].concat()
+}
+
+/// The auditor's key as text, back in its own form.
+pub fn public_key(text: &str) -> Result<Vec<u8>, &'static str> {
+    decode(text)
+        .filter(|key| key.len() == 32)
+        .ok_or("the key is not an audit key of a MIDAS server")
 }
 
 pub struct Signer(Ed25519KeyPair);
@@ -88,11 +106,27 @@ impl Signer {
     }
 
     pub fn document(&self, body: String) -> Document {
+        self.seal(DOMAIN, body)
+    }
+
+    /// The domain keeps a signature from being taken for one of another kind.
+    pub fn seal(&self, domain: &[u8], body: String) -> Document {
         Document {
-            signature: encode(self.0.sign(&signed(&body)).as_ref()),
+            signature: encode(self.0.sign(&signed(domain, &body)).as_ref()),
             public_key: self.public_key(),
             body,
         }
+    }
+}
+
+impl Document {
+    /// The text, when this very key signed it.
+    pub fn open(self, domain: &[u8], key: &[u8]) -> Option<String> {
+        let signature = decode(&self.signature)?;
+        UnparsedPublicKey::new(&ED25519, key)
+            .verify(&signed(domain, &self.body), &signature)
+            .ok()?;
+        Some(self.body)
     }
 }
 
@@ -204,6 +238,13 @@ pub fn file_name(number: i64) -> String {
     format!("midas-audit-{number:09}.json")
 }
 
+pub fn number(file: &str) -> Option<i64> {
+    file.strip_prefix("midas-audit-")?
+        .strip_suffix(".json")?
+        .parse()
+        .ok()
+}
+
 /// Creates the file once; an existing one is never touched.
 fn write_once(folder: &std::path::Path, number: i64, text: &str) -> Result<(), String> {
     let path = folder.join(file_name(number));
@@ -269,9 +310,13 @@ impl Checkpoints {
             .await?;
         let last: Option<(i64, String, String, f64)> = sqlx::query_as("SELECT number, body, encode(hash, 'hex'), extract(epoch FROM clock_timestamp() - created_at)::float8 FROM midas.audit_checkpoints ORDER BY number DESC LIMIT 1")
             .fetch_optional(&mut *tx).await?;
-        let (number, before, previous) = match last {
+        let restored: Option<(i64, i64, String)> = sqlx::query_as("SELECT last_checkpoint, next_checkpoint, to_char(backup_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM midas.restorations ORDER BY restored_at DESC LIMIT 1")
+            .fetch_optional(&mut *tx).await?;
+        let known = last.as_ref().map_or(0, |(number, ..)| *number);
+        let restored = restored.filter(|(_, next, _)| known < *next);
+        let (mut number, before, previous) = match last {
             Some((number, body, hash, age)) => {
-                if age < self.every.as_secs_f64() {
+                if age < self.every.as_secs_f64() && restored.is_none() {
                     return Ok(None);
                 }
                 let before = serde_json::from_str::<Body>(&body).map(|body| body.chains);
@@ -283,6 +328,10 @@ impl Checkpoints {
             }
             None => (1, None, "0".repeat(64)),
         };
+        let restored = restored.map(|(after, next, backup_at)| {
+            number = next;
+            Restored { backup_at, after }
+        });
         let chains = heads(&mut tx).await?;
         if chains.is_empty() || before.as_ref() == Some(&chains) {
             return Ok(None);
@@ -296,6 +345,7 @@ impl Checkpoints {
             created_at: created_at.clone(),
             previous,
             chains,
+            restored,
         })
         .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
         let signature = decode(&self.signer.document(body.clone()).signature).unwrap_or_default();
@@ -512,6 +562,18 @@ pub struct Evidence {
     pub absent: Vec<i64>,
     /// Two checkpoints of the same number, or one that does not follow from the one before it.
     pub contradictions: Vec<i64>,
+    /// Returns to a backup, each with what the log had held by then.
+    pub setbacks: Vec<Setback>,
+}
+
+/// The server went back to a backup, and what was logged after it is gone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setback {
+    pub number: i64,
+    pub at: String,
+    pub backup_at: String,
+    /// Each chain with the entries that kept checkpoints prove to be lost.
+    pub lost: Vec<(String, i64, i64)>,
 }
 
 impl Evidence {
@@ -519,26 +581,18 @@ impl Evidence {
         files: impl IntoIterator<Item = (String, Vec<u8>)>,
         public_key: &str,
     ) -> Result<Self, &'static str> {
-        let key = decode(public_key)
-            .filter(|key| key.len() == 32)
-            .ok_or("the key is not an audit key of a MIDAS server")?;
+        let key = self::public_key(public_key)?;
         let mut evidence = Self::default();
         let mut found = std::collections::BTreeMap::<i64, (String, Body)>::new();
         for (name, bytes) in files {
             let checked = (bytes.len() <= MAX_DOCUMENT)
                 .then(|| serde_json::from_slice::<Document>(&bytes).ok())
                 .flatten()
-                .filter(|document| {
-                    decode(&document.signature).is_some_and(|signature| {
-                        UnparsedPublicKey::new(&ED25519, &key)
-                            .verify(&signed(&document.body), &signature)
-                            .is_ok()
-                    })
-                })
-                .and_then(|document| {
-                    let body: Body = serde_json::from_str(&document.body).ok()?;
+                .and_then(|document| document.open(DOMAIN, &key))
+                .and_then(|text| {
+                    let body: Body = serde_json::from_str(&text).ok()?;
                     (body.midas_audit_checkpoint == FORMAT && body.number > 0)
-                        .then_some((document.body, body))
+                        .then_some((text, body))
                 });
             let Some((text, body)) = checked else {
                 evidence.rejected.push(name);
@@ -553,8 +607,25 @@ impl Evidence {
             }
         }
         let mut before: Option<(i64, String)> = None;
+        let mut hashes = std::collections::HashMap::<i64, String>::new();
         for (number, (text, body)) in found {
-            if let Some((last, hash)) = &before {
+            if let Some(restored) = &body.restored {
+                evidence.set_back(&body, restored);
+                evidence.absent.retain(|absent| *absent <= restored.after);
+                let last = evidence.bodies.last().map_or(0, |body| body.number);
+                evidence
+                    .absent
+                    .extend((last + 1..=restored.after).filter(|gap| !hashes.contains_key(gap)));
+                evidence.absent.sort_unstable();
+                evidence.absent.dedup();
+                if restored.after >= number
+                    || hashes
+                        .get(&restored.after)
+                        .is_some_and(|hash| *hash != body.previous)
+                {
+                    evidence.contradictions.push(number);
+                }
+            } else if let Some((last, hash)) = &before {
                 evidence.absent.extend(last + 1..number);
                 if last + 1 == number && *hash != body.previous {
                     evidence.contradictions.push(number);
@@ -562,12 +633,48 @@ impl Evidence {
             } else {
                 evidence.absent.extend(1..number);
             }
-            before = Some((number, hex::encode(Sha256::digest(text.as_bytes()))));
+            let hash = hex::encode(Sha256::digest(text.as_bytes()));
+            hashes.insert(number, hash.clone());
+            before = Some((number, hash));
             evidence.bodies.push(body);
         }
         evidence.contradictions.sort_unstable();
         evidence.contradictions.dedup();
         Ok(evidence)
+    }
+
+    /// Sets the checkpoints of the lost past aside, after noting what they prove.
+    fn set_back(&mut self, body: &Body, restored: &Restored) {
+        let kept = self
+            .bodies
+            .partition_point(|body| body.number <= restored.after);
+        let gone = self.bodies.split_off(kept);
+        let length = |bodies: &[Body], name: &str| {
+            let lengths = bodies.iter().flat_map(|body| &body.chains);
+            lengths
+                .filter(|chain| chain.chain == name)
+                .map(|chain| chain.length)
+                .max()
+                .unwrap_or(0)
+        };
+        let names: std::collections::BTreeSet<_> = gone
+            .iter()
+            .flat_map(|body| &body.chains)
+            .map(|chain| chain.chain.clone())
+            .collect();
+        self.setbacks.push(Setback {
+            number: body.number,
+            at: body.created_at.clone(),
+            backup_at: restored.backup_at.clone(),
+            lost: names
+                .into_iter()
+                .map(|name| {
+                    let (from, to) = (length(&self.bodies, &name) + 1, length(&gone, &name));
+                    (name, from, to)
+                })
+                .filter(|(_, from, to)| from <= to)
+                .collect(),
+        });
     }
 
     pub fn len(&self) -> usize {
@@ -714,6 +821,7 @@ mod tests {
                 length: number * 10,
                 head: "ab".repeat(32),
             }],
+            restored: None,
         })
         .unwrap()
     }
@@ -773,6 +881,47 @@ mod tests {
         ]);
         assert_eq!(detached.contradictions, [2]);
         assert!(Evidence::read(vec![], "short").is_err());
+    }
+
+    #[test]
+    fn a_return_to_a_backup_shows_what_it_lost() {
+        let signer = Signer::new(&[1; 32]).unwrap();
+        let one = body(1, &"0".repeat(64));
+        let two = body(2, &hex::encode(Sha256::digest(&one)));
+        let three = body(3, &hex::encode(Sha256::digest(&two)));
+        let returned = |previous: &str, after: i64| {
+            let mut returned: Body = serde_json::from_str(&body(7, previous)).unwrap();
+            returned.restored = Some(Restored {
+                backup_at: "2026-12-31T01:30:00Z".into(),
+                after,
+            });
+            serde_json::to_string(&returned).unwrap()
+        };
+        let read = |files: &[&String]| {
+            let files = files.iter().map(|text| file(&signer, "x", text));
+            Evidence::read(files, &signer.public_key()).unwrap()
+        };
+        let seven = returned(&hex::encode(Sha256::digest(&one)), 1);
+        let evidence = read(&[&one, &two, &three, &seven]);
+        assert_eq!(
+            evidence.setbacks,
+            [Setback {
+                number: 7,
+                at: "2026-12-31T07:00:00Z".into(),
+                backup_at: "2026-12-31T01:30:00Z".into(),
+                lost: vec![(PLATFORM.into(), 11, 30)],
+            }]
+        );
+        assert_eq!(evidence.len(), 2, "the lost past is no evidence any more");
+        assert!(evidence.absent.is_empty() && evidence.contradictions.is_empty());
+        assert_eq!(read(&[&two, &seven]).absent, [1]);
+        assert_eq!(read(&[&one, &seven]).setbacks[0].lost, []);
+        for wrong in [returned(&"f".repeat(64), 1), returned(&"f".repeat(64), 7)] {
+            assert_eq!(read(&[&one, &wrong]).contradictions, [7]);
+        }
+        assert!(!one.contains("restored"), "older readers know the others");
+        assert_eq!(number(&file_name(41)), Some(41));
+        assert_eq!(number("midas-audit-x.json"), None);
     }
 
     #[test]

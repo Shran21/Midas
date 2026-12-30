@@ -15,6 +15,8 @@ use crate::{
     database,
 };
 
+mod age;
+pub mod backup;
 pub mod certificate;
 pub mod files;
 pub mod postgres;
@@ -170,6 +172,12 @@ impl Layout {
         if let Some(minutes) = audit.every_minutes {
             lines.push(("MIDAS_AUDIT_MINUTES", minutes.to_string()));
         }
+        if let Some(backup) = &settings.backup {
+            lines.push((
+                "MIDAS_REVOCATION_DIR",
+                path(backup.folder.join(backup::REVOKED)),
+            ));
+        }
         if let Some(mail) = &settings.mail {
             lines.extend([
                 ("MIDAS_SMTP_HOST", mail.host.clone()),
@@ -221,14 +229,8 @@ impl Layout {
                 before.web_host
             ));
         }
-        files::directory(&self.config, Access::Shared)?;
-        files::directory(&self.config.join("secrets"), Access::Shared)?;
-        files::directory(&self.state, Access::Service)?;
-        files::directory(&self.state.join("packages"), Access::Service)?;
-        files::directory(&self.state.join("acme"), Access::Service)?;
-        files::directory(&self.state.join("logs"), Access::Service)?;
-        files::directory(&self.backup, Access::Administrators)?;
-
+        backup::place_ready(&settings)?;
+        self.create_folders()?;
         if let Some(own) = &settings.certificate {
             step("Checking the certificate");
             self.take_certificate(&settings, &own.cert, &own.key, own.ca.as_deref())?;
@@ -236,7 +238,28 @@ impl Layout {
         step("Creating the keys");
         self.create_secrets(&settings)?;
         step("Preparing the database");
-        let cluster = self.cluster(&settings);
+        self.prepare_database(&settings)?;
+        files::write(&self.settings(), text.as_bytes(), Access::Administrators)?;
+        self.bring_up(true).await
+    }
+
+    fn create_folders(&self) -> Result<()> {
+        for (folder, access) in [
+            (self.config.clone(), Access::Shared),
+            (self.config.join("secrets"), Access::Shared),
+            (self.state.clone(), Access::Service),
+            (self.state.join("packages"), Access::Service),
+            (self.state.join("acme"), Access::Service),
+            (self.state.join("logs"), Access::Service),
+            (self.backup.clone(), Access::Administrators),
+        ] {
+            files::directory(&folder, access)?;
+        }
+        Ok(())
+    }
+
+    fn prepare_database(&self, settings: &Settings) -> Result<()> {
+        let cluster = self.cluster(settings);
         cluster.start()?;
         let verifier = |name: &str| -> Result<String> {
             let password = Zeroizing::new(
@@ -247,33 +270,32 @@ impl Layout {
         cluster.prepare(
             &verifier("migrate.password")?,
             &verifier("database.password")?,
-        )?;
-        files::write(&self.settings(), text.as_bytes(), Access::Administrators)?;
-        if let Some(relay) = &settings.relay
-            && !system::BRINGS_THE_RELAY
-        {
-            step("Configuring the relay");
-            self.configure_relay(relay)?;
-        }
-        system::open_ports(&settings)?;
-        self.upgrade().await
+        )
     }
 
     /// Brings the database to this version and starts the service; also what the packages run.
     pub async fn upgrade(&self) -> Result<()> {
         system::supported()?;
-        let result = self.bring_up_to_date().await;
+        self.bring_up(false).await
+    }
+
+    async fn bring_up(&self, new: bool) -> Result<()> {
+        let result = async {
+            let settings = self.read_settings()?;
+            self.update_database(&settings).await?;
+            self.start_up(&settings, new).await
+        }
+        .await;
         if result.is_err() {
             system::stand_down();
         }
         result
     }
 
-    async fn bring_up_to_date(&self) -> Result<()> {
-        let settings = self.read_settings()?;
+    async fn update_database(&self, settings: &Settings) -> Result<()> {
         let url = self.url("migrate", "migrate.password", settings.database.port)?;
         system::stop(system::SERVER)?;
-        self.cluster(&settings).start()?;
+        self.cluster(settings).start()?;
         let status = database::migration_status(&url, true)
             .await
             .map_err(|error| format!("the database cannot be reached: {error}"))?;
@@ -287,7 +309,7 @@ impl Layout {
         if status.pending > 0 {
             if status.applied > 0 {
                 step("Backing up the database");
-                self.back_up(&settings)?;
+                self.back_up(settings)?;
             }
             step("Updating the database");
             database::migrate(&url, true).await.map_err(|error| {
@@ -298,20 +320,34 @@ impl Layout {
                 )
             })?;
         }
+        Ok(())
+    }
+
+    /// Everything after the database: the relay, the rights, the backups and the service.
+    async fn start_up(&self, settings: &Settings, new: bool) -> Result<()> {
         if let Some(relay) = &settings.relay
-            && system::BRINGS_THE_RELAY
+            && (new || system::BRINGS_THE_RELAY)
         {
-            step("Updating the relay");
+            step("Setting up the relay");
             self.configure_relay(relay)?;
         }
+        if new {
+            system::open_ports(settings)?;
+        }
         // A later version may need keys the first one did not have.
-        self.create_secrets(&settings)?;
-        self.write_environment(&settings)?;
-        system::allow_folder(settings.audit.folder.as_deref())?;
+        self.create_secrets(settings)?;
+        self.write_environment(settings)?;
+        self.arrange_backups(settings, new)?;
+        let notes = settings
+            .backup
+            .as_ref()
+            .map(|backup| backup.folder.join(backup::REVOKED));
+        let folders: Vec<_> = settings.audit.folder.iter().chain(&notes).collect();
+        system::allow_folders(&folders)?;
         step("Starting the server");
         system::enable(system::SERVER)?;
         system::restart(system::SERVER)?;
-        self.wait(&settings).await
+        self.wait(settings).await
     }
 
     async fn wait(&self, settings: &Settings) -> Result<()> {
@@ -576,6 +612,27 @@ impl Layout {
             }
             None => println!("-       mail: not set up; alert e-mails stay queued"),
         }
+        match &settings.backup {
+            Some(place) => {
+                let newest = backup::connected(place)
+                    .and_then(|()| backup::age_of_newest(&place.folder, &settings.web_host));
+                report(
+                    "backup",
+                    newest.and_then(|age| match age {
+                        Some(age) if age <= backup::OVERDUE => Ok(()),
+                        Some(age) => Err(format!(
+                            "the newest one is {} hours old",
+                            age.as_secs() / 3600
+                        )),
+                        None => Err("there is none yet; midas-setup backup run makes one".into()),
+                    }),
+                );
+                report("notes of revocations", self.owed_notes(&settings).await);
+            }
+            None => println!(
+                "-       backup: not set up; whatever happens to this machine happens to all of it"
+            ),
+        }
         match self.audit_copies(&settings).await {
             Ok(copies) if copies.is_empty() => println!(
                 "-       audit checkpoints: kept only here; without a copy elsewhere a shortened \
@@ -596,6 +653,22 @@ impl Layout {
             Err(error) => report("audit checkpoints", Err(error)),
         }
         Ok(good)
+    }
+
+    async fn owed_notes(&self, settings: &Settings) -> Result<()> {
+        let url = self.url("server", "database.password", settings.database.port)?;
+        let database = database::Database::connect(&url, true, 1)
+            .await
+            .map_err(|error| error.to_string())?;
+        let state = backup::state(&database).await;
+        database.close().await;
+        match state.map_err(|error| error.to_string())? {
+            Some(state) => match state.notes_error {
+                Some(why) => Err(format!("{} cannot be written ({why})", state.notes_owed)),
+                None => Ok(()),
+            },
+            None => Err("the server does not know of the backups; run midas-setup upgrade".into()),
+        }
     }
 
     async fn audit_copies(&self, settings: &Settings) -> Result<Vec<crate::checkpoints::Copy>> {

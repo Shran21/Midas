@@ -429,6 +429,7 @@ pub fn router(state: Arc<WebAuth>) -> Router {
                 .post(start_platform_stop)
                 .delete(lift_platform_stop),
         )
+        .route("/api/platform/backup", get(platform_backup))
         .route("/api/tenants/{id}/audit/search", post(tenant_audit))
         .route("/api/tenants/{id}/audit/verify", post(verify_tenant_audit))
         .route("/api/platform/audit/search", post(platform_audit))
@@ -2039,6 +2040,21 @@ async fn platform_stop(
             .platform_stop(&state.sessions, &context.token)
             .await?,
     ))
+}
+
+#[derive(Serialize)]
+struct BackupState {
+    backup: Option<crate::install::backup::State>,
+}
+
+async fn platform_backup(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+) -> Result<Json<BackupState>> {
+    let backup = enrollment(&state)?
+        .platform_backup(&state.sessions, &context.token)
+        .await?;
+    Ok(Json(BackupState { backup }))
 }
 
 async fn start_tenant_stop(

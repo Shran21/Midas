@@ -109,6 +109,7 @@ names!(Action {
     DomainJoinVerify => "domain.join_verify",
     EmergencyStop => "emergency.stop",
     EmergencyLift => "emergency.lift",
+    ServerRestore => "server.restore",
 });
 names!(Outcome {
     Success => "success",

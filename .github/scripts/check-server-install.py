@@ -1,20 +1,26 @@
 """Installs and upgrades the whole server on every supported Linux system.
 
 Each system runs with its own systemd in a throwaway container and gets its packages from a
-signed trial repository; PostgreSQL and eturnal come from their real ones. Only for CI.
+signed trial repository; PostgreSQL and eturnal come from their real ones. In the middle a second
+machine takes over from an encrypted backup, with two real agents. Only for CI.
 """
 
 import concurrent.futures
+import hashlib
+import json
 import os
 import pathlib
 import re
+import secrets
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 
 import trial_certificates
 import trial_versions
+from download import fetch
 
 SYSTEMS = {
     "debian:12": "apt",
@@ -33,6 +39,9 @@ DNF_BASE = """FROM {image}
 RUN dnf install -y systemd procps-ng
 CMD ["/sbin/init"]
 """
+# The reference implementation of the format, which has to open our backups without MIDAS.
+AGE = ("https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz",
+       "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd")
 NAMES = ["midas.example.test", "agents.example.test", "relay.example.test"]
 work = pathlib.Path(tempfile.mkdtemp(prefix="midas-install-"))
 root = pathlib.Path.cwd()
@@ -71,18 +80,35 @@ def make_repositories():
     return fingerprint
 
 
+def fetch_age():
+    archive = work / "age.tar.gz"
+    with open(archive, "w+b") as file:
+        fetch(AGE[0], file)
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != AGE[1]:
+        raise SystemExit("age is not the expected release")
+    with tarfile.open(archive) as content:
+        content.extractall(work, filter="data")
+
+
 class Machine:
-    def __init__(self, image, family, fingerprint, certificates):
+    def __init__(self, image, family, fingerprint, certificates, second=False):
         self.image, self.family, self.fingerprint = image, family, fingerprint
-        self.name = "midas-trial-" + re.sub(r"\W", "-", image)
-        self.repository = work / self.name
-        base = APT_BASE if family == "apt" else DNF_BASE
-        run("docker", "build", "-t", self.name, "-", input=base.format(image=image))
-        self.offer("0.1.0")
+        self.certificates = certificates
+        first = "midas-trial-" + re.sub(r"\W", "-", image)
+        self.name = first + ("-second" if second else "")
+        self.repository = work / first
+        if not second:
+            base = APT_BASE if family == "apt" else DNF_BASE
+            run("docker", "build", "-t", first, "-", input=base.format(image=image))
+            self.offer("0.1.0")
+            (work / f"backup-{first}").mkdir()
+            (work / f"audit-{first}").mkdir()
         run("docker", "run", "-d", "--name", self.name, "--privileged", "--cgroupns=private",
+            "-v", f"{work}/backup-{first}:/mnt/backup", "-v", f"{work}/audit-{first}:/srv/midas-audit",
+            "-v", f"{work}/age:/age:ro",
             "--tmpfs", "/run", "--tmpfs", "/run/lock", "-e", "container=docker",
             *(f"--add-host={host}:127.0.0.1" for host in NAMES),
-            "-v", f"{self.repository}:/repository:ro", "-v", f"{certificates}:/tls:ro", self.name)
+            "-v", f"{self.repository}:/repository:ro", "-v", f"{certificates}:/tls:ro", first)
         self.booted()
 
     def say(self, text):
@@ -133,11 +159,110 @@ class Machine:
         assert (result.returncode == 0) == clean, result.stdout + result.stderr
         return result.stdout
 
+    def settings(self):
+        address = run("docker", "inspect", "-f", "{{.NetworkSettings.Networks.bridge.IPAddress}}",
+                      self.name).stdout.strip()
+        return (f'web_host = "{NAMES[0]}"\nagent_host = "{NAMES[1]}"\n[certificate]\n'
+                'cert = "/tls/server.pem"\nkey = "/tls/server.key"\nca = "/tls/ca.pem"\n'
+                f'[relay]\nhost = "{NAMES[2]}"\naddress = "{address}"\n'
+                '[audit]\nfolder = "/srv/midas-audit"\n[backup]\nfolder = "/mnt/backup"\n')
+
+    def enroll(self, name):
+        """A real agent with a token of its own; returns its device."""
+        token = "midas-enroll-" + secrets.token_hex(32)
+        digest = hashlib.sha256(b"enrollment-token\0" + token.encode()).hexdigest()
+        self.sql("INSERT INTO midas.enrollment_tokens (digest, id, tenant_id, platform, kind, preapproved, expires_at) "
+                 f"SELECT '\\x{digest}', gen_random_uuid(), id, 'linux', 'server', true, now() + interval '1 hour' "
+                 "FROM midas.tenants")
+        config = {"server": NAMES[1], "port": 8444, "enrollment_port": 443, "kind": "server", "name": name,
+                  "server_ca": pathlib.Path(self.certificates, "ca.pem").read_text(encoding="utf-8")}
+        self.shell(f"install -d -m 700 /srv/{name}/state && cat > /srv/{name}/config.json", text=json.dumps(config))
+        self.shell(f"midas-agent enroll --config /srv/{name}/config.json --state /srv/{name}/state", text=token + "\n")
+        return self.sql(f"SELECT id FROM midas.devices WHERE name = '{name}'")
+
+    def agent(self, name, turn):
+        self.shell(f"systemd-run --unit={name}-{turn} midas-agent run --config /srv/{name}/config.json "
+                   f"--state /srv/{name}/state")
+
+    def connected(self, name, turn, seconds=60):
+        for _ in range(seconds):
+            if "Connected" in self.shell(f"journalctl -u {name}-{turn} --no-pager", check=False).stdout:
+                return True
+            time.sleep(1)
+        return False
+
+    def move(self, prepare, recovery, server_key, authority):
+        """Life goes on after the backup, then a second machine takes over."""
+        self.shell("export DEBIAN_FRONTEND=noninteractive; "
+                   + ("apt-get" if self.family == "apt" else "dnf") + " install -y midas-agent")
+        devices = {name: self.enroll(name) for name in ["kept", "revoked"]}
+        for name in devices:
+            self.agent(name, 1)
+        assert all(self.connected(name, 1) for name in devices), "the agents did not connect"
+        assert self.shell("systemctl is-active midas-backup.timer").stdout.strip() == "active"
+        self.shell("systemctl start midas-backup.service")
+        newest = self.shell("ls /mnt/backup/midas-backup-*.age | tail -n 1").stdout.strip()
+        self.shell("cat > /root/recovery.key", text=recovery + "\n")
+        listing = self.shell(f"/age/age -d -i /root/recovery.key {newest} | tar -t").stdout.split()
+        assert {"database.dump", "config/secrets/agent-ca.key", "contents.json"} <= set(listing), listing
+        assert not [name for name in listing if "password" in name], listing
+        self.sql(f"UPDATE midas.devices SET enrollment = 'revoked' WHERE id = '{devices['revoked']}'; "
+                 f"UPDATE midas.agent_credentials SET revoked_at = now() WHERE device_id = '{devices['revoked']}'")
+        for _ in range(90):
+            if self.shell("ls /mnt/backup/revoked/*.json", check=False).returncode == 0:
+                break
+            time.sleep(1)
+        self.shell("systemctl stop midas-server " + " ".join(f"{name}-1" for name in devices))
+
+        second = Machine(self.image, self.family, self.fingerprint, self.certificates, second=True)
+        try:
+            second.shell(prepare)
+            second.shell("cat > /root/setup.toml", text=second.settings())
+            second.shell("cat > /root/recovery.key", text=recovery + "\n")
+            restore = f"midas-setup restore --from {newest} --key-file /root/recovery.key --config /root/setup.toml "
+            other = self.shell("openssl rand -base64 32", check=False).stdout.strip() or "A" * 43 + "="
+            second.refused(restore + f"--signed-by '{other}'", "not made by the server")
+            assert second.shell("systemctl is-active midas-server", check=False).stdout.strip() != "active"
+            second.shell(restore + f"--signed-by '{server_key}'")
+            second.healthy("0.1.1")
+            second.refused(restore + f"--signed-by '{server_key}'", "already set up")
+            for file in ["agent-ca.pem", "secrets/agent-ca.key", "secrets/auth.key", "secrets/audit.key"]:
+                line = second.shell(f"sha256sum /etc/midas/{file}").stdout.strip()
+                assert line in authority, f"{file} is another one"
+            assert second.sql("SELECT name FROM midas.tenants") == "Trial"
+            assert second.sql("SELECT count(*) FROM midas.emergency_stops WHERE tenant_id IS NULL AND lifted_at IS NULL") == "1"
+            address = run("docker", "inspect", "-f", "{{.NetworkSettings.Networks.bridge.IPAddress}}",
+                          second.name).stdout.strip()
+            hosts = "sed 's/^[0-9.]*\\([ \\t]*agents.example.test\\)/ADDRESS\\1/' /etc/hosts > /tmp/hosts && cat /tmp/hosts > /etc/hosts"
+            self.shell(hosts.replace("ADDRESS", address))
+            for name in devices:
+                self.agent(name, 2)
+            assert self.connected("kept", 2), "the known agent did not return"
+            assert not self.connected("revoked", 2, seconds=20), "the revoked agent came back"
+            verify = f"midas-setup audit verify --checkpoints /srv/midas-audit --key '{server_key}'"
+            for _ in range(90):
+                result = second.shell(verify, check=False).stdout
+                if "SET BACK" in result:
+                    break
+                time.sleep(1)
+            number = re.search(r"^SET BACK +checkpoint (\d+) ", result, re.M).group(1)
+            second.refused(verify, "SET BACK")
+            second.shell(f"{verify} --restored {number}")
+            self.shell(hosts.replace("ADDRESS", "127.0.0.1"))
+            self.shell("systemctl stop " + " ".join(f"{name}-2" for name in devices))
+            self.shell(f"rm /srv/midas-audit/midas-audit-{int(number):09}.json && systemctl start midas-server")
+        except Exception:
+            second.diagnose()
+            raise
+        finally:
+            run("docker", "rm", "-f", second.name, check=False)
+        self.say("a second machine took over from the backup; the revoked agent stayed out")
+
     def healthy(self, version):
         assert self.installed().startswith(version), self.installed()
         assert self.shell("systemctl is-active midas-server").stdout.strip() == "active"
         report = self.shell("midas-setup check").stdout
-        for part in ["database", "web panel", "agents' listener", "relay"]:
+        for part in ["database", "web panel", "agents' listener", "relay", "backup", "notes of revocations"]:
             assert re.search(rf"^ok +{part}$", report, re.M), report
         page = self.shell("curl -fsS --cacert /tls/ca.pem https://midas.example.test/").stdout
         assert '<div id="root">' in page, page
@@ -160,21 +285,21 @@ class Machine:
         self.shell(script + self.fingerprint)
         self.say(f"packages installed after {time.monotonic() - started:.0f} s")
 
-        address = run("docker", "inspect", "-f", "{{.NetworkSettings.Networks.bridge.IPAddress}}",
-                      self.name).stdout.strip()
-        settings = (f'web_host = "{NAMES[0]}"\nagent_host = "{NAMES[1]}"\n[certificate]\n'
-                    'cert = "/tls/CERT.pem"\nkey = "/tls/CERT.key"\nca = "/tls/ca.pem"\n'
-                    f'[relay]\nhost = "{NAMES[2]}"\naddress = "{address}"\n'
-                    '[audit]\nfolder = "/srv/midas-audit"\n')
+        settings = self.settings()
         self.shell("install -d -o root -g midas -m 770 /srv/midas-audit")
         install = "midas-setup install --config /root/setup.toml"
-        self.shell("cat > /root/setup.toml", text=settings.replace("CERT", "other"))
+        self.shell("cat > /root/setup.toml", text=settings.replace("server.", "other."))
         self.refused(install, "does not cover midas.example.test")
         assert self.shell("systemctl is-active midas-server", check=False).stdout.strip() != "active"
-        self.shell("cat > /root/setup.toml", text=settings.replace("CERT", "server"))
-        links = [re.search(r"^https://midas\.example\.test/#setup=[0-9a-f]{64}$",
-                           self.shell(install).stdout, re.M).group() for _ in range(2)]
+        self.shell("cat > /root/setup.toml", text=settings)
+        said = [self.shell(install).stdout for _ in range(2)]
+        links = [re.search(r"^https://midas\.example\.test/#setup=[0-9a-f]{64}$", text, re.M).group()
+                 for text in said]
         assert links[0] != links[1]
+        recovery = re.search(r"^ +recovery key: (AGE-SECRET-KEY-1[0-9A-Z]+)$", said[0], re.M).group(1)
+        server_key = re.search(r"^ +server's key: (\S+)$", said[0], re.M).group(1)
+        assert "AGE-SECRET-KEY" not in said[1], "the key is shown only once"
+        assert self.shell("grep -r AGE-SECRET-KEY /etc/midas /var/lib/midas", check=False).returncode == 1
         self.healthy("0.1.0")
         for file, owner in {"server.env": "root:root 600", "secrets/migrate.password": "root:root 600",
                             "secrets/auth.key": "midas:midas 400", "secrets/tls.key": "midas:midas 400",
@@ -210,6 +335,7 @@ class Machine:
         assert self.shell(backups).stdout.strip() == "1"
         assert self.shell("sha256sum /etc/midas/agent-ca.pem /etc/midas/secrets/*").stdout == authority
         self.say("upgraded with a migration and a backup")
+        self.move(script + self.fingerprint, recovery, server_key, authority)
 
         self.offer("0.1.2")
         broken = self.shell("export DEBIAN_FRONTEND=noninteractive; " + upgrade, check=False)
@@ -232,7 +358,8 @@ class Machine:
                  f"{time.monotonic() - started:.0f} s in all")
 
     def diagnose(self):
-        for command in ["systemctl --failed --no-pager", "journalctl -b --no-pager -n 120",
+        for command in ["systemctl --failed --no-pager", "ls -la /mnt/backup /mnt/backup/revoked",
+                        "journalctl -b --no-pager -n 120",
                         "ls -la /etc/midas /etc/midas/secrets /etc/eturnal.yml"]:
             result = self.shell(command, check=False)
             print(f"--- {self.image}: {command}\n{result.stdout[-9000:]}{result.stderr[-2000:]}", flush=True)
@@ -256,6 +383,7 @@ def attempt(image, family, fingerprint, certificates):
 if os.environ.get("GITHUB_ACTIONS") != "true":
     raise SystemExit("this trial installs whole systems and runs only on CI machines")
 key = make_repositories()
+fetch_age()
 tls = trial_certificates.make(work / "tls", NAMES[:2])
 with concurrent.futures.ThreadPoolExecutor(3) as pool:
     failed = [image for image in pool.map(

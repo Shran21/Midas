@@ -76,12 +76,40 @@ impl Cluster<'_> {
         std::fs::rename(&partial, to).map_err(failed)
     }
 
-    fn sql(&self, database: &str, sql: &str) -> Result<String, String> {
+    /// Fills the empty database with a dump, completely or not at all.
+    pub fn load(&self, from: &Path) -> Result<(), String> {
+        let failed = |error: std::io::Error| format!("{}: {error}", from.display());
+        let file = std::fs::File::open(from).map_err(failed)?;
+        let output = system::database_tool(self.layout, "pg_restore", self.port)?
+            .args(["-d", "midas", "--single-transaction", "--exit-on-error"])
+            .current_dir(super::ANYWHERE)
+            .stdin(file)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .map_err(failed)?;
+        match output.status.success() {
+            true => Ok(()),
+            false => Err(format!(
+                "the database could not be restored and stays empty: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )),
+        }
+    }
+
+    pub(super) fn sql(&self, database: &str, sql: &str) -> Result<String, String> {
         let mut tool = system::database_tool(self.layout, "psql", self.port)?;
         tool.args(["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1"])
             .args(["-d", database, "-f", "-"]);
         start_tool(tool, Some(sql))
     }
+}
+
+/// A text for SQL of our own, in one line and no longer than `limit` characters.
+pub fn literal(text: &str, limit: usize) -> String {
+    let line = text.chars().map(|c| if c.is_control() { ' ' } else { c });
+    let line: String = line.take(limit).collect();
+    format!("'{}'", line.replace('\'', "''"))
 }
 
 /// The builtin provider sorts and folds the same way on every system and after every upgrade.

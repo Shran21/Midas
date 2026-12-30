@@ -128,7 +128,9 @@ const hu = {
       case "done":
         return "Telepítve és ellenőrizve";
       case "cancelled":
-        return "Visszavonva";
+        return reason === "restored"
+          ? "Visszavonva a szerver visszaállításakor"
+          : "Visszavonva";
       case "refused":
         return "Az agent elutasította";
       case "failed":
@@ -280,7 +282,9 @@ const en: {
       case "done":
         return "Installed and checked";
       case "cancelled":
-        return "Withdrawn";
+        return reason === "restored"
+          ? "Withdrawn when the server was restored"
+          : "Withdrawn";
       case "refused":
         return "The agent refused it";
       case "failed":

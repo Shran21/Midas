@@ -74,9 +74,15 @@
                   Value="&quot;[#SetupExe]&quot; upgrade --if-set-up" />
     <CustomAction Id="UpgradeServer" BinaryKey="WixCA" DllEntry="WixQuietExec64" Execute="deferred"
                   Impersonate="no" Return="check" />
+    <CustomAction Id="SetForgetBackups" Property="ForgetBackups"
+                  Value="&quot;[System64Folder]schtasks.exe&quot; /delete /tn \MIDAS\Backup /f" />
+    <CustomAction Id="ForgetBackups" BinaryKey="WixCA" DllEntry="WixQuietExec64" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="SetUpgradeServer" Before="UpgradeServer">NOT (REMOVE = "ALL")</Custom>
       <Custom Action="UpgradeServer" After="StartServices">NOT (REMOVE = "ALL")</Custom>
+      <Custom Action="SetForgetBackups" Before="ForgetBackups">(REMOVE = "ALL") AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="ForgetBackups" Before="StopServices">(REMOVE = "ALL") AND NOT UPGRADINGPRODUCTCODE</Custom>
     </InstallExecuteSequence>
 
     <Feature Id="Main" Level="1">

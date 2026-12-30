@@ -1,7 +1,8 @@
 """Installs and upgrades the whole server on this Windows machine. Only for throwaway CI machines.
 
     check-windows-server.py build <folder>    the setup of this version and of two later ones
-    check-windows-server.py trial <folder>    installs, upgrades and removes them
+    check-windows-server.py trial <folder>    installs, upgrades and removes them, then sets up
+                                              the emptied machine again from an encrypted backup
 
 The first setup carries the previous PostgreSQL and eturnal, so that all parts are upgraded.
 """
@@ -10,6 +11,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import ssl
 import subprocess
 import sys
@@ -25,6 +27,7 @@ DATA = pathlib.Path(os.environ["ProgramData"], "MIDAS")
 PROGRAMS = pathlib.Path(os.environ["ProgramFiles"], "MIDAS")
 SETUP = PROGRAMS / "Server/midas-setup.exe"
 OUTSIDE = pathlib.Path(r"C:\midas-audit")
+BACKUPS = pathlib.Path(r"C:\midas-backup")
 work = pathlib.Path(tempfile.mkdtemp(prefix="midas-trial-"))
 # PowerShell 7 hands down a module path that Windows PowerShell cannot load its own modules from.
 os.environ.pop("PSModulePath", None)
@@ -115,7 +118,7 @@ def evidence(clean=True):
 def healthy(version, postgres, relay):
     assert run(SETUP, "--version").stdout.strip().endswith(version), run(SETUP, "--version").stdout
     report = run(SETUP, "check").stdout
-    for part in ["database", "web panel", "agents' listener", "relay"]:
+    for part in ["database", "web panel", "agents' listener", "relay", "backup", "notes of revocations"]:
         assert re.search(rf"^ok +{part}\r?$", report, re.M), report
     context = ssl.create_default_context(cafile=str(work / "tls/ca.pem"))
     with urllib.request.urlopen(f"https://{NAMES[0]}/", context=context, timeout=20) as page:
@@ -158,6 +161,33 @@ def signed():
     say(f"{len(ours)} of our files are signed and stamped")
 
 
+def back_up():
+    """The scheduled task makes a backup; then one of two devices is revoked."""
+    sql("INSERT INTO midas.devices (tenant_id, id, name, kind, platform) SELECT id, gen_random_uuid(), name, 'server', "
+        "'windows' FROM midas.tenants, unnest(ARRAY['A', 'B']) name; "
+        "INSERT INTO midas.agent_credentials (fingerprint, tenant_id, device_id, expires_at) SELECT "
+        "sha256(convert_to(name, 'UTF8')), tenant_id, id, now() + interval '1 day' FROM midas.devices")
+    before = set(BACKUPS.glob("*.age"))
+    assert len(before) == 1, before
+    time.sleep(1)
+    run("schtasks", "/run", "/tn", r"\MIDAS\Backup")
+    for _ in range(120):
+        new = set(BACKUPS.glob("*.age")) - before
+        if new:
+            break
+        time.sleep(1)
+    assert len(new) == 1, "the scheduled task made no backup"
+    sql("UPDATE midas.agent_credentials SET revoked_at = now() WHERE fingerprint = sha256('B'); "
+        "UPDATE midas.devices SET enrollment = 'revoked' WHERE name = 'B'")
+    for _ in range(90):
+        if any((BACKUPS / "revoked").glob("*.json")):
+            break
+        time.sleep(1)
+    assert len(list((BACKUPS / "revoked").glob("*.json"))) == 1, "the revocation was not noted"
+    say("the scheduled task made a backup, and a later revocation is noted beside it")
+    return new.pop()
+
+
 def trial():
     with open(r"C:\Windows\System32\drivers\etc\hosts", "a", encoding="ascii") as hosts:
         hosts.write("\n" + "".join(f"127.0.0.1 {name}\n" for name in NAMES))
@@ -172,7 +202,7 @@ def trial():
             f'web_host = "{NAMES[0]}"\nagent_host = "{NAMES[1]}"\n[certificate]\n'
             f"cert = '{tls / certificate}.pem'\nkey = '{tls / certificate}.key'\nca = '{tls / 'ca.pem'}'\n"
             f'[relay]\nhost = "{NAMES[2]}"\naddress = "{address}"\n'
-            f"[audit]\nfolder = '{OUTSIDE}'\n", encoding="utf-8")
+            f"[audit]\nfolder = '{OUTSIDE}'\n[backup]\nfolder = '{BACKUPS}'\n", encoding="utf-8")
 
     install = [SETUP, "install", "--config", settings]
     setup("0.1.0")
@@ -181,13 +211,17 @@ def trial():
     found = services()
     assert {name: entry["State"] for name, entry in found.items()} == {"MidasServer": "Stopped", "MidasPostgres": "Stopped"}, found
     OUTSIDE.mkdir()
+    BACKUPS.mkdir()
     run("icacls", OUTSIDE, "/grant", r"NT SERVICE\MidasServer:(OI)(CI)M")
     configure("other")
     refused(install, "does not cover midas.example.test")
     configure("server")
-    links = [re.search(r"^https://midas\.example\.test/#setup=[0-9a-f]{64}\r?$", run(*install).stdout, re.M).group()
-             for _ in range(2)]
+    said = [run(*install).stdout for _ in range(2)]
+    links = [re.search(r"^https://midas\.example\.test/#setup=[0-9a-f]{64}\r?$", text, re.M).group() for text in said]
     assert links[0] != links[1]
+    recovery = re.search(r"^ +recovery key: (AGE-SECRET-KEY-1[0-9A-Z]+)\r?$", said[0], re.M).group(1)
+    server_key = re.search(r"^ +server's key: (\S+)\r?$", said[0], re.M).group(1)
+    assert "AGE-SECRET-KEY" not in said[1], "the key is shown only once"
     healthy("0.1.0", "18.6", "1.12.2")
     guarded()
     commands = powershell("Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'erl' } | "
@@ -235,6 +269,7 @@ def trial():
     assert sql("SELECT name FROM midas.tenants") == "Trial"
     say("a failed upgrade brought the previous version back by itself")
     evidence()
+    newest = back_up()
     sql("ALTER TABLE midas.tenant_audit DISABLE TRIGGER audit_immutable; "
         "DELETE FROM midas.tenant_audit WHERE sequence > 3; "
         "ALTER TABLE midas.tenant_audit ENABLE TRIGGER audit_immutable")
@@ -244,7 +279,33 @@ def trial():
     setup("0.1.1", "/uninstall")
     assert not {"MidasServer", "MidasPostgres"} & set(services()), services()
     assert not SETUP.exists() and (DATA / "server/setup.toml").exists() and (DATA / "postgres/18/PG_VERSION").exists()
+    assert run("schtasks", "/query", "/tn", r"\MIDAS\Backup", check=False).returncode, "the task stayed"
     say("removed; the data stayed")
+
+    # What a new machine would have: nothing of the old one.
+    shutil.rmtree(DATA)
+    setup("0.1.1")
+    key = work / "recovery.key"
+    key.write_text(recovery + "\n", encoding="utf-8")
+    restore = [SETUP, "restore", "--from", newest, "--key-file", key, "--signed-by"]
+    refused([*restore, "A" * 43 + "="], "not made by the server")
+    run(*restore, server_key)
+    healthy("0.1.1", "18.7", "1.12.3")
+    guarded()
+    refused([*restore, server_key], "already set up")
+    assert (DATA / "server/agent-ca.pem").read_bytes() == authority
+    assert sql("SELECT name FROM midas.tenants") == "Trial"
+    assert sql("SELECT enrollment FROM midas.devices ORDER BY name") == "active\nrevoked"
+    assert sql("SELECT count(*) FROM midas.emergency_stops WHERE tenant_id IS NULL AND lifted_at IS NULL") == "1"
+    verify = [SETUP, "audit", "verify", "--checkpoints", OUTSIDE, "--key", server_key]
+    for _ in range(90):
+        report = run(*verify, check=False).stdout
+        if "SET BACK" in report:
+            break
+        time.sleep(1)
+    number = re.search(r"^SET BACK +checkpoint (\d+) ", report, re.M).group(1)
+    run(*verify, "--restored", number)
+    say("the emptied machine is the same server again; the revoked device stays revoked")
 
 
 def diagnose():

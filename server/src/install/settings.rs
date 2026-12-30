@@ -24,6 +24,7 @@ pub struct Settings {
     pub mail: Option<Mail>,
     #[serde(default)]
     pub audit: Audit,
+    pub backup: Option<Backup>,
     #[serde(default)]
     pub database: Database,
 }
@@ -80,6 +81,21 @@ pub struct Audit {
     pub every_minutes: Option<u16>,
 }
 
+/// Daily encrypted backups in a folder that belongs to another machine.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Backup {
+    pub folder: PathBuf,
+    /// Local time of this machine.
+    #[serde(default = "backup_time")]
+    pub at: String,
+    /// How many days and weeks keep their last backup.
+    #[serde(default = "backup_days")]
+    pub daily: u16,
+    #[serde(default = "backup_weeks")]
+    pub weekly: u16,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Database {
@@ -101,6 +117,15 @@ fn agent_port() -> u16 {
 }
 fn listen() -> IpAddr {
     std::net::Ipv4Addr::UNSPECIFIED.into()
+}
+fn backup_time() -> String {
+    "02:30".into()
+}
+fn backup_days() -> u16 {
+    14
+}
+fn backup_weeks() -> u16 {
+    8
 }
 fn mail_port() -> u16 {
     587
@@ -190,7 +215,26 @@ impl Settings {
         {
             return Err("audit.every_minutes must be between 5 and 1440".into());
         }
+        if let Some(backup) = &self.backup {
+            if !backup.folder.is_absolute() {
+                return Err("backup.folder must be a full path".into());
+            }
+            let time = backup.at.split_once(':').filter(|_| backup.at.len() == 5);
+            let below = |text: &str, limit: u8| {
+                text.bytes().all(|byte| byte.is_ascii_digit())
+                    && text.parse::<u8>().is_ok_and(|number| number < limit)
+            };
+            if !time.is_some_and(|(hour, minute)| below(hour, 24) && below(minute, 60)) {
+                return Err("backup.at must be a time such as 02:30".into());
+            }
+            if backup.daily == 0 {
+                return Err("backup.daily must be at least 1".into());
+            }
+        }
         for value in [
+            self.backup
+                .as_ref()
+                .and_then(|backup| backup.folder.to_str()),
             audit.url.as_deref(),
             audit.mail.as_deref(),
             audit.folder.as_ref().and_then(|folder| folder.to_str()),

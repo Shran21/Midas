@@ -345,8 +345,84 @@ pub fn configure_relay(configuration: &str) -> Result<()> {
 }
 
 /// Rights on a folder elsewhere are up to whoever looks after that place.
-pub fn allow_folder(_: Option<&Path>) -> Result<()> {
+pub fn allow_folders(_: &[&PathBuf]) -> Result<()> {
     Ok(())
+}
+
+/// The server writes here itself. On a share the right belongs to this computer's account and is
+/// given there, so what is refused here does not matter yet.
+pub fn notes_folder(folder: &Path) -> Result<()> {
+    std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+    let server = format!(r"NT SERVICE\{SERVER}:(OI)(CI)M");
+    let _ = run(
+        "icacls",
+        &[&folder.to_string_lossy(), "/grant", &server],
+        None,
+    );
+    Ok(())
+}
+
+pub fn schedule_backups(at: Option<&str>) -> Result<()> {
+    const TASK: &str = r"\MIDAS\Backup";
+    let Some(at) = at else {
+        let _ = run("schtasks", &["/delete", "/tn", TASK, "/f"], None);
+        return Ok(());
+    };
+    let program = programs().join("Server").join("midas-setup.exe");
+    let file = vendor_data().join("server").join("backup-task.xml");
+    let text = task(at, &program.to_string_lossy());
+    // The task scheduler wants UTF-16 with its mark.
+    let bytes: Vec<u8> = std::iter::once(0xfeff)
+        .chain(text.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    files::write(&file, &bytes, Access::Administrators)?;
+    let created = run(
+        "schtasks",
+        &[
+            "/create",
+            "/tn",
+            TASK,
+            "/xml",
+            &file.to_string_lossy(),
+            "/f",
+        ],
+        None,
+    );
+    let _ = std::fs::remove_file(&file);
+    created.map(|_| ())
+}
+
+/// Runs as the system, and later when the machine was off at that time.
+fn task(at: &str, program: &str) -> String {
+    let program = program.replace('&', "&amp;").replace('<', "&lt;");
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>MIDAS backup</Description></RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-01T{at}:00</StartBoundary>
+      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="System"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT12H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="System">
+    <Exec><Command>{program}</Command><Arguments>backup run</Arguments></Exec>
+  </Actions>
+</Task>
+"#
+    )
 }
 
 /// What differs here: "::" does not take IPv4 along, and the folders for logs and running files

@@ -292,6 +292,7 @@ const hu = {
       "a célgép agentje közben újraindult, ezért a csomag már nem nyitható meg",
     operator: "a kezelő vonta vissza",
     halted: "vészleállítás miatt visszavonva",
+    restored: "a szerver visszaállításakor visszavonva",
   } as Record<string, string>,
   errors: {
     5: "a beléptető fióknak nincs hozzá joga",
@@ -403,6 +404,7 @@ const en: typeof hu = {
       "the target's agent restarted meanwhile, so the package can no longer be opened",
     operator: "an operator withdrew it",
     halted: "withdrawn by an emergency stop",
+    restored: "withdrawn when the server was restored",
   },
   errors: {
     5: "the joining account has no right to it",

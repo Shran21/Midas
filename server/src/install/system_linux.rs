@@ -1,4 +1,7 @@
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use super::{Access, Layout, Result, files, relay, run, settings::Settings};
 
@@ -122,15 +125,26 @@ pub fn configure_relay(configuration: &str) -> Result<()> {
     restart("eturnal.service")
 }
 
-/// The unit may write nowhere else, so a folder for checkpoints has to be named there.
-pub fn allow_folder(folder: Option<&Path>) -> Result<()> {
-    let directory = Path::new("/etc/systemd/system/midas-server.service.d");
+/// The unit may write nowhere else, so folders outside have to be named there.
+pub fn allow_folders(folders: &[&PathBuf]) -> Result<()> {
+    let lines: String = folders
+        .iter()
+        .map(|folder| format!("ReadWritePaths=\"-{}\"\n", folder.display()))
+        .collect();
+    drop_in(
+        "midas-server.service",
+        (!lines.is_empty()).then(|| format!("[Service]\n{lines}")),
+    )
+}
+
+/// Our own addition to a unit of the package, or none.
+fn drop_in(unit: &str, text: Option<String>) -> Result<()> {
+    let directory = Path::new("/etc/systemd/system").join(format!("{unit}.d"));
     let file = directory.join("midas-setup.conf");
-    match folder {
-        Some(folder) => {
-            std::fs::create_dir_all(directory)
+    match text {
+        Some(text) => {
+            std::fs::create_dir_all(&directory)
                 .map_err(|error| format!("{}: {error}", directory.display()))?;
-            let text = format!("[Service]\nReadWritePaths=\"-{}\"\n", folder.display());
             files::write(&file, text.as_bytes(), Access::Everyone)?;
         }
         None => match std::fs::remove_file(&file) {
@@ -140,6 +154,32 @@ pub fn allow_folder(folder: Option<&Path>) -> Result<()> {
         },
     }
     run("systemctl", &["daemon-reload"], None).map(|_| ())
+}
+
+/// The server writes here itself. A share may have its own idea of owners, which is fine as long
+/// as the server gets in.
+pub fn notes_folder(folder: &Path) -> Result<()> {
+    std::fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+    let _ = permit(folder, true, Access::Service);
+    let path = folder.to_string_lossy();
+    if run("runuser", &["-u", "midas", "--", "test", "-w", &path], None).is_err() {
+        println!("Warning: the account midas cannot write into {path}");
+    }
+    Ok(())
+}
+
+pub fn schedule_backups(at: Option<&str>) -> Result<()> {
+    const TIMER: &str = "midas-backup.timer";
+    drop_in(
+        TIMER,
+        at.map(|at| format!("[Timer]\nOnCalendar=\nOnCalendar=*-*-* {at}:00\n")),
+    )?;
+    if at.is_none() {
+        return run("systemctl", &["disable", "--now", TIMER], None).map(|_| ());
+    }
+    enable(TIMER)?;
+    // A running timer keeps the time it was started with.
+    restart(TIMER)
 }
 
 /// The firewall stays with the administrator; the package brings a service for firewalld.

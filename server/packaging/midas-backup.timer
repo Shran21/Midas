@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily MIDAS backup
+Documentation=https://github.com/Shran21/Midas/blob/main/docs/mentes.md
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

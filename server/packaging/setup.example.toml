@@ -45,5 +45,14 @@ address = "203.0.113.10"            # this machine's public IPv4 address
 # mail = "auditor@example.com"       # needs [mail]
 # every_minutes = 60
 
+# Daily encrypted backups. The folder has to be on another machine, such as a mounted share, and
+# has to exist already. midas-setup install shows the recovery key once; keep it elsewhere.
+# Description: https://github.com/Shran21/Midas/blob/main/docs/mentes.md
+# [backup]
+# folder = "/mnt/backup"
+# at = "02:30"                      # local time
+# daily = 14                        # days and weeks that keep their last backup
+# weekly = 8
+
 # [database]
 # port = 5432                       # of the PostgreSQL 18 cluster on this machine

@@ -76,8 +76,18 @@ sudo midas-setup audit verify --checkpoints /media/evidence --key <feljegyzett k
 | `REJECTED` | a fájlt nem ezzel a kulccsal írták alá, vagy megváltoztatták |
 | `CONFLICT` | két ellenőrzőpont ellentmond egymásnak: ugyanaz a kulcs két történetet írt alá |
 | `NOT KEPT` | egy sorszám hiányzik a kívül őrzött példányok közül |
+| `SET BACK` | a szervert egy korábbi mentésből állították vissza |
+| `LOST` | a visszaállítással elveszett bejegyzések egy láncban |
 
 A parancs eltérésnél 1-es kóddal lép ki. Kiírja azt is, hány bejegyzés újabb az utolsó ellenőrzőpontnál; ezekre még nincs külső bizonyíték. Ha a kulcs a szerverrel együtt illetéktelen kézbe kerül, a támadó hamis új ellenőrzőpontokat készíthet, de a már kívül őrzötteket nem változtathatja meg.
+
+#### Visszaállított szerver
+
+A [visszaállítás](mentes.md) valóban visszaveti a naplót a mentés idejére. A visszaállított szerver ezt az első ellenőrzőpontjában maga is aláírja, és a sorszámozást a korábbi példányok után folytatja. Az ellenőrzés kiírja a visszaállítás idejét és az elveszett bejegyzéseket, majd eltérést jelez, mert visszaállítással nyomot is el lehet tüntetni. Ha a visszaállítás indokolt volt, a sorszámával elfogadható:
+
+```bash
+sudo midas-setup audit verify --checkpoints /media/evidence --key <feljegyzett kulcs> --restored <sorszám>
+```
 
 ### Keresés
 
@@ -165,8 +175,14 @@ sudo midas-setup audit verify --checkpoints /media/evidence --key <the key you n
 | `REJECTED` | the file was not signed with this key, or was changed |
 | `CONFLICT` | two checkpoints contradict each other: the same key signed two stories |
 | `NOT KEPT` | a number is missing among the copies kept outside |
+| `SET BACK` | the server was restored from an earlier backup |
+| `LOST` | entries of a chain that were lost by the restoration |
 
 The command exits with code 1 when something does not agree. It also prints how many entries are newer than the last checkpoint; nothing outside covers those yet. If the key falls into the wrong hands together with the server, an attacker can make false new checkpoints but cannot change the ones already kept outside.
+
+#### A restored server
+
+A [restoration](mentes.md#english) really does set the log back to the time of the backup. The restored server signs this itself in its first checkpoint and goes on numbering after the earlier copies. Verification prints the time of the restoration and the entries that are lost, then reports a difference, because a restoration can also be used to remove traces. If it was justified, accept it by its number with `--restored <number>`, as shown above.
 
 ### Search
 

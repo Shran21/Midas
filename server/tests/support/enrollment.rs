@@ -35,7 +35,7 @@ use zeroize::Zeroizing;
 
 use super::administration::{Client, ORIGIN, call, enroll as operator, passkey};
 
-fn authority(name: &str) -> (rcgen::Certificate, Issuer<'static, KeyPair>, String) {
+pub(super) fn authority(name: &str) -> (rcgen::Certificate, Issuer<'static, KeyPair>, String) {
     let key = KeyPair::generate().unwrap();
     let mut params = CertificateParams::default();
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -47,13 +47,13 @@ fn authority(name: &str) -> (rcgen::Certificate, Issuer<'static, KeyPair>, Strin
     (certificate, Issuer::new(params, key), pem)
 }
 
-fn roots(certificate: &rcgen::Certificate) -> RootCertStore {
+pub(super) fn roots(certificate: &rcgen::Certificate) -> RootCertStore {
     let mut roots = RootCertStore::empty();
     roots.add(certificate.der().clone()).unwrap();
     roots
 }
 
-fn verifying(certificate: &rcgen::Certificate) -> Arc<ClientConfig> {
+pub(super) fn verifying(certificate: &rcgen::Certificate) -> Arc<ClientConfig> {
     Arc::new(
         ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_protocol_versions(&[&rustls::version::TLS13])
@@ -63,20 +63,20 @@ fn verifying(certificate: &rcgen::Certificate) -> Arc<ClientConfig> {
     )
 }
 
-fn listener() -> (std::net::TcpListener, u16) {
+pub(super) fn listener() -> (std::net::TcpListener, u16) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
     (listener, port)
 }
 
-struct Agent {
+pub(super) struct Agent {
     status: watch::Receiver<Status>,
     stop: watch::Sender<bool>,
 }
 
 impl Agent {
-    fn start(port: u16, tls: Arc<ClientConfig>) -> Self {
+    pub(super) fn start(port: u16, tls: Arc<ClientConfig>) -> Self {
         Self::metered(port, tls, None)
     }
 
@@ -146,7 +146,11 @@ impl Agent {
         Self { status, stop }
     }
 
-    async fn reach(&mut self, what: &str, f: impl FnMut(&Status) -> bool) -> Status {
+    pub(super) fn stop(self) {
+        let _ = self.stop.send(true);
+    }
+
+    pub(super) async fn reach(&mut self, what: &str, f: impl FnMut(&Status) -> bool) -> Status {
         let outcome = timeout(Duration::from_secs(10), self.status.wait_for(f))
             .await
             .map(|result| result.map(|status| status.clone()));
@@ -159,7 +163,7 @@ impl Agent {
         }
     }
 
-    async fn never_connects(&mut self, period: Duration) {
+    pub(super) async fn never_connects(&mut self, period: Duration) {
         let connected = timeout(
             period,
             self.status
@@ -511,7 +515,12 @@ async fn proxy(upstream: std::net::SocketAddr) -> (u16, Arc<watch::Sender<Link>>
     (port, link)
 }
 
-async fn admin_of(web: &Arc<WebAuth>, policy: &Authorizer, tenant: Uuid, login: &str) -> Client {
+pub(super) async fn admin_of(
+    web: &Arc<WebAuth>,
+    policy: &Authorizer,
+    tenant: Uuid,
+    login: &str,
+) -> Client {
     let (operator_id, mut key) = operator(web, login, login).await;
     policy
         .set_membership(tenant, operator_id, true, Actor::SYSTEM)

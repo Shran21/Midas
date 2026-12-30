@@ -50,7 +50,7 @@ A parancs megismételhető: a meglévő kulcsokat és adatokat megtartja. Így l
 | `/var/lib/midas/` | csomagtár és a Let's Encrypt tanúsítványa |
 | `/var/backups/midas/` | a frissítés előtti három legutóbbi adatbázismentés |
 
-**Az `/etc/midas` elvesztése az összes agent újbóli beiratkozását jelenti.** Mentsd a gépen kívülre, titkosítva. A frissítés előtti mentés ugyanazon a gépen marad, ezért nem helyettesíti a rendszeres mentést; az a MIDAS-080 része.
+**Az `/etc/midas` elvesztése az összes agent újbóli beiratkozását jelenti.** Mentsd a gépen kívülre, titkosítva. A frissítés előtti mentés ugyanazon a gépen marad, ezért nem helyettesíti a [rendszeres mentést](mentes.md).
 
 ### Frissítés
 
@@ -77,7 +77,7 @@ Az első megnézi az adatbázist, a panelt, az agentek kapuját, a neveket, a re
 
 ### Mit igazol a CI?
 
-Minden változásnál mind a hat rendszeren, saját systemd-vel futó konténerben végigmegy: rossz ujjlenyomat és meghamisított csomag elutasítása; telepítés aláírt próbatárolóból; hibás tanúsítvány elutasítása; beállítás kétszer egymás után; jogosultságok; a gép újraindítása; frissítés új migrációval és mentéssel; frissítés hibás migrációval, majd visszalépés. A PostgreSQL és az eturnal a saját, valódi tárolójából érkezik.
+Minden változásnál mind a hat rendszeren, saját systemd-vel futó konténerben végigmegy: rossz ujjlenyomat és meghamisított csomag elutasítása; telepítés aláírt próbatárolóból; hibás tanúsítvány elutasítása; beállítás kétszer egymás után; jogosultságok; a gép újraindítása; frissítés új migrációval és mentéssel; frissítés hibás migrációval, majd visszalépés; [visszaállítás](mentes.md#mit-igazol-a-ci) egy második gépen. A PostgreSQL és az eturnal a saját, valódi tárolójából érkezik.
 
 Nem része: SELinux és tűzfal valódi Rocky Linuxon, Let's Encrypt valódi névvel, nyilvános relé, és a telepítés valódi gépen. Ezek a [végső ellenőrzésben](vegso-ellenorzes.md) vannak.
 
@@ -135,7 +135,7 @@ The command can be repeated: it keeps existing keys and data. This is also how s
 | `/var/lib/midas/` | the package library and the Let's Encrypt certificate |
 | `/var/backups/midas/` | the last three database backups made before upgrades |
 
-**Losing `/etc/midas` means enrolling every agent again.** Keep an encrypted copy off the machine. The backup made before an upgrade stays on the same machine, so it does not replace regular backups; those are part of MIDAS-080.
+**Losing `/etc/midas` means enrolling every agent again.** Keep an encrypted copy off the machine. The backup made before an upgrade stays on the same machine, so it does not replace [regular backups](mentes.md#english).
 
 ### Upgrade
 
@@ -162,7 +162,7 @@ The first one looks at the database, the panel, the agents' listener, the names,
 
 ### What does CI verify?
 
-For every change, on all six systems, in containers with their own systemd: a wrong fingerprint and a tampered package are refused; installation from a signed trial repository; a wrong certificate is refused; setup twice in a row; file permissions; a restart of the machine; an upgrade with a new migration and a backup; an upgrade with a failing migration, then going back. PostgreSQL and eturnal come from their own, real repositories.
+For every change, on all six systems, in containers with their own systemd: a wrong fingerprint and a tampered package are refused; installation from a signed trial repository; a wrong certificate is refused; setup twice in a row; file permissions; a restart of the machine; an upgrade with a new migration and a backup; an upgrade with a failing migration, then going back; [restoring](mentes.md#what-does-ci-verify) on a second machine. PostgreSQL and eturnal come from their own, real repositories.
 
 Not covered: SELinux and the firewall on a real Rocky Linux, Let's Encrypt with a real name, a public relay, and installation on a real machine. They are in the [final verification](vegso-ellenorzes.md#english).
 

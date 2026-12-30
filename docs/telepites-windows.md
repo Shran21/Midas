@@ -45,7 +45,7 @@ Mindhárom saját, jelszó nélküli virtuális fiókkal fut, rendszerjog nélk�
 | `%ProgramData%\MIDAS\postgres\18\` | az adatbázis |
 | `%ProgramFiles%\eturnal\`, `%ProgramData%\MIDAS\relay\` | a relé és a saját adatai |
 
-**A `%ProgramData%\MIDAS\server` elvesztése az összes agent újbóli beiratkozását jelenti.** Mentsd a gépen kívülre, titkosítva. A program eltávolítása az adatokat a helyükön hagyja.
+**A `%ProgramData%\MIDAS\server` elvesztése az összes agent újbóli beiratkozását jelenti.** Állíts be [rendszeres mentést](mentes.md). A program eltávolítása az adatokat a helyükön hagyja.
 
 ### Frissítés
 
@@ -71,7 +71,7 @@ A `midas-setup` a telepítés után megnyitott új ablakban útvonal nélkül is
 
 ### Mit igazol a CI?
 
-Minden változásnál, Windows Server 2022-n és 2025-ön: telepítés; hibás tanúsítvány elutasítása; beállítás kétszer egymás után; a szolgáltatások fiókja és a titkok jogai; leállítás és újraindítás; frissítés új migrációval, a PostgreSQL és a relé újabb kiadásával, mentéssel; elrontott frissítés, amely után a korábbi verzió magától visszatér; eltávolítás az adatok megtartásával.
+Minden változásnál, Windows Server 2022-n és 2025-ön: telepítés; hibás tanúsítvány elutasítása; beállítás kétszer egymás után; a szolgáltatások fiókja és a titkok jogai; leállítás és újraindítás; frissítés új migrációval, a PostgreSQL és a relé újabb kiadásával, mentéssel; elrontott frissítés, amely után a korábbi verzió magától visszatér; eltávolítás az adatok megtartásával; [visszaállítás](mentes.md#mit-igazol-a-ci) a kiürített gépen.
 
 Nem része: a gép valódi újraindítása, teljesen tiszta rendszer (a CI gépein sok előre telepített program van), Let's Encrypt valódi névvel és nyilvános relé. Ezek a [végső ellenőrzésben](vegso-ellenorzes.md) vannak.
 
@@ -118,7 +118,7 @@ Each of them runs under its own virtual account without a password and without t
 | `%ProgramData%\MIDAS\postgres\18\` | the database |
 | `%ProgramFiles%\eturnal\`, `%ProgramData%\MIDAS\relay\` | the relay and its own data |
 
-**Losing `%ProgramData%\MIDAS\server` means enrolling every agent again.** Keep an encrypted copy off the machine. Removing the program leaves the data in place.
+**Losing `%ProgramData%\MIDAS\server` means enrolling every agent again.** Set up [regular backups](mentes.md#english). Removing the program leaves the data in place.
 
 ### Upgrade
 
@@ -144,6 +144,6 @@ In a window opened after the installation `midas-setup` can be reached without i
 
 ### What does CI verify?
 
-For every change, on Windows Server 2022 and 2025: installation; a wrong certificate is refused; setup twice in a row; the accounts of the services and the rights on secrets; stopping and starting; an upgrade with a new migration, newer releases of PostgreSQL and the relay, and a backup; a failed upgrade after which the previous version returns by itself; removal that keeps the data.
+For every change, on Windows Server 2022 and 2025: installation; a wrong certificate is refused; setup twice in a row; the accounts of the services and the rights on secrets; stopping and starting; an upgrade with a new migration, newer releases of PostgreSQL and the relay, and a backup; a failed upgrade after which the previous version returns by itself; removal that keeps the data; [restoring](mentes.md#what-does-ci-verify) on the emptied machine.
 
 Not covered: a real restart of the machine, a completely clean system (the CI machines have many programs preinstalled), Let's Encrypt with a real name and a public relay. They are in the [final verification](vegso-ellenorzes.md#english).

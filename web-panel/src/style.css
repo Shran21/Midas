@@ -3771,6 +3771,13 @@ h1[tabindex="-1"]:focus {
 .audit-detail > span {
   color: var(--muted);
 }
+.audit-result {
+  display: grid;
+  gap: 8px;
+}
+.audit-result > p {
+  margin: 0;
+}
 .audit-facts {
   display: grid;
   gap: 6px;

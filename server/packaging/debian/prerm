@@ -1,6 +1,6 @@
 #!/bin/sh
 set -e
 if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
-    systemctl disable --now midas-server.service >/dev/null
+    systemctl disable --now midas-server.service midas-backup.timer >/dev/null
 fi
 exit 0

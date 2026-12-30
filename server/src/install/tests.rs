@@ -15,6 +15,12 @@ cert = "/root/cert.pem"
 key = "/root/key.pem"
 "#;
 
+const BACKUP: &str = if cfg!(windows) {
+    "[backup]\nfolder = 'C:\\backup'\n"
+} else {
+    "[backup]\nfolder = \"/mnt/backup\"\n"
+};
+
 fn with(extra: &str) -> Result<Settings, String> {
     Settings::parse(&format!("{OWN}{extra}"))
 }
@@ -68,6 +74,14 @@ fn settings_have_safe_defaults_and_refuse_mistakes() {
             format!("{OWN}[mail]\nhost = \"smtp.example.com\"\nfrom = \"a$(id)@example.com\""),
             "not allowed",
         ),
+        (
+            format!("{OWN}[backup]\nfolder = \"backups\""),
+            "backup.folder",
+        ),
+        (format!("{OWN}{BACKUP}at = \"24:00\""), "backup.at"),
+        (format!("{OWN}{BACKUP}at = \"2:30\""), "backup.at"),
+        (format!("{OWN}{BACKUP}at = \"02:3x\""), "backup.at"),
+        (format!("{OWN}{BACKUP}daily = 0"), "backup.daily"),
     ] {
         let error = Settings::parse(&text).unwrap_err();
         assert!(error.contains(reason), "{error}");
@@ -81,10 +95,15 @@ fn settings_have_safe_defaults_and_refuse_mistakes() {
 
 #[test]
 fn the_server_knows_every_setting_written_for_it() {
-    let own = with(
-        "[relay]\nhost = \"relay.example.com\"\naddress = \"192.0.2.1\"\n[mail]\nhost = \"smtp.example.com\"\nfrom = \"MIDAS <midas@example.com>\"\nuser = \"midas\"\npassword_file = \"/root/smtp\"",
-    )
+    let own = with(&format!(
+        "[relay]\nhost = \"relay.example.com\"\naddress = \"192.0.2.1\"\n[mail]\nhost = \"smtp.example.com\"\nfrom = \"MIDAS <midas@example.com>\"\nuser = \"midas\"\npassword_file = \"/root/smtp\"\n{BACKUP}"
+    ))
     .unwrap();
+    let backup = own.backup.as_ref().unwrap();
+    assert_eq!(
+        (backup.at.as_str(), backup.daily, backup.weekly),
+        ("02:30", 14, 8)
+    );
     let acme = Settings::parse("web_host = \"midas.example.com\"\nagent_host = \"agents.example.com\"\n[acme]\ncontact = \"admin@example.com\"\naccept_terms = true\nproduction = true").unwrap();
     let command = crate::config::Arguments::command();
     let known: Vec<_> = command
@@ -112,6 +131,7 @@ fn the_server_knows_every_setting_written_for_it() {
     assert!(text.contains("MIDAS_SMTP_SECURITY=\"starttls\"\n"));
     assert!(text.contains("MIDAS_SMTP_FROM=\"MIDAS <midas@example.com>\"\n"));
     assert!(!text.contains("MIDAS_ACME"));
+    assert!(text.contains("/backup/revoked\"\n"), "{text}");
     let text = settings::render(&environment(&acme, "")).unwrap();
     assert!(text.contains("MIDAS_ACME_DOMAINS=\"midas.example.com,agents.example.com\"\n"));
     assert!(!text.contains("MIDAS_TLS"));

@@ -24,7 +24,12 @@ test("only what really ended is listed", () => {
 });
 
 test("everything that waits can say that a stop holds it back", () => {
+  const waiting = { status: "waiting", reason: "halted" } as const;
   for (const language of ["hu", "en"] as const)
-    for (const copy of [scriptCopy, patchCopy, restartCopy])
-      assert.match(JSON.stringify(copy[language]), /"halted":/);
+    for (const text of [
+      scriptCopy[language].status({ ...waiting, exit_code: null }),
+      patchCopy[language].status(waiting),
+      restartCopy[language].status(waiting),
+    ])
+      assert.match(text, /vészleállítás van érvényben|emergency stop is in/);
 });

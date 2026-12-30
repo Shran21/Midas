@@ -66,6 +66,13 @@ pub async fn run(
             }
         });
     }
+    if let (Some(database), Some(enrollment), Some(folder)) =
+        (&database, &enrollment, &args.revocation_dir)
+    {
+        let revoked = enrollment.revoked.clone();
+        let journal = crate::revocations::Journal::new(database, folder.clone(), revoked);
+        tokio::spawn(journal.run());
+    }
     if let Some(enrollment) = enrollment.clone() {
         let mailer = mailer.clone();
         let delivering = enrollment.clone();

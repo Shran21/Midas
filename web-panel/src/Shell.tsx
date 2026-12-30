@@ -16,6 +16,7 @@ import {
   watchSession,
 } from "./api";
 import { AuditView } from "./audit/AuditView";
+import { BackupPanel } from "./backup/BackupPanel";
 import { AlertsView } from "./devices/AlertsView";
 import { CommandPalette } from "./devices/CommandPalette";
 import { type Tab, useDeviceActions } from "./devices/DeviceMenu";
@@ -376,6 +377,7 @@ export function Shell({
           confirmIdentity={confirmIdentity}
           onChanged={() => setChanges((n) => n + 1)}
         />
+        <BackupPanel t={t} language={language} changes={changes} fail={fail} />
         <CustomersView
           t={t}
           csrf={signedIn.csrf_token}
