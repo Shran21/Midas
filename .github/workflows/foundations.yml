@@ -77,7 +77,8 @@ jobs:
         if: runner.os == 'Linux'
         env:
           MIDAS_TEST_DATABASE_ADMIN_URL: postgresql://midas_test_admin:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/midas_test_isolation
-        run: just test-database
+          SERVICE: ${{ job.services.postgres.id }}
+        run: MIDAS_TEST_POSTGRES_IMAGE="$(docker inspect -f '{{.Config.Image}}' "$SERVICE")" just test-database
       - name: Build
         run: just release
       - name: Isolated SYSTEM broker access (Windows)

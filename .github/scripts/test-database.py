@@ -20,7 +20,18 @@ def stream(arguments, environment):
     return process.wait()
 
 if os.environ.get('MIDAS_TEST_DATABASE_ADMIN_URL'):
-    raise SystemExit(stream(command, os.environ))
+    environment = dict(os.environ)
+    with tempfile.TemporaryDirectory(prefix='midas-postgres-') as tools:
+        # The backup trial needs tools of the server's own version, which the machine may not have.
+        if image := environment.get('MIDAS_TEST_POSTGRES_IMAGE'):
+            for tool in ('pg_dump', 'pg_restore'):
+                script = pathlib.Path(tools, tool)
+                script.write_text('#!/bin/sh\nexec docker run --rm --network host --user "$(id -u):$(id -g)" '
+                                  f'-v /tmp:/tmp --entrypoint {tool} {image} "$@"\n', encoding='utf-8')
+                script.chmod(0o755)
+            environment['MIDAS_TEST_POSTGRES_BIN'] = tools
+        result = stream(command, environment)
+    raise SystemExit(result)
 
 binary_path = pathlib.Path(os.environ.get('MIDAS_TEST_POSTGRES_BIN', '.local/tools/postgres-18.6/pgsql/bin')).resolve()
 extension = '.exe' if os.name == 'nt' else ''

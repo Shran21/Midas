@@ -163,8 +163,8 @@ def signed():
 
 def back_up():
     """The scheduled task makes a backup; then one of two devices is revoked."""
-    sql("INSERT INTO midas.devices (tenant_id, id, name, kind, platform) SELECT id, gen_random_uuid(), name, 'server', "
-        "'windows' FROM midas.tenants, unnest(ARRAY['A', 'B']) name; "
+    sql("INSERT INTO midas.devices (tenant_id, id, name, kind, platform) SELECT id, gen_random_uuid(), called, 'server', "
+        "'windows' FROM midas.tenants, unnest(ARRAY['A', 'B']) called; "
         "INSERT INTO midas.agent_credentials (fingerprint, tenant_id, device_id, expires_at) SELECT "
         "sha256(convert_to(name, 'UTF8')), tenant_id, id, now() + interval '1 day' FROM midas.devices")
     before = set(BACKUPS.glob("*.age"))
@@ -282,8 +282,17 @@ def trial():
     assert run("schtasks", "/query", "/tn", r"\MIDAS\Backup", check=False).returncode, "the task stayed"
     say("removed; the data stayed")
 
-    # What a new machine would have: nothing of the old one.
-    shutil.rmtree(DATA)
+    # What a new machine would have: nothing of the old one, not even the relay.
+    run(pathlib.Path(os.environ["ProgramFiles"], "eturnal/unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+    for attempt in range(60):
+        try:
+            if "relay" not in services():
+                shutil.rmtree(DATA)
+                break
+        except OSError as error:  # a program that is just ending still holds its log
+            print(f"attempt {attempt}: {error}", flush=True)
+        time.sleep(1)
+    assert not DATA.exists(), "the old data could not be removed"
     setup("0.1.1")
     key = work / "recovery.key"
     key.write_text(recovery + "\n", encoding="utf-8")

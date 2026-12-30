@@ -11,7 +11,7 @@ Az ügyfél saját MSI- és EXE-telepítői a csomagtárba kerülnek, és jóvá
 ### Csomagtár
 
 - A csomagtárat a szerver üzemeltetője kapcsolja be a `--package-dir` (`MIDAS_PACKAGE_DIR`) beállítással. A mappának léteznie kell, és Linuxon csak a szerver fiókja férhet hozzá. Egy fájl alapból legfeljebb 2 GiB (`--package-max-mib`), egy ügyfél összes fájlja legfeljebb 20 GiB (`--package-total-mib`).
-- A mappa nincs benne az adatbázis mentésében; külön kell menteni.
+- A mappát a [napi mentés](mentes.md) tartalmazza, a frissítés előtti adatbázismentés nem.
 - Feltöltés és archiválás: `package.manage`, az ügyfél egészére, friss passkeyjel. Az alapszerepkörök közül csak az adminisztrátoré. A fájl részletekben megy fel, rövid hálózati hiba után folytatódik. A befejezetlen feltöltés egy nap után törölhetővé válik, a következő feltöltés takarítja el.
 - A feltöltött csomag nem módosítható. A fájlt a SHA-256 ujjlenyomata azonosítja, a csomag azonosítója pedig a teljes leírásából készül: ujjlenyomat, elvárt aláíró, argumentumok, kilépési kódok és felismerés.
 - Archiváláskor a jóváhagyások megszűnnek, és a fájl törlődik, ha más csomag nem használja. A már telepített program a gépeken marad.
@@ -66,7 +66,7 @@ The customer's own MSI and EXE installers go into the package library, and are i
 ### Package library
 
 - The server's operator turns the library on with `--package-dir` (`MIDAS_PACKAGE_DIR`). The directory must exist, and on Linux only the server's account may have access. By default one file is at most 2 GiB (`--package-max-mib`) and all files of one customer at most 20 GiB (`--package-total-mib`).
-- The directory is not part of the database backup; back it up separately.
+- The [daily backup](mentes.md#english) includes the directory; the database backup made before an upgrade does not.
 - Uploading and archiving: `package.manage` for the whole customer, with a fresh passkey. Of the built-in roles only the administrator has it. A file is sent in parts and goes on after a short network failure. An unfinished upload may be removed after a day; the next upload cleans it up.
 - An uploaded package never changes. Its SHA-256 digest identifies the file, and the package's id is made from its whole description: digest, expected signer, arguments, exit codes and detection.
 - Archiving ends the approvals and removes the file when no other package uses it. A program that is already installed stays on the devices.
