@@ -28,6 +28,8 @@ type ReleaseCopy = {
   moved: string;
   returnTo: (version: string) => string;
   results: Record<Status, (count: number) => string>;
+  waits: (list: string) => string;
+  waiting: Record<string, string>;
   rings: {
     title: string;
     hint: string;
@@ -94,6 +96,17 @@ export const releaseCopy: Record<Language, ReleaseCopy> = {
       returned: (count) => `${count} visszaállt`,
       failed: (count) => `${count} hibázott`,
     },
+    waits: (list) => `Várakozik: ${list}`,
+    waiting: {
+      offline: "nem érhető el",
+      busy: "dolgoznak rajta",
+      queue: "sorra kerül",
+      halted: "vészleállítás alatt",
+      window: "a karbantartási ablakára",
+      no_window: "szerver karbantartási ablak nélkül",
+      window_short: "túl rövid a karbantartási ablaka",
+      not_offered: "ki van kapcsolva a gépen",
+    },
     rings: {
       title: "Agentfrissítési kör",
       hint: "Ezek a gépek kapják meg előbb vagy később az agent új verzióját. A csoport beállítása erősebb a telephelyénél, a telephelyé az ügyfélénél.",
@@ -157,6 +170,17 @@ export const releaseCopy: Record<Language, ReleaseCopy> = {
       refused: (count) => `${count} refused`,
       returned: (count) => `${count} returned`,
       failed: (count) => `${count} failed`,
+    },
+    waits: (list) => `Waiting: ${list}`,
+    waiting: {
+      offline: "offline",
+      busy: "in use",
+      queue: "queued",
+      halted: "under an emergency stop",
+      window: "for the maintenance window",
+      no_window: "servers without a maintenance window",
+      window_short: "the maintenance window is too short",
+      not_offered: "turned off on the device",
     },
     rings: {
       title: "Agent update ring",

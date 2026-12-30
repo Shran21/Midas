@@ -201,14 +201,14 @@ class Machine:
         self.shell("systemctl disable --now midas-agent")
 
     def agent_config(self, name):
-        return {"server": NAMES[1], "port": 8444, "enrollment_port": 443, "kind": "server", "name": name,
+        return {"server": NAMES[1], "port": 8444, "enrollment_port": 443, "kind": "workstation", "name": name,
                 "server_ca": pathlib.Path(self.certificates, "ca.pem").read_text(encoding="utf-8")}
 
     def token(self):
         token = "midas-enroll-" + secrets.token_hex(32)
         digest = hashlib.sha256(b"enrollment-token\0" + token.encode()).hexdigest()
         self.sql("INSERT INTO midas.enrollment_tokens (digest, id, tenant_id, platform, kind, preapproved, expires_at) "
-                 f"SELECT '\\x{digest}', gen_random_uuid(), id, 'linux', 'server', true, now() + interval '1 hour' "
+                 f"SELECT '\\x{digest}', gen_random_uuid(), id, 'linux', 'workstation', true, now() + interval '1 hour' "
                  "FROM midas.tenants")
         return token
 

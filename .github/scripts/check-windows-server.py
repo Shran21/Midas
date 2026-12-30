@@ -211,10 +211,10 @@ def update_agent(authority):
     token = "midas-enroll-" + secrets.token_hex(32)
     digest = hashlib.sha256(b"enrollment-token\0" + token.encode()).hexdigest()
     sql("INSERT INTO midas.enrollment_tokens (digest, id, tenant_id, platform, kind, preapproved, expires_at) "
-        f"SELECT '\\x{digest}', gen_random_uuid(), id, 'windows', 'server', true, now() + interval '1 hour' FROM midas.tenants")
+        f"SELECT '\\x{digest}', gen_random_uuid(), id, 'windows', 'workstation', true, now() + interval '1 hour' FROM midas.tenants")
     (work / "token").write_text(token, encoding="ascii")
     installed = run("msiexec", "/i", folder / "agent-0.1.0.msi", "/qn", "/l*v", work / "agent.log", f"MIDAS_SERVER={NAMES[1]}",
-                    f"MIDAS_SERVER_CA={authority}", f"MIDAS_TOKEN_FILE={work / 'token'}", "MIDAS_KIND=server", check=False)
+                    f"MIDAS_SERVER_CA={authority}", f"MIDAS_TOKEN_FILE={work / 'token'}", "MIDAS_KIND=workstation", check=False)
     assert installed.returncode == 0, read(work / "agent.log")[-6000:]
     files = DATA / "server/data/packages/agent-releases"
     name = os.environ["COMPUTERNAME"]

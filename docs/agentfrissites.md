@@ -46,7 +46,7 @@ Fordításkor két környezeti változó számít, az agentnél és a szerverné
 2. **Feltöltés.** Az Ügyfelek oldalon, a `.release` fájl és a telepítők együtt.
 3. **Továbbléptetés.** Tesztgépek → pilot → mindenki. Mindegyik külön döntés, friss passkey-belépéssel.
 
-Egyszerre legfeljebb öt gép, nagyobb flottánál a gépek tizede frissül. A gép vár, ha távsegítés, terminál, szkript vagy más telepítés fut rajta, szerver csak karbantartási ablakban frissül. [Vészleállítás](veszleallitas.md) alatt nem indul frissítés.
+Egyszerre legfeljebb öt gép, nagyobb flottánál a gépek tizede frissül. A gép vár, ha távsegítés, terminál, szkript vagy más telepítés fut rajta, szerver csak [karbantartási ablakban](karbantartas.md) frissül, ablak nélkül sosem. [Vészleállítás](veszleallitas.md) alatt nem indul frissítés. A kártya kiírja, hány gép mire vár.
 
 Csak az a gép frissíthető, amelynek a jelenlegi verziója is fent van a szerveren, mert a visszaálláshoz annak a csomagja kell. A kártya mutatja a hiányzó verziókat.
 
@@ -123,7 +123,7 @@ Two environment variables matter when building, both the agent and the server:
 2. **Upload.** On the Customers page, the `.release` file together with the installers.
 3. **Moving on.** Test devices → pilot → everybody. Each is a separate decision with a fresh passkey sign-in.
 
-At most five devices, or a tenth of a larger fleet, update at the same time. A device waits while remote support, a terminal, a script or another installation is under way on it; a server updates only in its maintenance window. No update starts during an [emergency stop](veszleallitas.md#english).
+At most five devices, or a tenth of a larger fleet, update at the same time. A device waits while remote support, a terminal, a script or another installation is under way on it; a server updates only in its [maintenance window](karbantartas.md#english), and never without one. No update starts during an [emergency stop](veszleallitas.md#english). The card tells how many devices wait for what.
 
 Only a device whose present version is on the server as well can be updated, because the way back needs that package. The card shows the missing versions.
 

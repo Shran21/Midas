@@ -15,6 +15,8 @@ export type Release = {
   changed_at: number;
   files: { platform: string; name: string; size: number; ready: boolean }[];
   results: { status: Status; devices: number }[];
+  /** Who could not get it in the last round, and why. */
+  waiting: { status: string; devices: number }[];
 };
 
 export type Status =

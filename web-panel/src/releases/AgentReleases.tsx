@@ -135,6 +135,18 @@ export function AgentReleases(props: Props) {
                         .join(" · ")}
                     </small>
                   )}
+                  {one.waiting.length > 0 && (
+                    <small className="muted">
+                      {c.waits(
+                        one.waiting
+                          .map(
+                            (row) =>
+                              `${row.devices} ${c.waiting[row.status] ?? row.status}`,
+                          )
+                          .join(" · "),
+                      )}
+                    </small>
+                  )}
                 </div>
                 <div className="scripts-actions">
                   {next && go && (

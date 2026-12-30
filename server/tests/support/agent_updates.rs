@@ -350,6 +350,11 @@ pub async fn verify(database: &Database, admin: &mut PgConnection) {
     // Everybody else, but only a few at once.
     assert_eq!(trial.stage(good, "pilot").await, StatusCode::NO_CONTENT);
     trial.tick().await;
+    assert_eq!(
+        trial.release(good).await["waiting"],
+        json!([]),
+        "not their turn yet"
+    );
     assert_eq!(trial.stage(good, "all").await, StatusCode::NO_CONTENT);
     assert_eq!(
         trial.release(good).await["results"],
@@ -360,10 +365,11 @@ pub async fn verify(database: &Database, admin: &mut PgConnection) {
     let (status, _) = trial.ask(&other, "POST", &stop, Some(reason)).await;
     assert_eq!(status, StatusCode::OK);
     trial.tick().await;
+    let held = trial.release(good).await;
+    assert_eq!(held["results"][0]["devices"], 1);
     assert_eq!(
-        trial.release(good).await["results"][0]["devices"],
-        1,
-        "stopped"
+        held["waiting"],
+        json!([{ "status": "halted", "devices": 7 }])
     );
     let (status, _) = trial.ask(&other, "DELETE", &stop, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -374,6 +380,14 @@ pub async fn verify(database: &Database, admin: &mut PgConnection) {
         .await
         .unwrap();
     assert_eq!(online, 8);
+    // A server without a maintenance window is left alone, and the panel can tell why.
+    let kind = "UPDATE midas.devices SET kind = $2 WHERE id = $1";
+    sqlx::query(kind)
+        .bind(trial.devices[7].id)
+        .bind("server")
+        .execute(&mut *admin)
+        .await
+        .unwrap();
     let mut most = 0;
     for _ in 0..200 {
         trial.tick().await;
@@ -384,12 +398,22 @@ pub async fn verify(database: &Database, admin: &mut PgConnection) {
             row.map_or(0, |row| row["devices"].as_i64().unwrap())
         };
         most = most.max(of("offered") + of("installing"));
-        if of("done") == 8 {
+        if of("done") == 7 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!((1..=5).contains(&most), "{most} at once");
+    let waiting = trial.release(good).await["waiting"].clone();
+    assert_eq!(waiting, json!([{ "status": "no_window", "devices": 1 }]));
+    assert_eq!(trial.devices[7].runs(), first);
+    sqlx::query(kind)
+        .bind(trial.devices[7].id)
+        .bind("workstation")
+        .execute(&mut *admin)
+        .await
+        .unwrap();
+    trial.tick().await;
     trial
         .until("everybody", |devices| {
             devices.iter().all(|d| d.runs() == good)

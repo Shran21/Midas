@@ -2,7 +2,7 @@
 //! everybody, and stops by itself when a release does harm.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     io::{self, Write},
     path::PathBuf,
     sync::Mutex,
@@ -45,7 +45,11 @@ const STAGES: [&str; 3] = ["test", "pilot", "all"];
 pub struct Releases {
     publishers: Vec<Key>,
     directory: PathBuf,
+    /// Per release, how many devices could not get it in the last round, and why.
+    waiting: Mutex<HashMap<String, Waiting>>,
 }
+
+type Waiting = BTreeMap<&'static str, i64>;
 
 /// Everything a device could be used for, so that nothing starts on it during its update.
 pub(crate) struct Held {
@@ -82,6 +86,7 @@ pub struct ReleaseView {
     pub changed_at: i64,
     pub files: Vec<FileView>,
     pub results: Vec<Results>,
+    pub waiting: Vec<Results>,
 }
 
 #[derive(Debug, Serialize)]
@@ -146,6 +151,7 @@ impl Enrollment {
         let _ = self.releases.set(Releases {
             publishers,
             directory,
+            waiting: Mutex::default(),
         });
         Ok(())
     }
@@ -161,7 +167,7 @@ impl Enrollment {
     ) -> Result<Overview> {
         let identity = sessions.validate(token, false).await?;
         platform_admin(&self.pool, &identity, false).await?;
-        self.release_store()?;
+        let store = self.release_store()?;
         type Row = (String, String, String, Option<String>, i64);
         let rows: Vec<Row> = sqlx::query_as("SELECT version, release, stage, stopped_reason, extract(epoch FROM changed_at)::bigint FROM midas.agent_releases ORDER BY rank DESC LIMIT 20")
             .fetch_all(&self.pool).await?;
@@ -173,6 +179,13 @@ impl Enrollment {
                 .bind(&version).fetch_all(&self.pool).await?;
             let about: midas_release::Release =
                 serde_json::from_str(&release).map_err(|_| AccessError::Unavailable)?;
+            let waiting = store
+                .waiting
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&version)
+                .cloned()
+                .unwrap_or_default();
             views.push(ReleaseView {
                 version,
                 rollback_to: about.rollback_to.to_string(),
@@ -192,6 +205,13 @@ impl Enrollment {
                 results: results
                     .into_iter()
                     .map(|(status, devices)| Results { status, devices })
+                    .collect(),
+                waiting: waiting
+                    .into_iter()
+                    .map(|(status, devices)| Results {
+                        status: status.into(),
+                        devices,
+                    })
                     .collect(),
             });
         }
@@ -495,9 +515,9 @@ impl Enrollment {
 
     /// One round: who is missing counts as harmed, a harmful release stops, others go on.
     pub async fn update_tick(&self) -> Result<()> {
-        if self.releases.get().is_none() {
+        let Some(store) = self.releases.get() else {
             return Ok(());
-        }
+        };
         // Before the installer started nothing can have happened, so the offer is just taken back.
         sqlx::query("DELETE FROM midas.agent_updates WHERE status = 'offered' AND changed_at < clock_timestamp() - make_interval(secs => $1)")
             .bind(PATIENCE.as_secs_f64()).execute(&self.pool).await?;
@@ -531,23 +551,26 @@ impl Enrollment {
         let mut room = AT_ONCE
             .max(fleet / 10)
             .saturating_sub(open.unsigned_abs() as usize);
+        let mut waiting = HashMap::new();
         for release in &active {
+            let waits: &mut Waiting = waiting.entry(release.version.clone()).or_default();
             for tenant in &tenants {
-                if room == 0 {
-                    return Ok(());
-                }
-                if let Err(error) = self.offer_release(release, *tenant, &mut room).await {
+                if let Err(error) = self.offer_release(release, *tenant, &mut room, waits).await {
                     tracing::error!(%tenant, version = release.version, ?error, "agent release not offered");
                 }
             }
         }
+        *store.waiting.lock().unwrap_or_else(|e| e.into_inner()) = waiting;
         Ok(())
     }
 
-    async fn offer_release(&self, release: &Active, tenant: Uuid, room: &mut usize) -> Result<()> {
-        if self.halt.covers(tenant) {
-            return Ok(());
-        }
+    async fn offer_release(
+        &self,
+        release: &Active,
+        tenant: Uuid,
+        room: &mut usize,
+        waits: &mut Waiting,
+    ) -> Result<()> {
         let ring = STAGES
             .iter()
             .position(|stage| *stage == release.stage)
@@ -556,26 +579,42 @@ impl Enrollment {
         let candidates: Vec<Candidate> = sqlx::query_as("SELECT d.id AS device, d.agent_version, r.release, r.signature FROM midas.devices d JOIN midas.agent_release_files f ON f.version = $1 AND f.platform = d.agent_package JOIN midas.agent_release_files c ON c.version = d.agent_version AND c.platform = d.agent_package AND c.ready JOIN midas.agent_releases r ON r.version = c.version WHERE d.enrollment = 'active' AND d.agent_version ~ '^[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,5}$' AND string_to_array(d.agent_version, '.')::integer[] < $2 AND NOT EXISTS (SELECT 1 FROM midas.agent_updates u WHERE u.tenant_id = d.tenant_id AND u.device_id = d.id AND (u.version = $1 OR u.status IN ('offered', 'installing'))) ORDER BY d.id")
             .bind(&release.version).bind(&release.rank).fetch_all(&mut *tx).await?;
         tx.commit().await?;
+        if self.halt.covers(tenant) {
+            *waits.entry("halted").or_default() += candidates.len() as i64;
+            return Ok(());
+        }
         for candidate in candidates {
+            let mut wait = |reason| *waits.entry(reason).or_default() += 1;
             if *room == 0 {
-                break;
+                wait("queue");
+                continue;
             }
             let identity = AgentIdentity {
                 tenant,
                 device: candidate.device,
+            };
+            // Asked first, because it costs no query for the devices that are off.
+            let (orders, held) = match self.hold(identity) {
+                Ok(device) => device,
+                Err(reason) => {
+                    wait(reason);
+                    continue;
+                }
             };
             let mut tx = self.tenant_tx(tenant).await?;
             let own = crate::policy::value(&mut tx, tenant, candidate.device, &policy::AGENT_RING)
                 .await?;
             let blocked = maintenance::blocked(&mut tx, candidate.device, ROOM_SECONDS).await?;
             tx.commit().await?;
-            if own > ring || blocked.is_some() {
+            if own > ring {
                 continue;
             }
-            let Some((orders, held)) = self.hold(identity) else {
+            if let Some(reason) = blocked {
+                wait(reason);
                 continue;
-            };
+            }
             let Ok(place) = orders.try_reserve_owned() else {
+                wait("busy");
                 continue;
             };
             let mut tx = self.tenant_tx(tenant).await?;
@@ -609,23 +648,30 @@ impl Enrollment {
     }
 
     /// The whole device, unless it is offline or somebody is working with it.
-    fn hold(&self, identity: AgentIdentity) -> Option<(mpsc::Sender<Order>, Held)> {
-        let reserved = self.script_agents.reserve(identity).ok()?;
+    fn hold(
+        &self,
+        identity: AgentIdentity,
+    ) -> std::result::Result<(mpsc::Sender<Order>, Held), &'static str> {
+        let reserved = match self.script_agents.reserve(identity) {
+            Ok(reserved) => reserved,
+            Err(AccessError::Conflict) => return Err("busy"),
+            Err(_) => return Err("offline"),
+        };
         if !reserved.offers.update {
-            return None;
+            return Err("not_offered");
         }
         let orders = reserved.orders.clone();
         let mut work = vec![reserved];
         for tools in [false, true] {
             match self.script_agents.reserve_terminal(identity, tools) {
                 Ok(reserved) => work.push(reserved),
-                Err(AccessError::Conflict) => return None,
+                Err(AccessError::Conflict) => return Err("busy"),
                 // The device does not offer it.
                 Err(_) => {}
             }
         }
-        let support = self.remote_grants.hold(identity).ok()?;
-        Some((
+        let support = self.remote_grants.hold(identity).map_err(|_| "busy")?;
+        Ok((
             orders,
             Held {
                 _work: work,
