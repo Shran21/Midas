@@ -29,6 +29,8 @@ pub struct Settings {
     pub restarts: Option<crate::restart::Host>,
     /// Present only when the configuration turns updates on.
     pub patches: Option<crate::patches::Host>,
+    /// Present only when the configuration turns the terminal on.
+    pub terminal: Option<crate::terminal::Host>,
     /// Seconds since the operating system started, where the platform tells.
     pub uptime: Option<fn() -> Option<u64>>,
     pub host: String,
@@ -62,6 +64,7 @@ impl Settings {
             scripts: None,
             restarts: None,
             patches: None,
+            terminal: None,
             uptime: None,
             host,
             port,
@@ -167,6 +170,7 @@ async fn session(
                 midas_protocol::restart::CAPABILITY,
                 midas_protocol::patches::CAPABILITY,
                 midas_protocol::patches::PACKAGES_CAPABILITY,
+                midas_protocol::terminal::CAPABILITY,
             ]
             .contains(&name.as_str())
         })
@@ -187,6 +191,9 @@ async fn session(
     }
     if settings.restarts.is_some() {
         capabilities.push(midas_protocol::restart::CAPABILITY.into());
+    }
+    if settings.terminal.is_some() {
+        capabilities.push(midas_protocol::terminal::CAPABILITY.into());
     }
     let hello = Body::Hello(Hello {
         min_version: settings.supported.min,
@@ -246,6 +253,14 @@ async fn session(
             Err(_) => return Outcome::Failed(Reason::Handshake),
         },
         None if welcome.patches.is_some() => return Outcome::Failed(Reason::Handshake),
+        None => None,
+    };
+    let mut terminal = match &settings.terminal {
+        Some(host) => match host.connect(&welcome) {
+            Ok(engine) => engine,
+            Err(_) => return Outcome::Failed(Reason::Handshake),
+        },
+        None if welcome.terminal.is_some() => return Outcome::Failed(Reason::Handshake),
         None => None,
     };
     let keepalive = Duration::from_secs(
@@ -308,6 +323,11 @@ async fn session(
                 }
             }
             message = next_restart(&mut restarts) => {
+                if send(&mut socket, message, keepalive).await.is_err() {
+                    return Outcome::Ended { connected };
+                }
+            }
+            message = next_terminal(&mut terminal) => {
                 if send(&mut socket, message, keepalive).await.is_err() {
                     return Outcome::Ended { connected };
                 }
@@ -441,6 +461,21 @@ async fn session(
                         return Outcome::Ended { connected };
                     }
                 }
+                Ok(
+                    message @ (Body::TerminalPrepare(_)
+                    | Body::TerminalOpen(_)
+                    | Body::TerminalInput(_)
+                    | Body::TerminalTaken(_)
+                    | Body::TerminalResize(_)
+                    | Body::TerminalClose(_)),
+                ) => {
+                    if let Some(terminal) = &mut terminal
+                        && let Some(answer) = terminal.receive(message, Instant::now())
+                        && send(&mut socket, answer, keepalive).await.is_err()
+                    {
+                        return Outcome::Ended { connected };
+                    }
+                }
                 Ok(Body::SessionRequest(request)) => {
                     if let Some(probe) = &settings.sessions
                         && midas_protocol::sessions::identifier(&request.request_id)
@@ -527,6 +562,16 @@ async fn next_patch(patches: &mut Option<crate::patches::Engine>) -> Body {
 /// The next message of the restart engine; without one this never resolves.
 async fn next_restart(restarts: &mut Option<crate::restart::Engine>) -> Body {
     if let Some(engine) = restarts
+        && let Some(message) = engine.next().await
+    {
+        return message;
+    }
+    std::future::pending().await
+}
+
+/// The next message of the open terminal; without one this never resolves.
+async fn next_terminal(terminal: &mut Option<crate::terminal::Engine>) -> Body {
+    if let Some(engine) = terminal
         && let Some(message) = engine.next().await
     {
         return message;

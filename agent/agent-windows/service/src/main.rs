@@ -118,6 +118,7 @@ mod windows {
                 .ok_or("name is required")?,
             remote_support: false,
             scripts: false,
+            terminal: false,
             restarts: false,
             updates: false,
             applications: false,

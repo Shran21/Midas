@@ -1,0 +1,14 @@
+[Unit]
+Description=MIDAS root terminal
+Documentation=https://github.com/Shran21/Midas/blob/main/docs/terminal.md
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/bin/midas-agent terminal-helper
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# Everything the shell started ends with it.
+KillMode=control-group
+SendSIGHUP=yes
+TimeoutStopSec=5

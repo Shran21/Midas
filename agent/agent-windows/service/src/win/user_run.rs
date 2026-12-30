@@ -39,14 +39,14 @@ use super::wide;
 const DRAIN: Duration = Duration::from_secs(3);
 const MAX_OUTPUT: u64 = 1024 * 1024;
 
-fn check(result: i32) -> io::Result<()> {
+pub(super) fn check(result: i32) -> io::Result<()> {
     if result == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
 }
 
-fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
+pub(super) fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
     if handle.is_null() {
         return Err(io::Error::last_os_error());
     }
@@ -55,10 +55,10 @@ fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
 }
 
 /// The user's own environment, which holds their profile and module paths.
-struct Environment(*mut core::ffi::c_void);
+pub(super) struct Environment(pub(super) *mut core::ffi::c_void);
 
 impl Environment {
-    fn of(token: &OwnedHandle) -> io::Result<Self> {
+    pub(super) fn of(token: &OwnedHandle) -> io::Result<Self> {
         let mut block = ptr::null_mut();
         // SAFETY: the token is owned; the block is an output, freed below.
         check(unsafe { CreateEnvironmentBlock(&mut block, token.as_raw_handle(), 0) })?;
@@ -74,10 +74,10 @@ impl Drop for Environment {
 }
 
 /// Startup attributes; the values they point to must outlive this.
-struct Attributes(Vec<usize>);
+pub(super) struct Attributes(Vec<usize>);
 
 impl Attributes {
-    fn new(count: u32) -> io::Result<Self> {
+    pub(super) fn new(count: u32) -> io::Result<Self> {
         let mut length = 0;
         // SAFETY: a null list only asks for the size.
         unsafe { InitializeProcThreadAttributeList(ptr::null_mut(), count, 0, &mut length) };
@@ -89,15 +89,33 @@ impl Attributes {
         Ok(Self(words))
     }
 
-    fn set(&mut self, attribute: u32, value: &HANDLE) -> io::Result<()> {
-        // SAFETY: the list is initialised; the caller keeps `value` alive as long as the list.
+    pub(super) fn list(&mut self) -> *mut core::ffi::c_void {
+        self.0.as_mut_ptr().cast()
+    }
+
+    pub(super) fn set(&mut self, attribute: u32, value: &HANDLE) -> io::Result<()> {
+        self.set_value(
+            attribute,
+            ptr::from_ref(value).cast_mut().cast(),
+            size_of::<HANDLE>(),
+        )
+    }
+
+    /// What `value` points to, or is, must stay valid as long as the list.
+    pub(super) fn set_value(
+        &mut self,
+        attribute: u32,
+        value: *mut core::ffi::c_void,
+        size: usize,
+    ) -> io::Result<()> {
+        // SAFETY: the list is initialised; the caller keeps the value alive as long as the list.
         check(unsafe {
             UpdateProcThreadAttribute(
                 self.0.as_mut_ptr().cast(),
                 0,
                 attribute as usize,
-                ptr::from_ref(value).cast(),
-                size_of::<HANDLE>(),
+                value,
+                size,
                 ptr::null_mut(),
                 ptr::null(),
             )

@@ -129,7 +129,7 @@ pub(super) fn windows() -> io::Result<PathBuf> {
 }
 
 /// `DOMAIN\name` of the account this process runs as.
-fn account() -> io::Result<String> {
+pub(super) fn account() -> io::Result<String> {
     let mut name = vec![0u16; 512];
     let mut length = name.len() as u32;
     // SAFETY: the buffer and its length are valid and writable.

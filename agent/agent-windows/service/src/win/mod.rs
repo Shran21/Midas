@@ -17,6 +17,7 @@ pub mod restart;
 pub mod scripts;
 pub mod service;
 pub mod stream;
+pub mod terminal;
 pub mod transfer;
 pub mod tray;
 pub mod user_run;

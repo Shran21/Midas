@@ -520,9 +520,9 @@ fn install(manager: Manager, packages: &[Named]) -> Answer {
     answer
 }
 
-/// Whether the administrator of this device turned updates on. The file decides only when nobody
-/// but root can change it, so the agent's account cannot turn them on by itself.
-fn turned_on(config: &Path) -> bool {
+/// The configuration as a helper running as root may trust it: only when nobody but root can
+/// change the file, so the agent's account cannot turn anything on by itself.
+pub fn trusted(config: &Path) -> Option<Config> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -530,18 +530,17 @@ fn turned_on(config: &Path) -> bool {
             std::fs::metadata(path).is_ok_and(|meta| meta.uid() == 0 && meta.mode() & 0o022 == 0)
         };
         if !safe(config) || !config.parent().is_some_and(safe) {
-            return false;
+            return None;
         }
     }
     midas_agent_core::host::config::read_json::<Config>(config)
         .ok()
         .flatten()
-        .is_some_and(|config| config.updates)
 }
 
 fn answer(line: &str, config: &Path) -> Result<Answer, &'static str> {
     let request: Request = serde_json::from_str(line).map_err(|_| "not a request")?;
-    if !turned_on(config) {
+    if !trusted(config).is_some_and(|config| config.updates) {
         return Err("updates are not turned on for this device");
     }
     let manager = Manager::here().ok_or("neither apt nor dnf is here")?;

@@ -18,3 +18,4 @@ pub mod remote;
 pub mod restart;
 pub mod script;
 pub mod sessions;
+pub mod terminal;

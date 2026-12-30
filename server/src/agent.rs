@@ -171,6 +171,7 @@ async fn serve(
             .filter(|_| offers.restarts)
             .zip(admission.as_ref())
             .map(|(registration, admission)| registration.context(admission)),
+        terminal: None,
         scripts: scripts
             .as_ref()
             .filter(|_| offers.scripts)

@@ -8,6 +8,7 @@ use uuid::Uuid;
 pub mod patches;
 pub mod restart;
 pub mod script;
+pub mod terminal;
 
 pub const MAX_LIFETIME_SECONDS: u64 = 30;
 pub const MAX_PAYLOAD_BYTES: usize = 512;

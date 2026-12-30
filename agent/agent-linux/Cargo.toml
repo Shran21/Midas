@@ -42,6 +42,8 @@ assets = [
   ["packaging/midas-agent.service", "usr/lib/systemd/system/midas-agent.service", "644"],
   ["packaging/midas-updates.socket", "usr/lib/systemd/system/midas-updates.socket", "644"],
   ["packaging/midas-updates@.service", "usr/lib/systemd/system/midas-updates@.service", "644"],
+  ["packaging/midas-terminal.socket", "usr/lib/systemd/system/midas-terminal.socket", "644"],
+  ["packaging/midas-terminal@.service", "usr/lib/systemd/system/midas-terminal@.service", "644"],
   ["packaging/config.example.json", "usr/share/doc/midas-agent/config.example.json", "644"],
 ]
 
@@ -52,6 +54,8 @@ assets = [
   { source = "packaging/midas-agent.service", dest = "/usr/lib/systemd/system/midas-agent.service", mode = "644" },
   { source = "packaging/midas-updates.socket", dest = "/usr/lib/systemd/system/midas-updates.socket", mode = "644" },
   { source = "packaging/midas-updates@.service", dest = "/usr/lib/systemd/system/midas-updates@.service", mode = "644" },
+  { source = "packaging/midas-terminal.socket", dest = "/usr/lib/systemd/system/midas-terminal.socket", mode = "644" },
+  { source = "packaging/midas-terminal@.service", dest = "/usr/lib/systemd/system/midas-terminal@.service", mode = "644" },
   { source = "packaging/config.example.json", dest = "/usr/share/doc/midas-agent/config.example.json", mode = "644", doc = true },
 ]
 post_install_script = "packaging/scripts/postinst"

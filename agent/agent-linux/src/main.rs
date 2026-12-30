@@ -2,6 +2,8 @@ mod health;
 mod inventory;
 #[cfg(unix)]
 mod scripts;
+#[cfg(unix)]
+mod terminal;
 mod updates;
 
 use std::{path::PathBuf, process::ExitCode, sync::Arc};
@@ -42,6 +44,9 @@ enum Command {
     /// Answers one request for package updates; systemd starts it as root for the agent.
     #[command(hide = true)]
     UpdatesHelper,
+    /// Holds one root terminal; systemd starts it for the agent.
+    #[command(hide = true)]
+    TerminalHelper,
 }
 
 fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
@@ -65,10 +70,18 @@ async fn terminated() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+type Helper = fn(&std::path::Path) -> Result<(), String>;
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    if matches!(cli.command, Command::UpdatesHelper) {
-        return match updates::help(std::path::Path::new(CONFIG)) {
+    let help: Option<Helper> = match cli.command {
+        Command::UpdatesHelper => Some(updates::help),
+        #[cfg(unix)]
+        Command::TerminalHelper => Some(terminal::help),
+        _ => None,
+    };
+    if let Some(help) = help {
+        return match help(std::path::Path::new(CONFIG)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("error: {error}");
@@ -84,7 +97,7 @@ fn main() -> ExitCode {
         }
     };
     match cli.command {
-        Command::UpdatesHelper => ExitCode::FAILURE,
+        Command::UpdatesHelper | Command::TerminalHelper => ExitCode::FAILURE,
         Command::Enroll { config, state } => {
             let mut token = String::new();
             if std::io::stdin().read_line(&mut token).is_err() || token.trim().is_empty() {
@@ -126,6 +139,10 @@ fn main() -> ExitCode {
                     scripts: Some(|root| Ok(Arc::new(scripts::Scripts::new(root)))),
                     #[cfg(not(unix))]
                     scripts: None,
+                    #[cfg(unix)]
+                    terminal: Some(|| Ok(Arc::new(terminal::Terminals::new()))),
+                    #[cfg(not(unix))]
+                    terminal: None,
                     // The agent's account may not restart the system.
                     restarter: None,
                     uptime: Some(uptime),

@@ -282,6 +282,8 @@ async fn collect(paths: &Paths, config: &Config, state: &watch::Sender<State>) {
 /// Keeps the agent enrolled and connected until `shutdown` becomes true.
 pub type OpenScripts = fn(std::path::PathBuf) -> std::io::Result<Arc<dyn crate::script::Runner>>;
 
+pub type OpenConsoles = fn() -> std::io::Result<Arc<dyn crate::terminal::Consoles>>;
+
 pub type OpenUpdater =
     fn(std::path::PathBuf, updates: bool, applications: bool) -> Arc<dyn crate::patches::Updater>;
 
@@ -294,6 +296,8 @@ pub struct Probes {
     /// Opens the platform's script runner on its working directory; called only when the
     /// configuration turns scripts on.
     pub scripts: Option<OpenScripts>,
+    /// The platform's consoles; opened only when the configuration turns the terminal on.
+    pub terminal: Option<OpenConsoles>,
     /// Restarts this platform; offered only when the configuration turns restarts on.
     pub restarter: Option<Arc<dyn crate::restart::Restarter>>,
     pub uptime: Option<fn() -> Option<u64>>,
@@ -417,6 +421,23 @@ pub async fn serve(
             }
         }
     });
+    let terminal = probes.terminal.filter(|_| config.terminal).and_then(|open| {
+        let (tenant, device) = crate::enrollment::device_identity(&certificate)?;
+        match open() {
+            Ok(consoles) => {
+                tracing::info!("the terminal is on");
+                Some(crate::terminal::Host {
+                    consoles,
+                    tenant,
+                    device,
+                })
+            }
+            Err(error) => {
+                tracing::error!(%error, "the terminal is disabled: no console could be prepared");
+                None
+            }
+        }
+    });
     let restarts = probes
         .restarter
         .filter(|_| config.restarts)
@@ -475,6 +496,7 @@ pub async fn serve(
     let settings = Settings {
         remote,
         scripts,
+        terminal,
         restarts,
         patches,
         uptime: probes.uptime,
@@ -516,6 +538,7 @@ mod tests {
             sessions: None,
             remote: None,
             scripts: None,
+            terminal: None,
             restarter: None,
             uptime: None,
             updater: None,

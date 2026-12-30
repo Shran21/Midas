@@ -1,0 +1,16 @@
+[Unit]
+Description=Root terminals of the MIDAS agent
+Documentation=https://github.com/Shran21/Midas/blob/main/docs/terminal.md
+
+# Installed but not enabled: whoever controls the agent's account gets root through it.
+[Socket]
+ListenStream=/run/midas-terminal.sock
+SocketUser=root
+SocketGroup=midas-agent
+SocketMode=0660
+RemoveOnStop=yes
+Accept=yes
+MaxConnections=1
+
+[Install]
+WantedBy=sockets.target

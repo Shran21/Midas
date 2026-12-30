@@ -15,6 +15,7 @@ pub mod remote;
 pub mod restart;
 pub mod script;
 pub mod sessions;
+pub mod terminal;
 
 /// Versions this build can speak.
 pub const SUPPORTED: VersionRange = VersionRange { min: 1, max: 1 };
@@ -51,11 +52,13 @@ impl VersionRange {
 pub struct Envelope {
     #[prost(
         oneof = "Body",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62"
     )]
     pub body: Option<Body>,
 }
 
+// The welcome comes once per connection, so its size does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, PartialEq, prost::Oneof)]
 pub enum Body {
     #[prost(message, tag = "1")]
@@ -168,6 +171,26 @@ pub enum Body {
     PatchQuery(patches::Query),
     #[prost(message, tag = "52")]
     PackageAssignment(patches::Assignment),
+    #[prost(message, tag = "53")]
+    TerminalPrepare(terminal::Prepare),
+    #[prost(message, tag = "54")]
+    TerminalChallenge(terminal::Challenge),
+    #[prost(message, tag = "55")]
+    TerminalOpen(terminal::Open),
+    #[prost(message, tag = "56")]
+    TerminalOpened(terminal::Opened),
+    #[prost(message, tag = "57")]
+    TerminalInput(terminal::Data),
+    #[prost(message, tag = "58")]
+    TerminalOutput(terminal::Data),
+    #[prost(message, tag = "59")]
+    TerminalTaken(terminal::Taken),
+    #[prost(message, tag = "60")]
+    TerminalResize(terminal::Resize),
+    #[prost(message, tag = "61")]
+    TerminalClose(terminal::Close),
+    #[prost(message, tag = "62")]
+    TerminalEnded(terminal::Ended),
 }
 
 /// First message from the agent.
@@ -215,6 +238,9 @@ pub struct Welcome {
     /// Present when the agent handles updates.
     #[prost(message, optional, tag = "8")]
     pub patches: Option<remote::Context>,
+    /// Present when the agent offers a terminal.
+    #[prost(message, optional, tag = "9")]
+    pub terminal: Option<remote::Context>,
 }
 
 /// Refused handshake; the server closes the connection after sending it.

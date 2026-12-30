@@ -92,6 +92,10 @@ pub struct Config {
     /// administrator of this device turns it on.
     #[serde(default)]
     pub packages: bool,
+    /// Lets operators open a terminal on this device. Off unless an administrator of this device
+    /// turns it on.
+    #[serde(default)]
+    pub terminal: bool,
 }
 
 impl Config {
@@ -200,6 +204,7 @@ mod tests {
             name: "PC-01".into(),
             remote_support: false,
             scripts: false,
+            terminal: false,
             restarts: false,
             updates: false,
             applications: false,
