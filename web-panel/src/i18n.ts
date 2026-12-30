@@ -343,7 +343,7 @@ const hu = {
   noSite: "Telephely nélkül",
   occurrences: "előfordulás",
   offlineBlocked:
-    "Az agentet igénylő műveletek (állapotfrissítés, távsegítség, később terminál és fájlkezelés) csak online gépen indíthatók.",
+    "Az agentet igénylő műveletek (állapotfrissítés, távsegítség, terminál, fájlkezelés) csak online gépen indíthatók.",
   offlineTitle: "Az eszköz most nem elérhető",
   offlineWorks:
     "Megtekinthető: a legutóbbi állapot, a leltár, a riasztások és a szabályzat. Ezek a legutóbbi kapcsolat idején érvényes adatok.",
@@ -794,7 +794,7 @@ const en: Record<keyof typeof hu, string> = {
   noSite: "No site",
   occurrences: "occurrences",
   offlineBlocked:
-    "Actions that need the agent (status refresh, remote support, later terminal and file management) start only on an online device.",
+    "Actions that need the agent (status refresh, remote support, terminal, file management) start only on an online device.",
   offlineTitle: "The device is offline right now",
   offlineWorks:
     "Available: the latest status, inventory, alerts and policy, as they were at the last connection.",
