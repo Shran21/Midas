@@ -9,6 +9,7 @@ import type {
   WindowSpec,
 } from "./maintenance/model";
 import type { NewRestart, RestartView } from "./maintenance/restart";
+import type { Channel, NewChannel } from "./notifications/model";
 import type { Account, RecoveryCodes } from "./operators/model";
 import type { NewPackage, PackageView } from "./packages/model";
 import type { Approval, DevicePatches, Overview } from "./patches/model";
@@ -692,6 +693,32 @@ export const api = {
       body: { forget_passkeys },
       csrf,
     }),
+  alertRecipients: (tenant: string) =>
+    request<{ emails: string[] }>(`/api/tenants/${tenant}/alert-recipients`),
+  setAlertRecipients: (tenant: string, emails: string[], csrf: string) =>
+    request<void>(`/api/tenants/${tenant}/alert-recipients`, {
+      method: "PUT",
+      body: { emails },
+      csrf,
+    }),
+  alertChannels: (tenant: string) =>
+    request<Channel[]>(`/api/tenants/${tenant}/alert-channels`),
+  addAlertChannel: (tenant: string, body: NewChannel, csrf: string) =>
+    request<Channel>(`/api/tenants/${tenant}/alert-channels`, {
+      method: "POST",
+      body,
+      csrf,
+    }),
+  removeAlertChannel: (tenant: string, channel: string, csrf: string) =>
+    request<void>(`/api/tenants/${tenant}/alert-channels/${channel}`, {
+      method: "DELETE",
+      csrf,
+    }),
+  testAlertChannel: (tenant: string, channel: string, csrf: string) =>
+    request<{ ok: boolean; error: string | null }>(
+      `/api/tenants/${tenant}/alert-channels/${channel}/test`,
+      { method: "POST", csrf },
+    ),
   agentReleases: () => request<AgentReleases>("/api/platform/agent-releases"),
   addAgentRelease: (body: Signed, csrf: string) =>
     request<{ version: string }>("/api/platform/agent-releases", {

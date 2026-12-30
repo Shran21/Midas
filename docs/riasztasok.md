@@ -23,6 +23,7 @@ Az offline-söprés a szerveren 30 másodpercenként fut, a jelenlétet jelző s
 
 ### E-mail
 
+- **A panelen:** a Riasztások oldal **Kit értesítsünk?** kártyáján adhatók meg a címek és a csatornák, és próbaüzenet is küldhető (`policy.manage`, friss passkey).
 - Címzettek: `GET` és `PUT /api/tenants/{ügyfél}/alert-recipients` törzzsel `{"emails": ["ops@example.com"]}` (`policy.manage`, a módosításhoz friss passkey). Legfeljebb 20 cím, szigorú formai ellenőrzéssel. Az audit csak a címek számát rögzíti, magukat a címeket nem.
 - A kimenő levelek sorba kerülnek. A szerver 30 másodpercenként egyszerre legfeljebb 20-at küld, és küldés előtt öt percre lefoglalja őket, így összeomlás után sem vesznek el.
 - Átmeneti hibánál a küldés 1, 5, 15, 60 és 240 perc múlva ismétlődik; hat sikertelen próba vagy végleges (5xx) elutasítás után a levél `failed` állapotú lesz. A riasztáslista riasztásonként mutatja az elküldött, a várakozó és a sikertelen értesítések számát.
@@ -91,6 +92,7 @@ The offline sweep runs on the server every 30 seconds, after the presence sweep.
 
 ### E-mail
 
+- **In the panel:** the addresses and channels are set on the **Who gets notified?** card of the Alerts page, where a test message can be sent too (`policy.manage`, fresh passkey).
 - Recipients: `GET` and `PUT /api/tenants/{tenant}/alert-recipients` with body `{"emails": ["ops@example.com"]}` (`policy.manage`, fresh passkey for changes). At most 20 addresses, strictly validated. The audit keeps only their count, not the addresses.
 - Outgoing messages are queued. Every 30 seconds the server sends up to 20 at a time and leases them for five minutes before sending, so a crash does not lose them.
 - Transient failures retry after 1, 5, 15, 60 and 240 minutes; after six failed attempts or a permanent (5xx) refusal the message becomes `failed`. The alert list shows the number of sent, pending and failed notifications per alert.

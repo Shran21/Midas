@@ -27,6 +27,7 @@ import { StopBanner, StopPanel } from "./halt/EmergencyStop";
 import { Icon, type IconName } from "./Icon";
 import { type Copy, type Language, translations } from "./i18n";
 import { MaintenanceWindows } from "./maintenance/MaintenanceWindows";
+import { Notifications } from "./notifications/Notifications";
 import { Operators } from "./operators/Operators";
 import { Packages } from "./packages/Packages";
 import { Patches } from "./patches/Patches";
@@ -618,17 +619,30 @@ export function Shell({
     );
   } else if (section === "alerts" && tenantId && context.state === "ready") {
     content = (
-      <AlertsView
-        key={tenantId}
-        tenant={tenantId}
-        access={context.value}
-        t={t}
-        language={language}
-        csrf={signedIn.csrf_token}
-        fail={fail}
-        changes={changes}
-        onOpen={openDevice}
-      />
+      <div className="scripts-page">
+        <AlertsView
+          key={tenantId}
+          tenant={tenantId}
+          access={context.value}
+          t={t}
+          language={language}
+          csrf={signedIn.csrf_token}
+          fail={fail}
+          changes={changes}
+          onOpen={openDevice}
+        />
+        {context.value.tenant_wide.includes("policy.manage") && (
+          <Notifications
+            key={`notifications-${tenantId}`}
+            tenant={tenantId}
+            t={t}
+            language={language}
+            changes={changes}
+            fail={fail}
+            confirmIdentity={confirmIdentity}
+          />
+        )}
+      </div>
     );
   } else if (
     section === "automation" &&

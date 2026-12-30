@@ -82,7 +82,8 @@ select {
   outline-offset: 3px;
 }
 input,
-select {
+select,
+textarea {
   color: var(--text);
   background: var(--surface);
 }
@@ -1812,7 +1813,8 @@ h1 {
   font-size: 13px;
   font-weight: 500;
 }
-.field input {
+.field input,
+.field textarea:not(.scripts-body) {
   min-height: 38px;
   padding: 8px 10px;
   border: 1px solid var(--border);
