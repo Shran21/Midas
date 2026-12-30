@@ -24,6 +24,7 @@ import { DiscoveryView } from "./devices/DiscoveryView";
 import { Icon, type IconName } from "./Icon";
 import { type Copy, type Language, translations } from "./i18n";
 import { MaintenanceWindows } from "./maintenance/MaintenanceWindows";
+import { Packages } from "./packages/Packages";
 import { Patches } from "./patches/Patches";
 import { permissionNames } from "./permissions";
 import { type Preferences, remember, stored } from "./preferences";
@@ -52,6 +53,7 @@ const automationRights = [
   "script.manage",
   "updates.manage",
   "policy.manage",
+  "package.manage",
 ];
 
 const requirements: Record<Section, string[]> = {
@@ -590,6 +592,22 @@ export function Shell({
             tenant={tenantId}
             t={t}
             language={language}
+            changes={changes}
+            fail={fail}
+            confirmIdentity={confirmIdentity}
+          />
+        )}
+        {["package.manage", "updates.manage"].some((permission) =>
+          context.value.tenant_wide.includes(permission),
+        ) && (
+          <Packages
+            key={`packages-${tenantId}`}
+            tenant={tenantId}
+            manage={context.value.tenant_wide.includes("package.manage")}
+            approve={context.value.tenant_wide.includes("updates.manage")}
+            t={t}
+            language={language}
+            csrf={signedIn.csrf_token}
             changes={changes}
             fail={fail}
             confirmIdentity={confirmIdentity}

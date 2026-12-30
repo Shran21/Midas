@@ -9,12 +9,14 @@ const hu = {
     machine: "gépszintű alkalmazás",
     user: "a felhasználó alkalmazása",
     linux: "Linux-csomag",
+    package: "telepítőcsomag",
   },
   source: {
     windows: "Windows-frissítések",
     machine: "Gépszintű alkalmazások (WinGet)",
     user: "A bejelentkezett felhasználó alkalmazásai (WinGet)",
     linux: "Linux-csomagok (apt vagy dnf)",
+    package: "Telepítőcsomagok",
   },
   access: {
     failed: "a keresés nem sikerült",
@@ -82,6 +84,7 @@ const hu = {
   search: "Keresés most",
   searching: "Keresés kérve. Az eredmény percekig is eltarthat.",
   current: "Nem hiányzik frissítés.",
+  exitCode: (code: string) => `kilépési kód: ${code}`,
   missing: "Hiányzó frissítések",
   isApproved: "jóváhagyva",
   runs: "Telepítések",
@@ -95,6 +98,9 @@ const hu = {
     restart_first: "előbb újraindítás kell",
     no_user: "nem volt bejelentkezett felhasználó",
     needs_more: "másik, nem jóváhagyott csomag is kellene hozzá",
+    no_file: "a telepítőfájl nem érkezett meg épségben",
+    signature: "az aláírása nem megfelelő, ezért nem futott",
+    busy: "másik telepítés futott; egy óra múlva újra próbáljuk",
   } as Record<string, string>,
   status: ({ status, reason }: State): string => {
     switch (status) {
@@ -151,12 +157,14 @@ const en: {
     machine: "machine-wide application",
     user: "the user's application",
     linux: "Linux package",
+    package: "installer package",
   },
   source: {
     windows: "Windows updates",
     machine: "Machine-wide applications (WinGet)",
     user: "Applications of the signed-in user (WinGet)",
     linux: "Linux packages (apt or dnf)",
+    package: "Installer packages",
   },
   access: {
     failed: "the search failed",
@@ -227,6 +235,7 @@ const en: {
   search: "Search now",
   searching: "Search requested. The result may take minutes.",
   current: "No update is missing.",
+  exitCode: (code) => `exit code: ${code}`,
   missing: "Missing updates",
   isApproved: "approved",
   runs: "Installations",
@@ -240,6 +249,9 @@ const en: {
     restart_first: "needs a restart first",
     no_user: "nobody was signed in",
     needs_more: "needs another package that is not approved",
+    no_file: "the installer file did not arrive intact",
+    signature: "its signature is not the expected one, so it did not run",
+    busy: "another installation was running; it is tried again in an hour",
   },
   status: ({ status, reason }) => {
     switch (status) {

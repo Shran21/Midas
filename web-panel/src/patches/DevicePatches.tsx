@@ -6,7 +6,7 @@ import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
 import { errorText } from "../SignIn";
 import { patchCopy } from "./copy";
-import { hex, key, type PatchRun } from "./model";
+import { ending, hex, key, type PatchRun } from "./model";
 import { UpdateFacts } from "./Patches";
 
 /** What this device misses, and what was installed on it from here. */
@@ -176,13 +176,14 @@ function Installation({
               const result = run.results.find(
                 (one) => one.id === item.id && one.revision === item.revision,
               );
+              const code =
+                result && ending(item.kind, result.outcome, result.code);
               return (
                 <li key={`${item.id}.${item.revision}`}>
                   {item.title}
                   {result && `: ${c.outcome[result.outcome] ?? result.outcome}`}
-                  {result?.outcome === "failed" &&
-                    result.code !== 0 &&
-                    ` (${hex(result.code)})`}
+                  {code &&
+                    ` (${item.kind === "package" ? c.exitCode(code) : code})`}
                 </li>
               );
             })}

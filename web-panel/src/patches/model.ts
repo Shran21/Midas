@@ -1,5 +1,6 @@
-/** Windows itself, an application of the machine or of its user, or a Linux package. */
-export type Kind = "windows" | "machine" | "user" | "linux";
+/** Windows itself, an application of the machine or of its user, a Linux package, or an
+ * installer from the customer's library. */
+export type Kind = "windows" | "machine" | "user" | "linux" | "package";
 export type Source = {
   kind: Kind;
   access: string;
@@ -56,7 +57,7 @@ export type PatchRun = {
   id: string;
   status: PatchStatus;
   reason: string | null;
-  items: { id: string; revision: number; title: string }[];
+  items: { id: string; revision: number; title: string; kind: Kind }[];
   results: { id: string; revision: number; outcome: string; code: number }[];
   error: number | null;
   created_at: number;
@@ -89,6 +90,13 @@ export function openPackages(missing: Missing[]) {
 /** Whether it can be installed with nobody at the device. */
 export function unattended(update: Pick<Missing, "terms" | "interactive">) {
   return !update.terms && !update.interactive;
+}
+
+/** What an unsuccessful update ended with: installers have exit codes, Windows its errors. */
+export function ending(kind: Kind, outcome: string, code: number) {
+  if (kind === "package" && outcome !== "signature")
+    return outcome === "installed" && code === 0 ? null : String(code);
+  return code === 0 || outcome === "installed" ? null : hex(code);
 }
 
 /** A system error as Windows documents it. */

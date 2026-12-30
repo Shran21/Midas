@@ -50,6 +50,8 @@ A riasztási értesítéseket a szerver SMTP-n küldi (`--smtp-host`, `--smtp-po
 
 A távsegítés közvetlen út nélkül eturnal TURN-relén halad ([képátvitel](tavsegitesi-kep.md)). A szerver a `--turn-url` (vagy `MIDAS_TURN_URLS`, vesszővel elválasztva, például `turn:relay.example.com:3478?transport=udp,turns:relay.example.com:443?transport=tcp`) és a `--turn-secret-file` (`MIDAS_TURN_SECRET_FILE`) beállításból ad ki rövid életű hitelesítő adatot. A `--turn-credential-seconds` alapértéke 300, 60 és 3600 másodperc között állítható. A titok legalább 16 karakter, és meg kell egyeznie a relé `secret` értékével. A relé mintája a `server/turn/eturnal.yml`, amely a belső és fenntartott címeket tiltja. Relé nélkül a kapcsolat csak közvetlen úton jöhet létre.
 
+A [csomagtár](csomagok.md) a `--package-dir` mappában tartja a fájljait; a határai a `--package-max-mib` és a `--package-total-mib`. Enélkül telepítőcsomag nem tölthető fel.
+
 ### Naplózás és próbák
 
 A JSON-napló a figyelő indulását/leállását, az ACME állapotváltozását, a statikus útvonal nevét, a válaszkódot és a kiszolgálási időt rögzíti. URL-paraméter, kérésbody, fejléc és privát kulcs nem kerül az alkalmazás kérésnaplójába. Az ACME hibák tartalma helyett általános hibaesemény szerepel. Az OpenTelemetry-export külön későbbi integráció.
@@ -67,6 +69,8 @@ HTTPS serves GET `/health/live` and agent enrollment at POST `/agent/enroll` ([e
 Alert notifications go out over SMTP (`--smtp-host`, `--smtp-port`, `--smtp-security`, `--smtp-from`, optionally `--smtp-user` and `--smtp-password-file`); without it messages stay queued ([alerts](riasztasok.md#english)).
 
 Without a direct path, remote support travels over an eturnal TURN relay ([video](tavsegitesi-kep.md#english)). The server issues short-lived credentials from `--turn-url` (or `MIDAS_TURN_URLS`, comma separated, for example `turn:relay.example.com:3478?transport=udp,turns:relay.example.com:443?transport=tcp`) and `--turn-secret-file` (`MIDAS_TURN_SECRET_FILE`). `--turn-credential-seconds` defaults to 300 and accepts 60 to 3600 seconds. The secret has at least 16 characters and must match the relay's `secret`. The relay's sample is `server/turn/eturnal.yml`, which forbids internal and reserved addresses. Without a relay, connections can only be direct.
+
+The [package library](csomagok.md#english) keeps its files in the directory given with `--package-dir`; its limits are `--package-max-mib` and `--package-total-mib`. Without it installers cannot be uploaded.
 
 ACME uses TLS-ALPN-01 with Let's Encrypt staging by default. DNS must point to this server and public port 443 must reach the HTTPS listener without a TLS-terminating proxy. Repeat `--acme-domain` for all required names. `--acme-contact`, `--acme-cache` and explicit `--acme-accept-terms` are required; review the issuer's terms before using that flag. `--acme-production` explicitly selects the production issuer. See the command examples above, replacing their placeholder names and paths.
 

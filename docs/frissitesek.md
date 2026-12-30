@@ -24,7 +24,7 @@ Az alkalmazásokat az agent a WinGet `winget` forrásából frissíti, a Microso
 | A felhasználóé | a bejelentkezett felhasználó munkamenete, az ő szokásos jogaival | a modul a felhasználó számára is elérhető, valaki be van jelentkezve |
 
 - A [WinGet parancssora rendszerfiókból nem támogatott](https://learn.microsoft.com/en-us/windows/package-manager/winget/troubleshooting), ezért nem azt használjuk. A modul rendszerfiókból csak PowerShell 7-ben fut.
-- Az eszközoldal és az összesítő kiírja, ha a WinGet nem érhető el, és az okát: nincs PowerShell 7, modul vagy WinGet, a Windows-kiadás nem támogatott, vagy csoportházirend tiltja. A hiányzó részt az agent nem telepíti. Ezeken a gépeken az alkalmazás így nem frissíthető; a jóváhagyott MSI- és EXE-csomagok a MIDAS-067 részei.
+- Az eszközoldal és az összesítő kiírja, ha a WinGet nem érhető el, és az okát: nincs PowerShell 7, modul vagy WinGet, a Windows-kiadás nem támogatott, vagy csoportházirend tiltja. A hiányzó részt az agent nem telepíti. Ezeken a gépeken az alkalmazás így nem frissíthető; ott a [saját MSI- és EXE-csomag](csomagok.md) használható.
 - Ha a gépszintű lista nem olvasható, a felhasználó alkalmazásai sem jelennek meg, mert nem különböztethetők meg biztosan a gépszintűektől.
 - A jóváhagyás a csomagot, a célverziót és a környezetet együtt rögzíti. Újabb verzió új jóváhagyást kér.
 - A csomag feltételeit az agent nem fogadja el. A WinGet forrásának feltételeit a modul felügyelet nélküli futásnál magától elfogadja; az `applications` bekapcsolása ehhez való hozzájárulás.
@@ -108,7 +108,7 @@ The agent updates applications from WinGet's `winget` source, through Microsoft'
 | The user's | the signed-in user's session, with their ordinary rights | the module available to the user as well, and somebody signed in |
 
 - [The WinGet command line is not supported in system context](https://learn.microsoft.com/en-us/windows/package-manager/winget/troubleshooting), so it is not used. With the system account the module runs only in PowerShell 7.
-- The device page and the overview say when WinGet is not available, and why: no PowerShell 7, module or WinGet, an unsupported edition of Windows, or a group policy. The agent does not install the missing part. Applications on these devices cannot be updated this way; approved MSI and EXE packages belong to MIDAS-067.
+- The device page and the overview say when WinGet is not available, and why: no PowerShell 7, module or WinGet, an unsupported edition of Windows, or a group policy. The agent does not install the missing part. Applications on these devices cannot be updated this way; use [your own MSI and EXE packages](csomagok.md#english) there.
 - When the machine-wide list cannot be read, the user's applications are not shown either, because the two cannot be told apart reliably.
 - An approval fixes the package, the target version and the context together. A newer version needs a new approval.
 - The agent does not accept a package's terms. In an unattended run the module accepts the terms of WinGet's source by itself; turning on `applications` is the consent to that.

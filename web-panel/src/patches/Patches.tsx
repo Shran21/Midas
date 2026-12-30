@@ -1,17 +1,16 @@
-import { type FormEvent, useCallback, useState } from "react";
+import { useCallback, useState } from "react";
 import { ApiError, api } from "../api";
-import { moment } from "../devices/labels";
 import { useLive } from "../devices/useLive";
 import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
 import { errorText } from "../SignIn";
+import { ApprovalForm, ApprovalList } from "./Approvals";
 import { patchCopy } from "./copy";
 import {
   type Approval,
   approvalsOf,
   key,
   type Missing,
-  type Overview,
   openPackages,
   size,
   unattended,
@@ -119,30 +118,12 @@ export function Patches(props: Props) {
   const past =
     overview?.approvals.filter((approval) => !missing.has(key(approval))) ?? [];
   const approvals = (list: Approval[]) => (
-    <ul className="scripts-devices">
-      {list.map((approval) => {
-        const scope = approval.scope ? c.group(approval.scope) : c.everyone;
-        return (
-          <li key={`${key(approval)}-${approval.scope_id}`}>
-            {scope}
-            {approval.restart && ` (${c.withRestart})`} ·{" "}
-            {c.approvedBy(
-              approval.operator,
-              moment(approval.approved_at, language) ?? "",
-            )}{" "}
-            <button
-              type="button"
-              className="button"
-              disabled={busy}
-              aria-label={`${c.withdraw}: ${approval.title}, ${scope}`}
-              onClick={() => withdraw(approval)}
-            >
-              {c.withdraw}
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    <ApprovalList
+      approvals={list}
+      language={language}
+      busy={busy}
+      onWithdraw={withdraw}
+    />
   );
   return (
     <section className="panel scripts-panel" aria-labelledby="patches-title">
@@ -208,11 +189,11 @@ export function Patches(props: Props) {
         </div>
       )}
       {overview && approving === PACKAGES && (
-        <Approve
+        <ApprovalForm
           title={c.approvePackages(packages.length)}
           hint={c.packagesHint}
           restarts={false}
-          overview={overview}
+          groups={overview.groups}
           language={language}
           busy={busy}
           onCancel={() => setApproving(null)}
@@ -251,10 +232,10 @@ export function Patches(props: Props) {
                   </button>
                 )}
                 {approving === key(update) && (
-                  <Approve
+                  <ApprovalForm
                     title={update.title}
                     restarts={update.restart !== "never"}
-                    overview={overview}
+                    groups={overview.groups}
                     language={language}
                     busy={busy}
                     onCancel={() => setApproving(null)}
@@ -286,84 +267,5 @@ export function Patches(props: Props) {
         </>
       )}
     </section>
-  );
-}
-
-function Approve({
-  title,
-  hint,
-  restarts,
-  overview,
-  language,
-  busy,
-  onApprove,
-  onCancel,
-}: {
-  title: string;
-  hint?: string;
-  /** Whether finishing it may need a restart the approval can allow. */
-  restarts: boolean;
-  overview: Overview;
-  language: Language;
-  busy: boolean;
-  /** An empty scope stands for the whole customer. */
-  onApprove: (scope: string, restart: boolean) => void;
-  onCancel: () => void;
-}) {
-  const c = patchCopy[language];
-  // A group comes first, so approving for everyone is a deliberate choice.
-  const [scope, setScope] = useState(overview.groups[0]?.id ?? "");
-  const [restart, setRestart] = useState(false);
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    onApprove(scope, restart);
-  };
-  return (
-    <form className="scripts-editor maintenance-form" onSubmit={submit}>
-      <fieldset disabled={busy}>
-        <legend className="sr-only">{title}</legend>
-        {hint && (
-          <>
-            <strong aria-hidden="true">{title}</strong>
-            <p className="field-hint">{hint}</p>
-          </>
-        )}
-        <label className="field">
-          <span>{c.approveFor}</span>
-          <select
-            value={scope}
-            onChange={(event) => setScope(event.target.value)}
-          >
-            {overview.groups.map((group) => (
-              <option key={group.id} value={group.id}>
-                {c.group(group.name)}
-              </option>
-            ))}
-            <option value="">{c.everyone}</option>
-          </select>
-        </label>
-        {restarts && (
-          <>
-            <label className="scripts-check">
-              <input
-                type="checkbox"
-                checked={restart}
-                onChange={(event) => setRestart(event.target.checked)}
-              />
-              {c.mayRestart}
-            </label>
-            <p className="field-hint">{c.serverHint}</p>
-          </>
-        )}
-        <div className="scripts-actions">
-          <button type="submit" className="button primary">
-            {busy ? c.saving : c.save}
-          </button>
-          <button type="button" className="button" onClick={onCancel}>
-            {c.cancel}
-          </button>
-        </div>
-      </fieldset>
-    </form>
   );
 }

@@ -5,6 +5,7 @@ import type {
   WindowSpec,
 } from "./maintenance/model";
 import type { NewRestart, RestartView } from "./maintenance/restart";
+import type { NewPackage, PackageView } from "./packages/model";
 import type { Approval, DevicePatches, Overview } from "./patches/model";
 import type { Transfer } from "./remote/model";
 import type {
@@ -294,14 +295,21 @@ async function request<T>(
   } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
-  if (init.body !== undefined) headers["content-type"] = "application/json";
+  const file = init.body instanceof Blob;
+  if (init.body !== undefined)
+    headers["content-type"] = file
+      ? "application/octet-stream"
+      : "application/json";
   if (init.csrf) headers["x-csrf-token"] = init.csrf;
   let response: Response;
   try {
     response = await fetch(path, {
       method: init.method ?? "GET",
       headers,
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      body:
+        init.body === undefined || init.body instanceof Blob
+          ? init.body
+          : JSON.stringify(init.body),
       credentials: "same-origin",
       cache: "no-store",
       signal: init.signal,
@@ -544,6 +552,36 @@ export const api = {
     ),
   deviceMaintenance: (tenant: string, device: string) =>
     request<DeviceMaintenance>(`${devicePath(tenant, device)}/maintenance`),
+  packages: (tenant: string) =>
+    request<PackageView[]>(`/api/tenants/${tenant}/packages`),
+  createPackage: (tenant: string, body: NewPackage, csrf: string) =>
+    request<PackageView>(`/api/tenants/${tenant}/packages`, {
+      method: "POST",
+      body,
+      csrf,
+    }),
+  addPackagePart: (
+    tenant: string,
+    id: string,
+    part: number,
+    body: Blob,
+    csrf: string,
+  ) =>
+    request<void>(`/api/tenants/${tenant}/packages/${id}/parts/${part}`, {
+      method: "PUT",
+      body,
+      csrf,
+    }),
+  completePackage: (tenant: string, id: string, csrf: string) =>
+    request<PackageView>(`/api/tenants/${tenant}/packages/${id}`, {
+      method: "POST",
+      csrf,
+    }),
+  archivePackage: (tenant: string, id: string, csrf: string) =>
+    request<void>(`/api/tenants/${tenant}/packages/${id}`, {
+      method: "DELETE",
+      csrf,
+    }),
   patches: (tenant: string) =>
     request<Overview>(`/api/tenants/${tenant}/patches`),
   approvePatch: (
