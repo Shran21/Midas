@@ -308,6 +308,32 @@ fn relay_service(version: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
+/// The uninstaller goes on in a copy of itself after the call has returned, and its own file is the
+/// last to go. A new relay installed before that would lose files to it.
+fn remove_relay(home: &Path, quiet: &[&str]) -> Result<()> {
+    let uninstallers = || -> Vec<PathBuf> {
+        let entries = std::fs::read_dir(home).into_iter().flatten().flatten();
+        entries
+            .map(|entry| entry.path())
+            .filter(|path| {
+                let name = path.file_name().and_then(|name| name.to_str());
+                name.is_some_and(|name| name.starts_with("unins") && name.ends_with(".exe"))
+            })
+            .collect()
+    };
+    for uninstaller in uninstallers() {
+        run(&uninstaller.to_string_lossy(), quiet, None)?;
+    }
+    let started = Instant::now();
+    while !uninstallers().is_empty() {
+        if started.elapsed() > Duration::from_secs(120) {
+            return Err("the previous relay could not be removed".into());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Ok(())
+}
+
 /// Installs the relay that came with this version, takes its service out of the system
 /// account and gives it the configuration.
 pub fn configure_relay(configuration: &str) -> Result<()> {
@@ -323,10 +349,7 @@ pub fn configure_relay(configuration: &str) -> Result<()> {
     const QUIET: [&str; 3] = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"];
     let home = relay_home();
     if relay_service(version).is_none() {
-        let previous = home.join("unins000.exe");
-        if previous.exists() {
-            run(&previous.to_string_lossy(), &QUIET, None)?;
-        }
+        remove_relay(&home, &QUIET)?;
         run(&folder.join(&installer).to_string_lossy(), &QUIET, None)?;
     }
     let service = relay_service(version).ok_or("the relay's service was not created")?;

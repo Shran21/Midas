@@ -283,7 +283,8 @@ def trial():
     say("removed; the data stayed")
 
     # What a new machine would have: nothing of the old one, not even the relay.
-    run(pathlib.Path(os.environ["ProgramFiles"], "eturnal/unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+    [uninstaller] = pathlib.Path(os.environ["ProgramFiles"], "eturnal").glob("unins*.exe")
+    run(uninstaller, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
     for attempt in range(60):
         try:
             if "relay" not in services():
