@@ -25,14 +25,25 @@ use crate::packages::Fetch;
 pub const PATIENCE: Duration = Duration::from_secs(900);
 /// A connection that lasts this long is the proof.
 pub const PROOF: Duration = Duration::from_secs(120);
+/// How long a way back that did not work waits for the next attempt.
+pub const RETRY: Duration = Duration::from_secs(600);
 const STATE: &str = "state.json";
 
 /// What only the operating system can do.
+/// The version in what a program of ours prints for `--version`.
+pub fn spoken(output: &[u8]) -> Option<Version> {
+    let text = std::str::from_utf8(output).ok()?;
+    text.split_whitespace().last()?.parse().ok()
+}
+
 pub trait System: Send + Sync + 'static {
     fn platform(&self) -> Platform;
     /// Whether the system itself vouches for the installer, where it has a say.
     fn trusted(&self, file: &Path) -> bool;
-    /// Has `undo` called by another process after this time, whatever happens to this one.
+    /// The version of the installed program, which is not always the one that asks.
+    fn installed(&self) -> Option<Version>;
+    /// Has `undo` called by another process after this time and then every `RETRY`, whatever
+    /// happens to this one.
     fn arm(&self, after: Duration) -> io::Result<()>;
     fn disarm(&self);
     /// Starts the installer, which ends this process. `back` permits an older version.
@@ -339,10 +350,15 @@ impl Updates {
     /// Called by the process that was armed; does nothing once the new version is confirmed.
     pub fn undo(&self) -> io::Result<()> {
         let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(mut state) = self
-            .state()
-            .filter(|state| state.phase == Phase::Installing)
-        else {
+        let Some(mut state) = self.state().filter(|state| match state.phase {
+            Phase::Installing => true,
+            // The installer failed or was cut off on the way back.
+            Phase::Returned => self
+                .system
+                .installed()
+                .is_some_and(|version| version != state.from),
+            Phase::Ready | Phase::Failed => false,
+        }) else {
             return Ok(());
         };
         state.reason = "unproven".into();
@@ -361,7 +377,10 @@ impl Updates {
         };
         state.phase = Phase::Returned;
         self.keep(&state)?;
-        self.system.install(&path, true)
+        self.system.install(&path, true).inspect_err(|_| {
+            state.phase = Phase::Installing;
+            let _ = self.keep(&state);
+        })
     }
 
     /// What there is to tell about the last attempt, once this process runs again.
@@ -537,6 +556,7 @@ mod tests {
         did: Mutex<Vec<String>>,
         distrusts: AtomicBool,
         broken: AtomicBool,
+        installed: Mutex<Option<Version>>,
     }
 
     impl Fake {
@@ -554,6 +574,9 @@ mod tests {
         }
         fn trusted(&self, _: &Path) -> bool {
             !self.distrusts.load(Ordering::Relaxed)
+        }
+        fn installed(&self) -> Option<Version> {
+            *self.installed.lock().unwrap()
         }
         fn arm(&self, after: Duration) -> io::Result<()> {
             assert_eq!(after, PATIENCE);
@@ -689,6 +712,30 @@ mod tests {
         old.told();
         assert_eq!(old.last(), None);
         assert_eq!(std::fs::read_dir(&trial.folder).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_way_back_that_fails_is_tried_again_until_the_old_version_is_there() {
+        let trial = Trial::new();
+        let old = trial.running(OLD);
+        old.prepare(&trial.offer(NEW, OLD, OLD), &trial.fetch(None))
+            .unwrap();
+        old.launch().unwrap();
+        trial.system.took();
+        trial.system.broken.store(true, Ordering::Relaxed);
+        assert!(old.undo().is_err(), "another installer is at work");
+        trial.system.broken.store(false, Ordering::Relaxed);
+        for installed in [NEW, NEW, OLD] {
+            *trial.system.installed.lock().unwrap() = Some(installed);
+            old.undo().unwrap();
+        }
+        assert_eq!(
+            trial.system.took(),
+            ["install package 1.0.0 back", "install package 1.0.0 back"]
+        );
+        assert_eq!(old.last().unwrap().outcome(), Outcome::Returned);
+        assert_eq!(spoken(b"midas-agent-linux 1.0.0\n"), Some(OLD));
+        assert_eq!(spoken(b""), None);
     }
 
     #[test]

@@ -13,7 +13,7 @@ use std::{
 use midas_agent_core::{
     host::config::{Config, read_json},
     packages::Fetch,
-    update::{Plan, Refusal, System, Updates, file_name},
+    update::{Plan, RETRY, Refusal, System, Updates, file_name, spoken},
 };
 use midas_protocol::update::{Offer, Report};
 use midas_release::{Key, Platform, Version};
@@ -61,9 +61,10 @@ fn succeeds(program: &str, arguments: &[&str]) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+const PROGRAM: &str = "/usr/bin/midas-agent";
+
 /// Whichever package manager owns the installed program; nothing for one that was only copied.
 fn installed_by() -> Option<Platform> {
-    const PROGRAM: &str = "/usr/bin/midas-agent";
     if succeeds("/usr/bin/dpkg-query", &["-S", PROGRAM]) {
         Some(Platform::Debian)
     } else if succeeds("/usr/bin/rpm", &["-qf", PROGRAM]) {
@@ -90,6 +91,8 @@ struct Root {
     platform: Platform,
 }
 
+/// Counted from the start of the timer, which is also when the machine starts: `OnBootSec` would be
+/// over at once on a machine that has been running for longer.
 fn timer(after: Duration) -> [(String, String); 2] {
     [
         (
@@ -103,8 +106,9 @@ fn timer(after: Duration) -> [(String, String); 2] {
             format!("{UNIT}.timer"),
             format!(
                 "[Unit]\nDescription=Puts the previous MIDAS agent back unless the new one works\n\n\
-                 [Timer]\nOnActiveSec={0}\nOnBootSec={0}\n\n[Install]\nWantedBy=timers.target\n",
-                after.as_secs()
+                 [Timer]\nOnActiveSec={}\nOnUnitInactiveSec={}\n\n[Install]\nWantedBy=timers.target\n",
+                after.as_secs(),
+                RETRY.as_secs()
             ),
         ),
     ]
@@ -118,6 +122,11 @@ impl System for Root {
     /// Packages on Linux carry no signature of their own that would say more than the release's.
     fn trusted(&self, _: &Path) -> bool {
         true
+    }
+
+    fn installed(&self) -> Option<Version> {
+        let output = Command::new(PROGRAM).arg("--version").output().ok()?;
+        spoken(&output.stdout)
     }
 
     fn arm(&self, after: Duration) -> io::Result<()> {
@@ -461,7 +470,8 @@ mod tests {
             ("midas-agent-return.service", "midas-agent-return.timer")
         );
         assert!(run.contains("ExecStart=/usr/local/libexec/midas-agent-return update-return\n"));
-        assert!(when.contains("OnActiveSec=900\nOnBootSec=900\n"));
+        assert!(when.contains("OnActiveSec=900\nOnUnitInactiveSec=600\n"));
+        assert!(when.contains("WantedBy=timers.target"));
         for platform in [Platform::Debian, Platform::RedHat] {
             assert!(
                 !installer(platform, false)

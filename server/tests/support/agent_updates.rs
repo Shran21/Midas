@@ -82,6 +82,10 @@ impl System for Installer {
     fn trusted(&self, _: &Path) -> bool {
         true
     }
+    fn installed(&self) -> Option<Version> {
+        None
+    }
+
     fn arm(&self, _: Duration) -> io::Result<()> {
         Ok(())
     }

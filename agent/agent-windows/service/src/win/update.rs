@@ -10,9 +10,11 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use midas_agent_core::update::{System, Updates};
+use midas_agent_core::update::{RETRY, System, Updates, spoken};
 use midas_release::{Platform, Version};
-use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
+use windows_sys::Win32::System::Threading::{
+    CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
+};
 
 use super::{packages, scripts};
 
@@ -83,11 +85,12 @@ fn stamp(seconds: u64) -> String {
 
 fn task(program: &Path, at: &str) -> String {
     let program = program.to_string_lossy().replace('&', "&amp;");
+    let minutes = RETRY.as_secs() / 60;
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>Puts the previous MIDAS agent back</Description></RegistrationInfo>
-  <Triggers><TimeTrigger><StartBoundary>{at}</StartBoundary></TimeTrigger></Triggers>
+  <Triggers><TimeTrigger><Repetition><Interval>PT{minutes}M</Interval></Repetition><StartBoundary>{at}</StartBoundary></TimeTrigger></Triggers>
   <Principals>
     <Principal id="System"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal>
   </Principals>
@@ -122,6 +125,17 @@ impl System for Installer {
                 false
             }
         }
+    }
+
+    fn installed(&self) -> Option<Version> {
+        let program =
+            PathBuf::from(std::env::var_os("ProgramFiles")?).join(r"MIDAS\Agent\midas-agent.exe");
+        let output = Command::new(program)
+            .arg("--version")
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        spoken(&output.stdout)
     }
 
     fn arm(&self, after: Duration) -> io::Result<()> {

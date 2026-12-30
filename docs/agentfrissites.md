@@ -56,7 +56,7 @@ Csak az a gép frissíthető, amelynek a jelenlegi verziója is fent van a szerv
 2. Ellenőrzi a kiadó aláírását, a verziót, a platformot, a méretet és az ujjlenyomatot. Régebbi vagy azonos verziót nem fogad el. Windowson a telepítő digitális aláírását is, a kiadó nevével.
 3. Beütemezi a visszaállást: Windowson ütemezett feladat, Linuxon systemd-timer. Ez a régi program másolatát indítja, ezért akkor is működik, ha az új el sem indul.
 4. Elindítja a telepítőt. A beállítások és az azonosító megmaradnak.
-5. Ha az új agent két percig kapcsolatban van a szerverrel, a visszaállás törlődik. Ha 15 percen belül ez nem sikerül, visszakerül az előző verzió.
+5. Ha az új agent két percig kapcsolatban van a szerverrel, a visszaállás törlődik. Ha 15 percen belül ez nem sikerül, visszakerül az előző verzió. Ha a visszaállítás megszakad, tízpercenként újra megpróbálja, amíg az előző verzió a helyére nem kerül.
 
 Linuxon az agent fiókja semmit sem telepíthet. A letöltött csomagot egy root segéd (`midas-agent-update.socket`) másolja csak root által írható mappába, ott újra ellenőrzi, és onnan telepíti.
 
@@ -133,7 +133,7 @@ Only a device whose present version is on the server as well can be updated, bec
 2. It checks the publisher's signature, the version, platform, size and checksum. It accepts no older and no equal version. On Windows it also checks the digital signature of the installer, with the publisher's name.
 3. It arranges the return: a scheduled task on Windows, a systemd timer on Linux. This starts a copy of the old program, so it works even if the new one does not start at all.
 4. It starts the installer. The settings and the identity stay.
-5. Once the new agent has been connected to the server for two minutes, the return is cancelled. If that does not happen within 15 minutes, the previous version is put back.
+5. Once the new agent has been connected to the server for two minutes, the return is cancelled. If that does not happen within 15 minutes, the previous version is put back. If the return is interrupted, it is tried again every ten minutes until the previous version is in place.
 
 On Linux the agent's account may not install anything. A root helper (`midas-agent-update.socket`) copies the downloaded package into a folder only root can write to, checks it again there, and installs it from there.
 
