@@ -5,6 +5,8 @@ const hu = {
   hint: "Az egér és a billentyűzet csak akkor megy a távoli gépre, ha a kép kijelölt.",
   connecting: "Kapcsolódás a távoli asztalhoz…",
   live: "A kép él.",
+  waiting:
+    "A kapcsolat él, de kép még nincs. Linux-asztalon lehet, hogy a felhasználó most választja ki, melyik képernyőt osztja meg.",
   unmeasured:
     "A kapcsolat él, de nincs friss mérés; a minőség most nem ellenőrizhető.",
   failed:
@@ -80,6 +82,8 @@ const en: {
   hint: "The mouse and keyboard go to the remote computer only while the picture is selected.",
   connecting: "Connecting to the remote desktop…",
   live: "The picture is live.",
+  waiting:
+    "The connection is up, but there is no picture yet. On a Linux desktop the user may be choosing which screen to share.",
   unmeasured:
     "The connection is up, but there is no fresh measurement; quality cannot be checked now.",
   failed:

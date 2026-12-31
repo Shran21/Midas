@@ -274,7 +274,8 @@ export function Viewer({
   };
 
   const fresh = stats && now - stats.at < STALE ? stats.value : null;
-  const state = phase === "live" ? (fresh ? "live" : "unmeasured") : phase;
+  const live = fresh ? (fresh.width > 0 ? "live" : "waiting") : "unmeasured";
+  const state = phase === "live" ? live : phase;
   return (
     <section className="remote-viewer" aria-labelledby={`${id}-title`}>
       <h3 id={`${id}-title`}>{c.title}</h3>

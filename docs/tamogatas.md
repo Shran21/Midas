@@ -31,7 +31,7 @@ Ez a lap mutatja, melyik rendszeren mi bizonyított. Három szintet használ:
 | Windows 10 1809-től, Windows Server 2019 | Indulás ellenőrzött, kézi próbára vár | Kézi próbára vár | Kézi próbára vár | Kézi próbára vár | Kézi próbára vár |
 | Windows Server 2016 | Indulás ellenőrzött, kézi próbára vár | Kézi próbára vár | Terminál **nincs**, a többi kézi próbára vár | Kézi próbára vár | Kézi próbára vár |
 | Windows Server grafikus felület nélkül | Kézi próbára vár | Kézi próbára vár | Kézi próbára vár | Kézi próbára vár | Nincs |
-| Debian 12 és 13, Ubuntu 24.04 és 26.04, Rocky Linux 9 és 10 | Próbált | Próbált (Ubuntu 24.04) | Próbált (Ubuntu 24.04) | Próbált (Debian 13, Ubuntu 24.04, Rocky Linux 10) | [X11-asztalon](linux-tavsegites.md) kézi próbára vár; Wayland nincs |
+| Debian 12 és 13, Ubuntu 24.04 és 26.04, Rocky Linux 9 és 10 | Próbált | Próbált (Ubuntu 24.04) | Próbált (Ubuntu 24.04) | Próbált (Debian 13, Ubuntu 24.04, Rocky Linux 10) | [X11- és Wayland-asztalon](linux-tavsegites.md) kézi próbára vár |
 
 Az „indulás ellenőrzött” azt jelenti, hogy az agent és a tálcaprogram csak olyan Windows-függvényt igényel a betöltéshez, amely a Windows Server 2016-ban is megvan. A CI ezt minden feltöltésnél összeveti az átnézett [listával](../agent/agent-windows/service/imports.txt).
 
@@ -102,7 +102,7 @@ Promise a customer only what is **tried**; the rest after its manual trial succe
 | Windows 10 from 1809, Windows Server 2019 | Start checked, awaits a manual trial | Awaits a manual trial | Awaits a manual trial | Awaits a manual trial | Awaits a manual trial |
 | Windows Server 2016 | Start checked, awaits a manual trial | Awaits a manual trial | **No** terminal, the rest awaits a manual trial | Awaits a manual trial | Awaits a manual trial |
 | Windows Server without a graphical interface | Awaits a manual trial | Awaits a manual trial | Awaits a manual trial | Awaits a manual trial | None |
-| Debian 12 and 13, Ubuntu 24.04 and 26.04, Rocky Linux 9 and 10 | Tried | Tried (Ubuntu 24.04) | Tried (Ubuntu 24.04) | Tried (Debian 13, Ubuntu 24.04, Rocky Linux 10) | [X11 desktops](linux-tavsegites.md#english) await a manual trial; no Wayland |
+| Debian 12 and 13, Ubuntu 24.04 and 26.04, Rocky Linux 9 and 10 | Tried | Tried (Ubuntu 24.04) | Tried (Ubuntu 24.04) | Tried (Debian 13, Ubuntu 24.04, Rocky Linux 10) | [X11 and Wayland desktops](linux-tavsegites.md#english) await a manual trial |
 
 “Start checked” means that the agent and the tray program need only Windows functions for loading that Windows Server 2016 has too. CI compares this with the reviewed [list](../agent/agent-windows/service/imports.txt) on every push.
 
