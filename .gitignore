@@ -14,3 +14,4 @@ dist/
 __pycache__/
 /server/packaging/generated/
 /agent/agent-linux/packaging/generated/
+/agent/agent-linux-desktop/packaging/generated/

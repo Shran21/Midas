@@ -18,6 +18,7 @@ RUST = {
     "midas-server-linux": ("midas-server", "x86_64-unknown-linux-gnu"),
     "midas-server-windows": ("midas-server", "x86_64-pc-windows-msvc"),
     "midas-agent-linux": ("midas-agent-linux", "x86_64-unknown-linux-gnu"),
+    "midas-agent-linux-desktop": ("midas-agent-linux-desktop", "x86_64-unknown-linux-gnu"),
     "midas-agent-windows": ("midas-agent-windows", "x86_64-pc-windows-msvc"),
 }
 

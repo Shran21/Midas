@@ -1,0 +1,4 @@
+if [ "$1" = 0 ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    systemctl try-restart midas-agent.service || true
+fi

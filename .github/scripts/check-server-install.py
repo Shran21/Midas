@@ -200,7 +200,28 @@ class Machine:
                  else "rpm -q --qf '%{VERSION}-%{RELEASE}' midas-agent")
         assert self.shell(query).stdout.startswith("0.1.1"), "another agent is installed"
         assert self.shell("ls /etc/systemd/system/midas-agent-return.timer", check=False).returncode, "the timer stayed"
+        self.desktop()
         self.shell("systemctl disable --now midas-agent")
+
+    def desktop(self):
+        """The package for graphical desktops opens the agent to them, and closes it when it leaves."""
+        def opened():
+            alone = self.shell("systemctl show -p PrivateUsers --value midas-agent").stdout.strip()
+            listens = self.shell("sleep 3; test -S /run/midas-agent/desktop.sock", check=False).returncode == 0
+            assert self.shell("systemctl is-active midas-agent").stdout.strip() == "active"
+            return alone, listens
+
+        assert opened() == ("yes", False)
+        self.shell("export DEBIAN_FRONTEND=noninteractive; "
+                   + ("apt-get install -y --no-install-recommends /packages/midas-agent-desktop_0.1.0-1_amd64.deb"
+                      if self.family == "apt"
+                      else "dnf install -y --nogpgcheck /packages/midas-agent-desktop-0.1.0-1.x86_64.rpm"))
+        assert opened() == ("no", True)
+        # It starts only with every library there.
+        assert "midas-agent-desktop 0.1.0" in self.shell("midas-agent-desktop --version").stdout
+        self.shell("apt-get remove -y midas-agent-desktop" if self.family == "apt" else "rpm -e midas-agent-desktop")
+        assert opened() == ("yes", False)
+        self.say("the desktop package opens the agent to the user's desktop, and closes it again")
 
     def agent_config(self, name):
         return {"server": NAMES[1], "port": 8444, "enrollment_port": 443, "kind": "workstation", "name": name,

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=MIDAS remote support
+Name[hu]=MIDAS távsegítés
+Comment=Asks you before a technician can see or control this computer
+Comment[hu]=Megkérdez, mielőtt egy technikus láthatná vagy vezérelhetné ezt a gépet
+Exec=/usr/bin/midas-agent-desktop
+NoDisplay=true
+X-GNOME-Autostart-Phase=Applications

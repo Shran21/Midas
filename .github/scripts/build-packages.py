@@ -13,7 +13,8 @@ import sys
 
 IMAGE = "rockylinux/rockylinux:9"
 TOOLCHAIN = "1.99.1-x86_64-unknown-linux-gnu"
-PROGRAMS = {"midas-server": "server", "midas-agent-linux": "agent/agent-linux"}
+PROGRAMS = {"midas-server": "server", "midas-agent-linux": "agent/agent-linux",
+            "midas-agent-linux-desktop": "agent/agent-linux-desktop"}
 NEWEST_GLIBC = (2, 34)
 
 arguments = argparse.ArgumentParser()
@@ -35,8 +36,8 @@ target.mkdir(parents=True, exist_ok=True)
 owner = f"{target.stat().st_uid}:{target.stat().st_gid}"
 script = f"""
 set -e
-dnf install -y -q gcc gcc-c++ make perl >/dev/null
-cargo build --release --locked --target-dir /target -p midas-server --bins -p midas-agent-linux
+dnf install -y -q --enablerepo=crb gcc gcc-c++ make perl gtk4-devel gstreamer1-devel gstreamer1-plugins-base-devel >/dev/null
+cargo build --release --locked --target-dir /target -p midas-server --bins -p midas-agent-linux -p midas-agent-linux-desktop
 chown -R {owner} /target /cargo
 """
 run(
@@ -51,7 +52,7 @@ run(
 )
 
 release = target / "release"
-for program in ["midas-server", "midas-setup", "midas-agent-linux"]:
+for program in ["midas-server", "midas-setup", "midas-agent-linux", "midas-agent-desktop"]:
     symbols = subprocess.run(
         ["objdump", "-T", release / program], capture_output=True, text=True, check=True
     ).stdout

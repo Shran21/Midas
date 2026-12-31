@@ -53,7 +53,8 @@ const KINDS: [Kind; 5] = [
         element: "openh264enc",
         vendor: "",
         hardware: false,
-        settings: "usage-type=screen rate-control=bitrate complexity=low gop-size=0",
+        settings: "usage-type=screen rate-control=bitrate complexity=low \
+                   gop-size=0 scene-change-detection=false",
         bitrate: ("bitrate", 1),
     },
 ];
