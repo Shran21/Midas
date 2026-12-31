@@ -211,16 +211,16 @@ class Machine:
             assert self.shell("systemctl is-active midas-agent").stdout.strip() == "active"
             return alone, listens
 
-        assert opened() == ("yes", False)
+        assert (state := opened()) == ("yes", False), state
         self.shell("export DEBIAN_FRONTEND=noninteractive; "
                    + ("apt-get install -y --no-install-recommends /packages/midas-agent-desktop_0.1.0-1_amd64.deb"
                       if self.family == "apt"
                       else "dnf install -y --nogpgcheck /packages/midas-agent-desktop-0.1.0-1.x86_64.rpm"))
-        assert opened() == ("no", True)
+        assert (state := opened()) == ("no", True), state
         # It starts only with every library there.
         assert "midas-agent-desktop 0.1.0" in self.shell("midas-agent-desktop --version").stdout
         self.shell("apt-get remove -y midas-agent-desktop" if self.family == "apt" else "rpm -e midas-agent-desktop")
-        assert opened() == ("yes", False)
+        assert (state := opened()) == ("yes", False), state
         self.say("the desktop package opens the agent to the user's desktop, and closes it again")
 
     def agent_config(self, name):

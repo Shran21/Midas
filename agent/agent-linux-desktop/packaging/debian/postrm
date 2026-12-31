@@ -2,6 +2,12 @@
 set -e
 if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
     systemctl daemon-reload
-    systemctl try-restart midas-agent.service || true
+    # With its setting gone, systemd no longer knows that the folder was the service's.
+    if systemctl is-active --quiet midas-agent.service; then
+        systemctl stop midas-agent.service
+        rm -rf /run/midas-agent
+        systemctl start midas-agent.service
+    fi
+    rm -rf /run/midas-agent
 fi
 exit 0
