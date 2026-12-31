@@ -183,7 +183,7 @@ const hu = {
     "A kiválasztott ügyfél állapota és a hozzáférésed egy helyen.",
   accessDescription: "Felhasználók, szerepek és egyedi engedélyek.",
   auditDescription:
-    "Ki, mikor, mit tett vagy kért ennél az ügyfélnél, és mi lett az eredménye.",
+    "Ki, mikor, mit tett vagy kért ennél az ügyfélnél. Itt van a riport és a távsegítések felvétele is.",
   platformAudit: "Platformnapló",
   platformAuditDescription:
     "Belépések és az egész MIDAS-t érintő változások naplója.",
@@ -648,7 +648,7 @@ const en: Record<keyof typeof hu, string> = {
     "The selected customer's status and your access in one place.",
   accessDescription: "Users, roles and individual permissions.",
   auditDescription:
-    "Who did or asked for what and when at this customer, and how it ended.",
+    "Who did or asked for what and when at this customer. Reports and recordings of remote support are here too.",
   platformAudit: "Platform log",
   platformAuditDescription:
     "Log of sign-ins and of changes that concern MIDAS as a whole.",

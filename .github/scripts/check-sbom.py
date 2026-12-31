@@ -34,10 +34,10 @@ with tempfile.TemporaryDirectory(prefix="midas-sbom-") as folder:
     server = json.loads((folder / "midas-server-linux.cdx.json").read_text(encoding="utf-8"))
     shipped = {one["name"] for one in server["components"] if one["scope"] == "required"}
     # A few we know for certain, and one that only the tests use.
-    assert {"OpenSSL", "ring", "rustls", "sqlx-postgres", "rustls-acme"} <= shipped, sorted(shipped)
+    assert {"OpenSSL", "Noto Sans", "ring", "rustls", "sqlx-postgres", "rustls-acme"} <= shipped, sorted(shipped)
     assert not {"webauthn-authenticator-rs", "midas-agent-core"} & {one["name"] for one in server["components"]}
     desktop = json.loads((folder / "midas-agent-linux-desktop.cdx.json").read_text(encoding="utf-8"))
     assert {"gtk4", "gstreamer", "x11rb"} <= {one["name"] for one in desktop["components"] if one["scope"] == "required"}
     notices = (folder / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8")
-    assert "react 19" in notices and "OpenSSL 3" in notices and "Mozilla Public License" in notices
+    assert "react 19" in notices and "OpenSSL 3" in notices and "Mozilla Public License" in notices and "SIL OPEN FONT LICENSE" in notices.upper()
 print("every bill of materials is valid and closed")

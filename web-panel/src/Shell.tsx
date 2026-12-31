@@ -41,6 +41,7 @@ import { QuickSupport } from "./quick/QuickSupport";
 import { Recordings } from "./recordings/Recordings";
 import { AgentReleases } from "./releases/AgentReleases";
 import { UpdateRings } from "./releases/UpdateRings";
+import { Reports } from "./reports/Reports";
 import { Retention } from "./retention/Retention";
 import { errorText, PreferenceControls } from "./SignIn";
 import { Remediations } from "./scripts/Remediations";
@@ -79,7 +80,7 @@ const requirements: Record<Section, string[]> = {
   alerts: ["monitor.read"],
   automation: automationRights,
   access: ["access.manage"],
-  audit: ["audit.read"],
+  audit: ["audit.read", "report.read", "recording.read"],
   customers: [],
   platformAudit: [],
   sessions: [],
@@ -681,14 +682,29 @@ export function Shell({
   } else if (section === "audit" && tenantId && context.state === "ready") {
     content = (
       <div className="scripts-page">
-        <AuditView
-          key={tenantId}
-          tenant={tenantId}
-          t={t}
-          language={language}
-          csrf={signedIn.csrf_token}
-          fail={fail}
-        />
+        {context.value.capabilities.includes("audit.read") && (
+          <AuditView
+            key={tenantId}
+            tenant={tenantId}
+            t={t}
+            language={language}
+            csrf={signedIn.csrf_token}
+            fail={fail}
+          />
+        )}
+        {context.value.tenant_wide.includes("report.read") && (
+          <Reports
+            key={`reports-${tenantId}`}
+            tenant={tenantId}
+            manage={context.value.tenant_wide.includes("report.manage")}
+            csrf={signedIn.csrf_token}
+            t={t}
+            language={language}
+            changes={changes}
+            fail={fail}
+            confirmIdentity={confirmIdentity}
+          />
+        )}
         {context.value.tenant_wide.includes("recording.read") && (
           <Recordings
             key={`recordings-${tenantId}`}

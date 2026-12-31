@@ -197,6 +197,10 @@ export const auditCopy: Record<Language, AuditText> = {
       "recording.view": "Felvétel megtekintése",
       "recording.delete": "Felvétel törlése",
       "recording.expire": "Lejárt felvétel törölve",
+      "report.make": "Riport készítése",
+      "report.send": "Riport küldése",
+      "report.schedule_add": "Riportküldés beállítása",
+      "report.schedule_remove": "Riportküldés leállítása",
     },
   },
   en: {
@@ -353,6 +357,10 @@ export const auditCopy: Record<Language, AuditText> = {
       "recording.view": "Recording watched",
       "recording.delete": "Recording deleted",
       "recording.expire": "Expired recording deleted",
+      "report.make": "Report made",
+      "report.send": "Report sent",
+      "report.schedule_add": "Sending of reports set up",
+      "report.schedule_remove": "Sending of reports stopped",
     },
   },
 };

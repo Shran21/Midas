@@ -57,6 +57,8 @@ A `…` az `/api/tenants/{id}` rövidítése. A táblázat minden bejelentkezés
 | `audit.read` | – | – | `POST …/audit/search`, `POST …/audit/verify` |
 | `recording.read` | `…/recordings` | `POST …/recordings/{recording}/parts/{part}` | – |
 | `recording.manage` | – | `DELETE …/recordings/{recording}` | – |
+| `report.read` | – | – | `POST …/reports` |
+| `report.manage` | `…/report-schedules` | `POST …/report-schedules`, `DELETE …/report-schedules/{schedule}` | – |
 | `access.manage` | `…/directory-groups` | `POST …/directory-groups`, `DELETE …/directory-groups/{mapping}` | – |
 | `device.read` | `…/devices/{device}`, `…/devices/{device}/inventory`, `…/devices/{device}/health`, `…/devices/{device}/policy`, `…/devices/{device}/maintenance`, `…/devices/{device}/unattended-policy` | – | – |
 | `terminal.execute` | `…/devices/{device}/terminals` | – | `DELETE …/devices/{device}/terminals/{terminal}` |
@@ -99,6 +101,8 @@ Ugyanitt a **Kezelői fiókok** kártya más fiókjáról dönt, friss passkey-j
 | `remote.record` | [Felvétel](felvetel.md) készítése távsegítésről, ha az ügyfél szabálya engedi | Nem |
 | `recording.read` | Felvételek megtekintése | Igen |
 | `recording.manage` | Felvételek törlése | Igen |
+| `report.read` | [Riport](riportok.md) készítése | Nem |
+| `report.manage` | Riportok rendszeres küldése | Igen |
 | `terminal.execute` | Háttérterminál | Igen |
 | `files.read` | Háttér-fájlolvasás | Nem |
 | `files.write` | Háttér-fájlmódosítás | Igen |
@@ -188,6 +192,8 @@ Managers cannot exceed their own access: granting a role or allow, removing a de
 | `audit.read` | – | – | `POST …/audit/search`, `POST …/audit/verify` |
 | `recording.read` | `…/recordings` | `POST …/recordings/{recording}/parts/{part}` | – |
 | `recording.manage` | – | `DELETE …/recordings/{recording}` | – |
+| `report.read` | – | – | `POST …/reports` |
+| `report.manage` | `…/report-schedules` | `POST …/report-schedules`, `DELETE …/report-schedules/{schedule}` | – |
 | `access.manage` | `…/directory-groups` | `POST …/directory-groups`, `DELETE …/directory-groups/{mapping}` | – |
 | `device.read` | `…/devices/{device}`, `…/devices/{device}/inventory`, `…/devices/{device}/health`, `…/devices/{device}/policy`, `…/devices/{device}/maintenance`, `…/devices/{device}/unattended-policy` | – | – |
 | `terminal.execute` | `…/devices/{device}/terminals` | – | `DELETE …/devices/{device}/terminals/{terminal}` |
@@ -230,6 +236,8 @@ The **Operator accounts** card on the same page decides about somebody else's ac
 | `remote.record` | [Recording](felvetel.md#english) remote support, where the customer's rule allows it | No |
 | `recording.read` | Watching recordings | Yes |
 | `recording.manage` | Deleting recordings | Yes |
+| `report.read` | Making a [report](riportok.md#english) | No |
+| `report.manage` | Sending reports regularly | Yes |
 | `terminal.execute` | Background terminal | Yes |
 | `files.read` | Background file reads | No |
 | `files.write` | Background file changes | Yes |

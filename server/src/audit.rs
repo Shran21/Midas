@@ -126,6 +126,10 @@ names!(Action {
     RecordingView => "recording.view",
     RecordingDelete => "recording.delete",
     RecordingExpire => "recording.expire",
+    ReportMake => "report.make",
+    ReportSend => "report.send",
+    ReportScheduleAdd => "report.schedule_add",
+    ReportScheduleRemove => "report.schedule_remove",
 });
 names!(Outcome {
     Success => "success",

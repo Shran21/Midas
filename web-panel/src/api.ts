@@ -27,6 +27,7 @@ import type {
   Signed,
 } from "./releases/model";
 import type { Transfer } from "./remote/model";
+import type { NewSchedule, ReportRequest, Schedules } from "./reports/model";
 import type { Policies } from "./retention/model";
 import type {
   JobView,
@@ -353,7 +354,8 @@ async function request<T>(
     throw new ApiError(0, "network");
   }
   if (response.status === 204) return undefined as T;
-  if (response.ok && response.headers.get("content-type") === "video/mp4")
+  const kind = response.headers.get("content-type") ?? "";
+  if (response.ok && /^(video\/mp4|application\/pdf|text\/csv)/.test(kind))
     return (await response.blob().catch(() => {
       throw new ApiError(0, "network");
     })) as T;
@@ -1092,6 +1094,25 @@ export const api = {
       method: "POST",
       csrf,
     }),
+  makeReport: (tenant: string, report: ReportRequest, csrf: string) =>
+    request<Blob>(`${tenantPath(tenant)}/reports`, {
+      method: "POST",
+      body: report,
+      csrf,
+    }),
+  reportSchedules: (tenant: string) =>
+    request<Schedules>(`${tenantPath(tenant)}/report-schedules`),
+  addReportSchedule: (tenant: string, schedule: NewSchedule, csrf: string) =>
+    request<{ id: string }>(`${tenantPath(tenant)}/report-schedules`, {
+      method: "POST",
+      body: schedule,
+      csrf,
+    }),
+  removeReportSchedule: (tenant: string, schedule: string, csrf: string) =>
+    request<void>(
+      `${tenantPath(tenant)}/report-schedules/${encodeURIComponent(schedule)}`,
+      { method: "DELETE", csrf },
+    ),
   recordings: (tenant: string) =>
     request<Recording[]>(`${tenantPath(tenant)}/recordings`),
   recordingPart: (

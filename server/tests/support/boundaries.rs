@@ -375,6 +375,30 @@ fn rows(own: Uuid, member: Uuid) -> Vec<Row> {
             None,
         )
         .absent(),
+        row(
+            "POST",
+            t!("/reports"),
+            All(&[ReportRead]),
+            Some(json!({
+                "from": "2026-11-01", "days": 7, "zone": "UTC", "language": "hu", "format": "csv",
+            })),
+        ),
+        row("GET", t!("/report-schedules"), All(&[ReportManage]), None),
+        row(
+            "POST",
+            t!("/report-schedules"),
+            All(&[ReportManage]),
+            Some(json!({
+                "every": "week", "zone": "UTC", "language": "hu", "recipients": ["a@b.example"],
+            })),
+        ),
+        row(
+            "DELETE",
+            t!("/report-schedules/{schedule}"),
+            All(&[ReportManage]),
+            None,
+        )
+        .absent(),
         row("GET", t!("/recordings"), All(&[RecordingRead]), None),
         row(
             "POST",

@@ -44,6 +44,8 @@ mod remote_grants;
 mod remote_sessions;
 #[path = "support/remote_transport.rs"]
 mod remote_transport;
+#[path = "support/reports.rs"]
+mod reports;
 #[path = "support/restored.rs"]
 mod restored;
 #[path = "support/retention.rs"]
@@ -421,6 +423,7 @@ async fn postgres_isolates_tenants_and_reused_connections() {
     quick::verify(&authentication_database, &mut admin).await;
     oidc::verify(&authentication_database, &mut admin).await;
     push::verify(&authentication_database, &mut admin).await;
+    reports::verify(&authentication_database, &mut admin).await;
     boundaries::verify(&authentication_database, &mut admin).await;
     checkpoints::no_secrets(&mut admin).await;
     authentication_database.close().await;

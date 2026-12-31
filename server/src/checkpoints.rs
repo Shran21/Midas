@@ -384,6 +384,7 @@ impl Checkpoints {
                             &format!("MIDAS audit #{number} · {}", self.server),
                             "Aláírt ellenőrzőpont a MIDAS auditnaplójához. Őrizd meg változtatás nélkül: ezzel mutatható ki, ha a naplót utólag átírják vagy megcsonkítják.\n\nA signed checkpoint of the MIDAS audit log. Keep it unchanged: it can show whether the log was rewritten or cut short later.\n",
                             &file_name(number),
+                            "application/json",
                             text.into_bytes(),
                         )
                         .await

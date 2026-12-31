@@ -41,6 +41,7 @@ pub mod remediation;
 pub mod remote_grants;
 pub mod remote_requests;
 pub mod remote_sessions;
+pub mod reports;
 pub mod restarts;
 pub mod retention;
 pub mod revocations;

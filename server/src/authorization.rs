@@ -47,6 +47,8 @@ permissions! {
     RemoteRecord => ("remote.record", false),
     RecordingRead => ("recording.read", true),
     RecordingManage => ("recording.manage", true),
+    ReportRead => ("report.read", false),
+    ReportManage => ("report.manage", true),
     TerminalExecute => ("terminal.execute", true),
     FilesRead => ("files.read", false),
     FilesWrite => ("files.write", true),

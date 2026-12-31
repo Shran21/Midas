@@ -13,7 +13,7 @@ use super::{Access, Layout, Result, files, step, system};
 const OUTAGE_MINUTES: u32 = 5;
 const LISTED_OUTAGES: u32 = 100;
 /// The minute samples that show a longer time are kept as hours for thirteen months.
-const MOST_DAYS: u16 = 92;
+pub const MOST_DAYS: u16 = 92;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
@@ -31,6 +31,8 @@ pub struct Outage {
 
 #[derive(Debug, Deserialize)]
 pub struct Device {
+    #[serde(default)]
+    pub id: Uuid,
     pub name: String,
     pub kind: String,
     pub platform: String,
@@ -96,7 +98,7 @@ SELECT json_build_object(
     'from', {from_text}, 'until', {until_text}, 'made_at', {made_text},
     'hours', floor(extract(epoch FROM s.b - s.a) / 3600)::bigint,
     'devices', coalesce((SELECT json_agg(json_build_object(
-        'name', d.name, 'kind', d.kind, 'platform', d.platform,
+        'id', d.id, 'name', d.name, 'kind', d.kind, 'platform', d.platform,
         'os', (SELECT i.value FROM midas.device_inventory i WHERE i.tenant_id = d.tenant_id AND i.device_id = d.id AND i.kind = 'os' AND i.key IN ('long_version', 'name') ORDER BY i.key = 'long_version' DESC LIMIT 1),
         'agent_version', d.agent_version, 'enrollment', d.enrollment,
         'since', {since_text}, 'online_percent', l.online_percent,
@@ -319,6 +321,7 @@ mod tests {
 
     fn device(name: &str) -> Device {
         Device {
+            id: Uuid::nil(),
             name: name.into(),
             kind: "server".into(),
             platform: "linux".into(),

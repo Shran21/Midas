@@ -218,6 +218,7 @@ impl Mailer {
         subject: &str,
         text: &str,
         name: &str,
+        kind: &str,
         bytes: Vec<u8>,
     ) -> std::result::Result<(), String> {
         use lettre::message::{Attachment, MultiPart, SinglePart};
@@ -231,13 +232,10 @@ impl Mailer {
             .multipart(
                 MultiPart::mixed()
                     .singlepart(SinglePart::plain(text.to_owned()))
-                    .singlepart(
-                        Attachment::new(name.to_owned()).body(
-                            bytes,
-                            ContentType::parse("application/json")
-                                .map_err(|error| error.to_string())?,
-                        ),
-                    ),
+                    .singlepart(Attachment::new(name.to_owned()).body(
+                        bytes,
+                        ContentType::parse(kind).map_err(|error| error.to_string())?,
+                    )),
             )
             .map_err(|error| error.to_string())?;
         transport
@@ -328,7 +326,7 @@ pub(crate) fn text(
 }
 
 /// A simple, strict address check; lettre parses it again before sending.
-fn valid_email(address: &str) -> bool {
+pub(crate) fn valid_email(address: &str) -> bool {
     let Some((local, domain)) = address.split_once('@') else {
         return false;
     };

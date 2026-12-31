@@ -38,6 +38,7 @@ A nap az esemény **befejezésétől** számít. A nyitott riasztás, a futó fe
 | Kezelők neve, bejelentkezési neve, passkey-e | név, gyakran e-mail-cím | a szerver élettartama | `access.manage`, platformadminisztrátor |
 | Bejelentkezési próbák, böngésző-munkamenetek | lenyomat | a lejáratukig | senki |
 | Riasztások címzettjei | e-mail-cím | amíg be van állítva | `policy.manage` |
+| [Riportok](riportok.md) címzettjei és elküldött időszakai | e-mail-cím | a küldés leállításáig; az elküldött időszak a lezárt előzmények ideje szerint, de legalább 92 napig | `report.manage` |
 | Kezelők értesített eszközei | böngésző és eszköz fajtája, titkosított cím | amíg a kezelő ki nem kapcsolja | a kezelő maga |
 | Szerver saját naplója | hibák azonosítókkal | Windowson 6 × 10 MB, Linuxon a journald beállítása szerint | a szerver rendszergazdája |
 
@@ -59,6 +60,7 @@ Az auditnaplónak **nincs** lejárata. Bejegyzései lánccal kapcsolódnak, és 
 | --- | --- | --- |
 | Levelezőszerver (SMTP) | a riasztás szövege, az ügyfél és a gép neve, a címzett címe | ha be van állítva |
 | Teams, Slack | a riasztás szövege, az ügyfél és a gép neve | ha az ügyfélnek van ilyen csatornája |
+| [Riport](riportok.md) címzettje, a levelezőszerveren át | az ügyfél gépeinek neve és adatai PDF-ben; kezelő és felhasználó neve nélkül | ha rendszeres küldés van beállítva |
 | Google, Apple, Mozilla, Microsoft ([értesítés](ertesitesek.md)) | titkosított üzenet; látják, melyik eszköz mikor kapta | ha egy kezelő bekapcsolja a saját eszközén |
 | Let’s Encrypt | a szerver nyilvános neve | ha a szerver onnan kér tanúsítványt |
 | Mentési hely | a teljes adatbázis, titkosítva | naponta |
@@ -178,6 +180,7 @@ Days count from the **end** of an event. An open alert, a running task and the p
 | Name, login and passkey of operators | name, often an email address | the life of the server | `access.manage`, platform administrator |
 | Sign-in attempts, browser sessions | digests | until they expire | nobody |
 | Recipients of alerts | email address | as long as they are set | `policy.manage` |
+| Recipients of [reports](riportok.md#english) and the periods sent | email address | until the sending is stopped; a period sent, as long as closed history but at least 92 days | `report.manage` |
 | Notified devices of operators | kind of browser and device, encrypted address | until the operator turns it off | the operator |
 | The server's own log | errors with identifiers | 6 × 10 MB on Windows, as journald is set on Linux | the server's administrator |
 
@@ -199,6 +202,7 @@ The audit log does **not** expire. Its entries form a chain protected by outside
 | --- | --- | --- |
 | Mail server (SMTP) | text of the alert, names of the customer and the device, the recipient's address | if it is set up |
 | Teams, Slack | text of the alert, names of the customer and the device | if the customer has such a channel |
+| Recipient of a [report](riportok.md#english), through the mail server | names and figures of the customer's devices as a PDF; no names of operators or users | when regular sending is set up |
 | Google, Apple, Mozilla, Microsoft ([notifications](ertesitesek.md#english)) | an encrypted message; they see which device got it and when | when an operator turns it on for their own device |
 | Let’s Encrypt | the server's public name | if the server gets its certificate there |
 | Place of the backups | the whole database, encrypted | daily |

@@ -130,6 +130,17 @@ def rust(package, target):
             dependencies[reference(identity)] = [library]
             dependencies[library] = []
             folders[library] = pathlib.Path(one["manifest_path"]).parent / "openssl"
+    if package == "midas-server":
+        # Embedded into the reports the server writes.
+        fonts = ROOT / "server/assets/fonts"
+        font = "pkg:github/notofonts/latin-greek-cyrillic"
+        together = hashlib.sha256(b"".join(path.read_bytes() for path in sorted(fonts.glob("*.ttf")))).hexdigest()
+        components.append({"type": "library", "bom-ref": font, "purl": font, "name": "Noto Sans",
+                           "version": together[:12], "scope": "required", "licenses": licences("OFL-1.1"),
+                           "externalReferences": [{"type": "vcs", "url": "https://github.com/notofonts/latin-greek-cyrillic"}]})
+        dependencies[None].append(font)
+        dependencies[font] = []
+        folders[font] = fonts
     return document(package, components, dependencies), folders
 
 

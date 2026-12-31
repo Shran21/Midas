@@ -192,7 +192,7 @@ fn software(count: usize) -> midas_agent_core::inventory::Snapshot {
 }
 
 /// A minimal SMTP server that accepts every message, enough for the real client without TLS.
-async fn mail_sink() -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
+pub async fn mail_sink() -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();

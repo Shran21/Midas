@@ -10,7 +10,9 @@ use crate::{database::driver as sqlx, enrollment::Enrollment};
 const BATCH: i64 = 5_000;
 
 /// Whatever refers to something comes before it.
-const HISTORY: [&str; 17] = [
+const HISTORY: [&str; 18] = [
+    // Kept for a while in any case: these rows are what stops a period from being sent twice.
+    "DELETE FROM midas.report_deliveries WHERE id IN (SELECT id FROM midas.report_deliveries WHERE status <> 'pending' AND created_at < clock_timestamp() - make_interval(days => greatest($1, 92)) LIMIT $2)",
     // While an alert is open, the runs it caused still count towards the limit of its rule.
     "DELETE FROM midas.script_runs WHERE id IN (SELECT r.id FROM midas.script_runs r WHERE r.finished_at < clock_timestamp() - make_interval(days => $1) AND NOT EXISTS (SELECT 1 FROM midas.alerts a WHERE a.id = r.alert_id AND a.resolved_at IS NULL) LIMIT $2)",
     "DELETE FROM midas.script_job_devices WHERE job_id IN (SELECT j.id FROM midas.script_jobs j WHERE j.next_at IS NULL AND j.created_at < clock_timestamp() - make_interval(days => $1) AND NOT EXISTS (SELECT 1 FROM midas.script_runs r WHERE r.job_id = j.id) LIMIT $2)",

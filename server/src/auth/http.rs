@@ -200,6 +200,15 @@ pub fn router(state: Arc<WebAuth>) -> Router {
         )
         .route("/api/tenants/{id}/sites", get(sites).post(create_site))
         .route("/api/tenants/{id}/quick", post(claim_quick))
+        .route("/api/tenants/{id}/reports", post(make_report))
+        .route(
+            "/api/tenants/{id}/report-schedules",
+            get(report_schedules).post(add_report_schedule),
+        )
+        .route(
+            "/api/tenants/{id}/report-schedules/{schedule}",
+            delete(remove_report_schedule),
+        )
         .route("/api/tenants/{id}/recordings", get(recordings))
         .route(
             "/api/tenants/{id}/recordings/{recording}",
@@ -2218,6 +2227,68 @@ async fn push_test(
             .try_push(&state.sessions, &context.token, subscription)
             .await?,
     ))
+}
+
+async fn make_report(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+    Json(request): Json<crate::reports::ReportRequest>,
+) -> Result<Response> {
+    let report = enrollment(&state)?
+        .make_report(&state.sessions, &context.token, id, &request)
+        .await?;
+    let kind = match report.format {
+        crate::reports::Format::Pdf => "application/pdf",
+        crate::reports::Format::Csv => "text/csv; charset=utf-8",
+    };
+    let name = format!("attachment; filename=\"{}\"", report.name);
+    Ok((
+        [
+            (header::CONTENT_TYPE, kind.to_owned()),
+            (header::CONTENT_DISPOSITION, name),
+        ],
+        report.bytes,
+    )
+        .into_response())
+}
+
+async fn report_schedules(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<crate::reports::Schedules>> {
+    Ok(Json(
+        enrollment(&state)?
+            .report_schedules(&state.sessions, &context.token, id)
+            .await?,
+    ))
+}
+
+async fn add_report_schedule(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+    Json(new): Json<crate::reports::NewSchedule>,
+) -> Result<(StatusCode, Json<serde_json::Value>)> {
+    let schedule = enrollment(&state)?
+        .add_report_schedule(&state.sessions, &context.token, id, &new)
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({ "id": schedule })),
+    ))
+}
+
+async fn remove_report_schedule(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, schedule)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .remove_report_schedule(&state.sessions, &context.token, id, schedule)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn alert_channels(

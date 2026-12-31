@@ -79,6 +79,7 @@ pub async fn run(
     }
     if let Some(enrollment) = enrollment.clone() {
         let mailer = mailer.clone();
+        let reports = mailer.clone();
         let delivering = enrollment.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(30));
@@ -89,6 +90,17 @@ pub async fn run(
                 }
                 if let Err(error) = delivering.deliver_webhooks().await {
                     tracing::error!(%error, "alert webhook delivery failed");
+                }
+            }
+        });
+        let reporting = enrollment.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                if let Err(error) = reporting.deliver_reports(&reports).await {
+                    tracing::error!(?error, "report delivery failed");
                 }
             }
         });
