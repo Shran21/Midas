@@ -354,6 +354,13 @@ fn rows(own: Uuid, member: Uuid) -> Vec<Row> {
         ),
         row(
             "POST",
+            t!("/quick"),
+            All(&[RemoteView, RemoteControl]),
+            Some(json!({"code": "000 000 000"})),
+        )
+        .absent(),
+        row(
+            "POST",
             t!("/enrollment-tokens"),
             All(&[DeviceEnroll]),
             Some(

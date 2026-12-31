@@ -37,6 +37,7 @@ Ez a lap leírja, mit véd a MIDAS, kitől, mivel, és mi az, amit nem tud kivé
 | --- | --- | --- | --- |
 | Internet → panel | jelszótalálgatás, munkamenet-lopás, idegen oldalról küldött kérés, sok nyitott kapcsolat | passkey, munkamenetsüti csak a szerveren feloldható értékkel, Origin- és CSRF-ellenőrzés, szigorú CSP, próbálkozási és kapcsolatkorlát hálózatonként | `authentication`, `sessions`, `boundaries` |
 | Internet → beiratkozás | idegen gép beiratkozása | egyszer használható vagy korlátozott token, kulcsbirtoklás igazolása, kezelői jóváhagyás | `enrollment` |
+| Internet → [gyorssegítség](gyorssegitseg.md) | kód kitalálása, elárasztás kérésekkel, ott maradó hozzáférés | a kód csak bejelentkezett, jogosult kezelőnek jó, egyszer, tíz percig; korlát kezelőnként, hálózatonként és összesen; helyi jóváhagyás, automatikus visszavonás | `quick`, `quick-trial` |
 | Agent → szerver | hamis agent, túl nagy vagy hibás üzenet, idegen ügyfél adata | mTLS, visszavonható tanúsítvány, méretkorlát, sorszintű elválasztás az adatbázisban | `enrollment`, protokolltesztek |
 | Szerver → agent | hamis vagy visszajátszott parancs | rövid életű, gépre és műveletre szóló, egyszer használható aláírt felhatalmazás; a gép rendszergazdája funkciónként kapcsolja be | `remote_grants`, `script_runs` |
 | Kezelő → művelet | jogosulatlan vagy túl széles művelet | művelet- és hatókörszintű jog, friss passkey a kiemelt műveleteknél, audit, vészleállítás | `boundaries`, `authorization` |
@@ -127,6 +128,7 @@ This page describes what MIDAS protects, from whom, with what, and what it canno
 | --- | --- | --- | --- |
 | Internet → panel | guessed passwords, stolen sessions, requests from other pages, many open connections | passkeys, session cookie with a value only the server can resolve, Origin and CSRF checks, strict CSP, limits on attempts and connections per network | `authentication`, `sessions`, `boundaries` |
 | Internet → enrolment | enrolling a foreign device | single-use or limited token, proof of key possession, approval by an operator | `enrollment` |
+| Internet → [quick support](gyorssegitseg.md#english) | guessing a code, flooding with requests, access that stays | a code works only for a signed-in operator with the rights, once, for ten minutes; limits per operator, per network and altogether; local consent, revoked by itself | `quick`, `quick-trial` |
 | Agent → server | false agent, oversized or broken message, another customer's data | mTLS, revocable certificate, size limits, row-level separation in the database | `enrollment`, protocol tests |
 | Server → agent | false or replayed command | short-lived signed grant for one device and operation, usable once; the device's administrator turns functions on one by one | `remote_grants`, `script_runs` |
 | Operator → operation | unauthorised or too broad operation | rights by operation and scope, fresh passkey for privileged ones, audit, emergency stop | `boundaries`, `authorization` |

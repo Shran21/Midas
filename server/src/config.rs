@@ -100,6 +100,13 @@ pub struct Arguments {
     /// Existing private directory for uploaded installers; without it there is no package library.
     #[arg(long, env = "MIDAS_PACKAGE_DIR")]
     pub package_dir: Option<PathBuf>,
+    /// Where agents reach this server, as `host:port` with a certificate every computer trusts;
+    /// it lets people without an agent ask for support.
+    #[arg(long, env = "MIDAS_QUICK_AGENTS")]
+    pub quick_agents: Option<String>,
+    /// The signed program for them, offered for download once it is there.
+    #[arg(long, env = "MIDAS_QUICK_PROGRAM", requires = "quick_agents")]
+    pub quick_program: Option<PathBuf>,
     /// The largest installer, and all installers of one customer, in MiB.
     #[arg(long, env = "MIDAS_PACKAGE_MAX_MIB", default_value_t = 2048, value_parser = clap::value_parser!(u64).range(1..=102_400))]
     pub package_max_mib: u64,

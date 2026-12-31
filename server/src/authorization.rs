@@ -308,6 +308,28 @@ pub struct Authorizer {
     pool: PgPool,
 }
 
+/// Whether the operator holds the right on this device now, as the given transaction sees both.
+pub(crate) async fn may(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    operator: Uuid,
+    device: Uuid,
+    permission: Permission,
+) -> Result<()> {
+    let member: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM midas.tenant_memberships m JOIN midas.operators o ON o.id = m.operator_id WHERE m.tenant_id = $1 AND m.operator_id = $2 AND m.enabled AND o.enabled)")
+        .bind(tenant).bind(operator).fetch_one(&mut **tx).await?;
+    let traits = device_traits(tx, tenant, Some(device)).await?;
+    let granted = device_grants(tx, tenant, operator, &[permission.as_str()], Some(device)).await?;
+    let eligible = traits
+        .first()
+        .is_some_and(|(_, traits)| traits.eligible(permission));
+    if member && eligible && !granted.is_empty() {
+        Ok(())
+    } else {
+        Err(AccessError::Denied)
+    }
+}
+
 impl Authorizer {
     pub fn new(database: &Database) -> Self {
         Self {
@@ -462,26 +484,9 @@ impl Authorizer {
     ) -> Result<()> {
         let device = target.device.ok_or(AccessError::InvalidInput)?;
         let mut tx = self.tenant_transaction(target.tenant, true).await?;
-        let member: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM midas.tenant_memberships m JOIN midas.operators o ON o.id = m.operator_id WHERE m.tenant_id = $1 AND m.operator_id = $2 AND m.enabled AND o.enabled)")
-            .bind(target.tenant).bind(operator).fetch_one(&mut *tx).await?;
-        let traits = device_traits(&mut tx, target.tenant, Some(device)).await?;
-        let granted = device_grants(
-            &mut tx,
-            target.tenant,
-            operator,
-            &[permission.as_str()],
-            Some(device),
-        )
-        .await?;
+        may(&mut tx, target.tenant, operator, device, permission).await?;
         tx.commit().await?;
-        let eligible = traits
-            .first()
-            .is_some_and(|(_, traits)| traits.eligible(permission));
-        if member && eligible && !granted.is_empty() {
-            Ok(())
-        } else {
-            Err(AccessError::Denied)
-        }
+        Ok(())
     }
 
     /// Permissions the operator holds for the whole tenant, ignoring passkey freshness.

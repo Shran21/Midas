@@ -652,6 +652,14 @@ impl AuthService {
         .await
     }
 
+    /// Codes of quick support an operator may try.
+    pub(crate) async fn count_codes(&self, operator: Uuid) -> Result<()> {
+        const TRIES: i32 = 20;
+        const WINDOW: i64 = 600;
+        self.count(digest(b"quick-code", operator.as_bytes()), TRIES, WINDOW)
+            .await
+    }
+
     async fn count(&self, bucket: Vec<u8>, maximum: i32, window: i64) -> Result<()> {
         let attempt: Option<i32> = sqlx::query_scalar(
                 "INSERT INTO midas.authentication_attempts AS a (bucket, attempts, expires_at) VALUES ($1, 1, clock_timestamp() + make_interval(secs => $3)) ON CONFLICT (bucket) DO UPDATE SET attempts = CASE WHEN a.expires_at <= clock_timestamp() THEN 1 ELSE a.attempts + 1 END, expires_at = CASE WHEN a.expires_at <= clock_timestamp() THEN clock_timestamp() + make_interval(secs => $3) ELSE a.expires_at END WHERE a.expires_at <= clock_timestamp() OR a.attempts < $2 RETURNING attempts")

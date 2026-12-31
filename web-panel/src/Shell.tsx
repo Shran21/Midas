@@ -33,6 +33,7 @@ import { Packages } from "./packages/Packages";
 import { Patches } from "./patches/Patches";
 import { permissionNames } from "./permissions";
 import { type Preferences, remember, stored } from "./preferences";
+import { QuickSupport } from "./quick/QuickSupport";
 import { AgentReleases } from "./releases/AgentReleases";
 import { UpdateRings } from "./releases/UpdateRings";
 import { Retention } from "./retention/Retention";
@@ -577,18 +578,33 @@ export function Shell({
         onIdentity={setDeviceName}
       />
     ) : (
-      <DevicesView
-        key={tenantId}
-        tenant={tenantId}
-        tenantName={tenantName ?? ""}
-        access={context.value}
-        t={t}
-        language={language}
-        csrf={signedIn.csrf_token}
-        fail={fail}
-        changes={changes}
-        onOpen={openDevice}
-      />
+      <div className="scripts-page">
+        <DevicesView
+          key={tenantId}
+          tenant={tenantId}
+          tenantName={tenantName ?? ""}
+          access={context.value}
+          t={t}
+          language={language}
+          csrf={signedIn.csrf_token}
+          fail={fail}
+          changes={changes}
+          onOpen={openDevice}
+        />
+        {["remote.view", "remote.control"].every((permission) =>
+          context.value.tenant_wide.includes(permission),
+        ) && (
+          <QuickSupport
+            key={`quick-${tenantId}`}
+            tenant={tenantId}
+            csrf={signedIn.csrf_token}
+            t={t}
+            language={language}
+            fail={fail}
+            onOpen={(device) => openDevice(device, "support")}
+          />
+        )}
+      </div>
     );
   } else if (section === "discovery" && tenantId && context.state === "ready") {
     content = (

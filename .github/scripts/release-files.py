@@ -2,7 +2,7 @@
 
     release-files.py ready               refuses a release that would lack a key or a signature
     release-files.py lists <folder>      bills of materials and licence texts
-    release-files.py windows <folder>    installers of the server and the agent
+    release-files.py windows <folder>    installers of the server and the agent, and the program for quick support
     release-files.py sums <folder>       SHA256SUMS over everything there
 """
 
@@ -10,8 +10,11 @@ import hashlib
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
+
+import signing
 
 SCRIPTS = pathlib.Path(__file__).resolve().parent
 RUST = {
@@ -59,20 +62,23 @@ def lists(folder):
 
 def windows(folder):
     folder.mkdir(parents=True, exist_ok=True)
-    signing = []
+    signer = []
     # The settings only name the key; see docs/kodalairas.md.
     if settings := os.environ.get("MIDAS_WINDOWS_SIGNING"):
         path = pathlib.Path("target/signing.json").resolve()
         path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(json.loads(settings)), encoding="utf-8")
-        signing = ["--signing", path]
+        signer = ["--signing", path]
     subprocess.run(["cargo", "build", "--release", "--locked", "-p", "midas-server", "-p", "midas-agent-windows", "--bins"],
                    check=True)
-    mark = "" if signing else "-unsigned"
+    mark = "" if signer else "-unsigned"
     script("build-windows-setup.py", "--programs", "target/release",
-           "--output", folder / f"midas-server-setup-{version()}{mark}.exe", *signing)
+           "--output", folder / f"midas-server-setup-{version()}{mark}.exe", *signer)
     script("build-agent-msi.py", "--programs", "target/release",
-           "--output", folder / f"midas-agent-{version()}{mark}.msi", *signing)
+           "--output", folder / f"midas-agent-{version()}{mark}.msi", *signer)
+    quick = pathlib.Path(shutil.copy("target/release/midas-quick.exe", folder / f"midas-quick-{version()}{mark}.exe"))
+    if signer:
+        signing.Signer(signer[1]).sign(quick)
 
 
 def sums(folder):

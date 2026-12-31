@@ -9,6 +9,7 @@ import { api, type DeviceSummary, type TenantContext } from "../api";
 import { Icon } from "../Icon";
 import type { Copy, Language } from "../i18n";
 import { remember, stored } from "../preferences";
+import { quickCopy } from "../quick/copy";
 import { errorText } from "../SignIn";
 import {
   DeviceMenu,
@@ -536,7 +537,11 @@ export function DevicesView({
                           </span>
                           <span>
                             <strong>{device.name}</strong>
-                            <small>{device.os ?? platformName(device)}</small>
+                            <small>
+                              {device.quick
+                                ? quickCopy[language].title
+                                : (device.os ?? platformName(device))}
+                            </small>
                           </span>
                         </button>
                       </td>

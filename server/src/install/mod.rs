@@ -132,6 +132,23 @@ impl Layout {
             ("MIDAS_PACKAGE_DIR", path(self.state.join("packages"))),
             ("MIDAS_WEB_DIR", path(self.web.clone())),
         ];
+        // Whoever has no agent does not know a private root either.
+        if settings
+            .certificate
+            .as_ref()
+            .is_none_or(|own| own.ca.is_none())
+        {
+            lines.extend([
+                (
+                    "MIDAS_QUICK_AGENTS",
+                    format!("{}:{}", settings.agent_host, settings.agent_port),
+                ),
+                (
+                    "MIDAS_QUICK_PROGRAM",
+                    path(self.state.join("quick").join("midas-quick.exe")),
+                ),
+            ]);
+        }
         if let Some(acme) = &settings.acme {
             lines.extend([
                 ("MIDAS_ACME_DOMAINS", settings.hosts().join(",")),
@@ -251,6 +268,7 @@ impl Layout {
             (self.config.join("secrets"), Access::Shared),
             (self.state.clone(), Access::Service),
             (self.state.join("packages"), Access::Service),
+            (self.state.join("quick"), Access::Service),
             (self.state.join("acme"), Access::Service),
             (self.state.join("logs"), Access::Service),
             (self.backup.clone(), Access::Administrators),

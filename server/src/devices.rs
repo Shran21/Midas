@@ -41,6 +41,8 @@ pub struct DeviceSummary {
     pub kind: String,
     pub platform: String,
     pub enrollment: String,
+    /// Only there while its user runs the program for support without installation.
+    pub quick: bool,
     pub site: Option<Named>,
     pub groups: Vec<Named>,
     pub online: bool,
@@ -66,6 +68,7 @@ struct Row {
     kind: String,
     platform: String,
     enrollment: String,
+    quick: bool,
     site_id: Option<Uuid>,
     site_name: Option<String>,
     online: bool,
@@ -92,6 +95,7 @@ crate::database::postgres_row!(Row {
     kind,
     platform,
     enrollment,
+    quick,
     site_id,
     site_name,
     online,
@@ -208,7 +212,7 @@ impl Enrollment {
         }
         let readable: Vec<Uuid> = permissions.keys().copied().collect();
         let mut tx = self.tenant_tx(tenant).await?;
-        let rows: Vec<Row> = sqlx::query_as("SELECT d.id, d.name, d.kind, d.platform, d.enrollment, d.site_id, s.name AS site_name, d.online, extract(epoch FROM d.last_seen_at)::bigint AS last_seen_at, extract(epoch FROM d.decided_at)::bigint AS decided_at, (SELECT i.value FROM midas.device_inventory i WHERE i.tenant_id = d.tenant_id AND i.device_id = d.id AND i.kind = 'os' AND i.key IN ('long_version', 'name') ORDER BY i.key = 'long_version' DESC LIMIT 1) AS os, d.capabilities, (SELECT CASE WHEN bool_or(h.state = 'critical') THEN 'critical' WHEN bool_or(h.state = 'warning') THEN 'warning' WHEN bool_or(h.state = 'ok') THEN 'ok' ELSE 'unavailable' END FROM midas.device_health h WHERE h.tenant_id = d.tenant_id AND h.device_id = d.id) AS health, extract(epoch FROM d.health_reported_at)::bigint AS health_reported_at, extract(epoch FROM d.inventory_reconciled_at)::bigint AS inventory_reconciled_at, EXISTS (SELECT 1 FROM midas.device_health h WHERE h.tenant_id = d.tenant_id AND h.device_id = d.id AND h.check_id = 'updates' AND h.code = 'reboot_pending') AS restart_pending, (SELECT count(*) FROM midas.alerts a WHERE a.tenant_id = d.tenant_id AND a.device_id = d.id AND a.resolved_at IS NULL) AS open_alerts, (SELECT count(*) FROM midas.alerts a WHERE a.tenant_id = d.tenant_id AND a.device_id = d.id AND a.resolved_at IS NULL AND a.severity = 'critical') AS critical_alerts, m.at AS metrics_at, m.cpu_permille, m.memory_used, m.memory_total, m.disk_used, m.disk_total FROM midas.devices d LEFT JOIN midas.sites s ON s.tenant_id = d.tenant_id AND s.id = d.site_id LEFT JOIN LATERAL (SELECT extract(epoch FROM x.at)::bigint AS at, x.cpu_permille, x.memory_used, x.memory_total, x.disk_used, x.disk_total FROM midas.device_metrics x WHERE x.tenant_id = d.tenant_id AND x.device_id = d.id ORDER BY x.at DESC LIMIT 1) m ON true WHERE d.id = ANY($1) AND d.enrollment IN ('active', 'revoked') ORDER BY lower(d.name), d.id LIMIT $2")
+        let rows: Vec<Row> = sqlx::query_as("SELECT d.id, d.name, d.kind, d.platform, d.enrollment, d.quick, d.site_id, s.name AS site_name, d.online, extract(epoch FROM d.last_seen_at)::bigint AS last_seen_at, extract(epoch FROM d.decided_at)::bigint AS decided_at, (SELECT i.value FROM midas.device_inventory i WHERE i.tenant_id = d.tenant_id AND i.device_id = d.id AND i.kind = 'os' AND i.key IN ('long_version', 'name') ORDER BY i.key = 'long_version' DESC LIMIT 1) AS os, d.capabilities, (SELECT CASE WHEN bool_or(h.state = 'critical') THEN 'critical' WHEN bool_or(h.state = 'warning') THEN 'warning' WHEN bool_or(h.state = 'ok') THEN 'ok' ELSE 'unavailable' END FROM midas.device_health h WHERE h.tenant_id = d.tenant_id AND h.device_id = d.id) AS health, extract(epoch FROM d.health_reported_at)::bigint AS health_reported_at, extract(epoch FROM d.inventory_reconciled_at)::bigint AS inventory_reconciled_at, EXISTS (SELECT 1 FROM midas.device_health h WHERE h.tenant_id = d.tenant_id AND h.device_id = d.id AND h.check_id = 'updates' AND h.code = 'reboot_pending') AS restart_pending, (SELECT count(*) FROM midas.alerts a WHERE a.tenant_id = d.tenant_id AND a.device_id = d.id AND a.resolved_at IS NULL) AS open_alerts, (SELECT count(*) FROM midas.alerts a WHERE a.tenant_id = d.tenant_id AND a.device_id = d.id AND a.resolved_at IS NULL AND a.severity = 'critical') AS critical_alerts, m.at AS metrics_at, m.cpu_permille, m.memory_used, m.memory_total, m.disk_used, m.disk_total FROM midas.devices d LEFT JOIN midas.sites s ON s.tenant_id = d.tenant_id AND s.id = d.site_id LEFT JOIN LATERAL (SELECT extract(epoch FROM x.at)::bigint AS at, x.cpu_permille, x.memory_used, x.memory_total, x.disk_used, x.disk_total FROM midas.device_metrics x WHERE x.tenant_id = d.tenant_id AND x.device_id = d.id ORDER BY x.at DESC LIMIT 1) m ON true WHERE d.id = ANY($1) AND (d.enrollment = 'active' OR d.enrollment = 'revoked' AND NOT d.quick) ORDER BY lower(d.name), d.id LIMIT $2")
             .bind(&readable).bind(MAX_DEVICES).fetch_all(&mut *tx).await?;
         let memberships: Vec<(Uuid, Uuid, String)> = sqlx::query_as("SELECT m.device_id, g.id, g.name FROM midas.device_group_members m JOIN midas.device_groups g ON g.tenant_id = m.tenant_id AND g.id = m.group_id WHERE m.device_id = ANY($1) ORDER BY lower(g.name), g.id")
             .bind(&readable).fetch_all(&mut *tx).await?;
@@ -361,6 +365,7 @@ fn summary(
         kind: row.kind,
         platform: row.platform,
         enrollment: row.enrollment,
+        quick: row.quick,
         site: row
             .site_id
             .zip(row.site_name)

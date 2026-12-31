@@ -253,7 +253,7 @@ const RETRY: Duration = Duration::from_millis(500);
 /// The capture thread: it waits for the first settings, then streams until the stop. Capture can
 /// be unavailable for a while (a secure desktop, a display change); the session then stays and
 /// capture is tried again.
-fn capture(
+pub(in crate::win) fn capture(
     commands: blocking::Receiver<Command>,
     frames: mpsc::Sender<Vec<Vec<u8>>>,
     view: Arc<Mutex<Option<Rect>>>,
@@ -343,7 +343,7 @@ fn run(
     }
 }
 
-fn inject(held: &mut Held, input: Input, view: &Arc<Mutex<Option<Rect>>>) {
+pub(in crate::win) fn inject(held: &mut Held, input: Input, view: &Arc<Mutex<Option<Rect>>>) {
     let Some(view) = *view.lock().unwrap_or_else(|e| e.into_inner()) else {
         return;
     };
@@ -369,7 +369,7 @@ fn inject(held: &mut Held, input: Input, view: &Arc<Mutex<Option<Rect>>>) {
     }
 }
 
-fn release(held: &mut Held) {
+pub(in crate::win) fn release(held: &mut Held) {
     let _ = inject::send(&held.release());
 }
 
@@ -381,7 +381,7 @@ type Thread = Box<
 /// executes input; with `inline`, input runs here against the view the thread keeps.
 /// Clipboard and files on their own thread with the user's token, so hashing a large file never
 /// stalls the picture. The transport has checked each message against the grant already.
-fn transfers(replies: mpsc::Sender<Vec<u8>>) -> blocking::Sender<Vec<u8>> {
+pub(in crate::win) fn transfers(replies: mpsc::Sender<Vec<u8>>) -> blocking::Sender<Vec<u8>> {
     let (sender, requests) = blocking::channel::<Vec<u8>>();
     std::thread::spawn(move || {
         let Some((home, folder)) = crate::win::transfer::folders() else {

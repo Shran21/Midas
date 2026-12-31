@@ -143,7 +143,7 @@ pub async fn poll(
     }
 }
 
-fn refusal(status: u16) -> EnrollError {
+pub(crate) fn refusal(status: u16) -> EnrollError {
     match status {
         403 => EnrollError::Rejected,
         400 | 413 | 422 => EnrollError::Invalid,
@@ -152,7 +152,11 @@ fn refusal(status: u16) -> EnrollError {
     }
 }
 
-async fn post(server: &Server, path: &str, body: Vec<u8>) -> Result<(u16, Bytes), EnrollError> {
+pub(crate) async fn post(
+    server: &Server,
+    path: &str,
+    body: Vec<u8>,
+) -> Result<(u16, Bytes), EnrollError> {
     let limit = server.timeout;
     let tcp = crate::connection::reach(&server.host, server.port, limit)
         .await

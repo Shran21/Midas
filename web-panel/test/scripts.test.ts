@@ -118,6 +118,7 @@ test("a job offers devices that can run it later, online or not", () => {
     id,
     platform: "windows" as const,
     enrollment: "active",
+    quick: false,
     capabilities: ["scripts.run", "scripts.state"],
     permissions: ["script.execute"],
     ...changes,

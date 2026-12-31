@@ -15,6 +15,7 @@ Minden kiadás letölthető a [GitHub kiadási oldaláról](https://github.com/S
 | Fájl | Tartalom |
 | --- | --- |
 | `midas-server-setup-….exe`, `midas-agent-….msi` | [aláírt](kodalairas.md) Windows-telepítők |
+| `midas-quick-….exe` | aláírt program a [gyorssegítséghez](gyorssegitseg.md#üzembe-helyezés) |
 | `midas-server…`, `midas-agent…` (`.deb`, `.rpm`) | Linux-csomagok |
 | `install-server.sh` | a Linux-telepítés első lépése |
 | `midas-…-source.tar.xz` | a kiadás teljes forrása, minden Rust-csomaggal; hálózat nélkül is lefordítható |
@@ -81,6 +82,7 @@ Every release can be downloaded from the [releases page on GitHub](https://githu
 | File | Content |
 | --- | --- |
 | `midas-server-setup-….exe`, `midas-agent-….msi` | [signed](kodalairas.md#english) Windows installers |
+| `midas-quick-….exe` | signed program for [quick support](gyorssegitseg.md#putting-it-into-service) |
 | `midas-server…`, `midas-agent…` (`.deb`, `.rpm`) | Linux packages |
 | `install-server.sh` | the first step of an installation on Linux |
 | `midas-…-source.tar.xz` | the complete source of the release with every Rust package; it can be built without a network |

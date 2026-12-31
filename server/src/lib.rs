@@ -32,6 +32,7 @@ pub mod packages;
 pub mod panel;
 pub mod patches;
 pub mod policy;
+pub mod quick;
 pub mod remediation;
 pub mod remote_grants;
 pub mod remote_requests;
@@ -75,7 +76,7 @@ pub fn web_router() -> Router {
 
 pub fn web_router_with(enrollment: Option<std::sync::Arc<enrollment::Enrollment>>) -> Router {
     let agent = match enrollment {
-        Some(enrollment) => enrollment::router(enrollment),
+        Some(enrollment) => enrollment::router(enrollment.clone()).merge(quick::router(enrollment)),
         None => Router::new().route(
             midas_protocol::enrollment::ENROLL_PATH,
             axum::routing::post(unavailable),

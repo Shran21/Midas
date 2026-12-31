@@ -138,6 +138,7 @@ test("query availability requires both scoped permissions, active enrollment, co
   const device = {
     permissions: ["device.read", "remote.view"],
     enrollment: "active",
+    quick: false,
     online: true,
     capabilities: ["remote.sessions"],
   } as DeviceSummary;

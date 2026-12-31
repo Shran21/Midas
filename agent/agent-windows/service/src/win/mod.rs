@@ -13,6 +13,7 @@ pub mod inventory;
 pub mod network;
 pub mod packages;
 pub mod patches;
+pub mod quick;
 pub mod remote_ipc;
 pub mod restart;
 pub mod scripts;

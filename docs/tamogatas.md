@@ -35,6 +35,8 @@ Ez a lap mutatja, melyik rendszeren mi bizonyított. Három szintet használ:
 
 Az „indulás ellenőrzött” azt jelenti, hogy az agent és a tálcaprogram csak olyan Windows-függvényt igényel a betöltéshez, amely a Windows Server 2016-ban is megvan. A CI ezt minden feltöltésnél összeveti az átnézett [listával](../agent/agent-windows/service/imports.txt).
 
+A [telepítés nélküli gyorssegítség](gyorssegitseg.md) programja a fenti Windowsokon indul; a teljes utat Windows 11-en próbáltuk, a képet más gépen, valódi felhasználóval még nem.
+
 A Windows Server 2016 támogatása a [Microsoft közlése](https://www.microsoft.com/en-us/windows-server/blog/?p=8436) szerint 2027. január 12-én véget ér, ezért pilotba nem ajánlott.
 
 ### Panel
@@ -105,6 +107,8 @@ Promise a customer only what is **tried**; the rest after its manual trial succe
 | Debian 12 and 13, Ubuntu 24.04 and 26.04, Rocky Linux 9 and 10 | Tried | Tried (Ubuntu 24.04) | Tried (Ubuntu 24.04) | Tried (Debian 13, Ubuntu 24.04, Rocky Linux 10) | [X11 and Wayland desktops](linux-tavsegites.md#english) await a manual trial |
 
 “Start checked” means that the agent and the tray program need only Windows functions for loading that Windows Server 2016 has too. CI compares this with the reviewed [list](../agent/agent-windows/service/imports.txt) on every push.
+
+The program for [quick support without installation](gyorssegitseg.md#english) starts on the Windows versions above; the whole way was tried on Windows 11, the picture not yet on another computer with a real user.
 
 According to [Microsoft](https://www.microsoft.com/en-us/windows-server/blog/?p=8436), support for Windows Server 2016 ends on January 12, 2027, so it is not recommended for the pilot.
 

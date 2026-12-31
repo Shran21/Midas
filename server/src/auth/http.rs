@@ -197,6 +197,7 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             delete(remove_override),
         )
         .route("/api/tenants/{id}/sites", get(sites).post(create_site))
+        .route("/api/tenants/{id}/quick", post(claim_quick))
         .route(
             "/api/tenants/{id}/enrollment-tokens",
             post(create_enrollment_token),
@@ -1983,6 +1984,25 @@ async fn script_version(
             .script_version(&state.sessions, &context.token, id, script, version)
             .await?,
     ))
+}
+
+/// Takes in a program that shows this code. Codes are short, so tries are counted.
+async fn claim_quick(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+    Json(claim): Json<crate::quick::Claim>,
+) -> Result<(StatusCode, Json<crate::quick::Claimed>)> {
+    let operator = state
+        .sessions
+        .validate(&context.token, false)
+        .await?
+        .operator_id;
+    state.auth.count_codes(operator).await?;
+    let claimed = enrollment(&state)?
+        .quick_claim(&state.sessions, &context.token, id, &claim)
+        .await?;
+    Ok((StatusCode::CREATED, Json(claimed)))
 }
 
 async fn alert_channels(

@@ -12,6 +12,7 @@ pub mod domain;
 pub mod enrollment;
 pub mod patches;
 pub mod policy;
+pub mod quick;
 pub mod remote;
 pub mod restart;
 pub mod script;

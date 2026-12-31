@@ -123,6 +123,9 @@ pub async fn run(
                 if let Err(error) = enrollment.sweep(keepalive.saturating_mul(3)).await {
                     tracing::error!(%error, "offline sweep failed");
                 }
+                if let Err(error) = enrollment.quick_sweep().await {
+                    tracing::error!(%error, "ending quick support failed");
+                }
                 if let Err(error) = enrollment.alert_sweep().await {
                     tracing::error!(%error, "alert sweep failed");
                 }
@@ -148,6 +151,18 @@ pub async fn run(
         )?;
         if let Some(enrollment) = &enrollment {
             enrollment.set_webhooks(Arc::new(crate::channels::Webhooks::new(&key)));
+            if let Some(agents) = &args.quick_agents {
+                let (host, port) = agents
+                    .rsplit_once(':')
+                    .and_then(|(host, port)| Some((host.to_owned(), port.parse().ok()?)))
+                    .filter(|(host, _)| !host.is_empty())
+                    .ok_or("quick-agents must be host:port")?;
+                enrollment.set_quick(crate::quick::Quick {
+                    agents: midas_protocol::quick::Agents { host, port },
+                    program: args.quick_program.clone(),
+                    origin: origin.clone(),
+                });
+            }
             if let Some(directory) = &args.package_dir {
                 enrollment.set_packages(crate::packages::Store::open(
                     directory.clone(),

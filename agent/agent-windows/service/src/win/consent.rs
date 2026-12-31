@@ -93,6 +93,8 @@ struct State {
     seconds: u64,
     hungarian: bool,
     footer: Vec<u16>,
+    /// Closes the window without an answer that counts.
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl State {
@@ -133,7 +135,10 @@ unsafe extern "system" fn callback(
                 state.armed = true;
                 send(TDM_ENABLE_BUTTON, ALLOW as usize, 1);
             }
-            let left = state.left();
+            let left = match state.cancel.load(std::sync::atomic::Ordering::Acquire) {
+                true => 0,
+                false => state.left(),
+            };
             if left == 0 && !state.expired {
                 state.expired = true;
                 send(TDM_CLICK_BUTTON, DECLINE as usize, 0);
@@ -160,6 +165,14 @@ unsafe extern "system" fn callback(
 
 /// Shows the question and waits for the user's answer or the end of its time.
 pub fn ask(question: &Question) -> io::Result<Answer> {
+    ask_until(question, &Default::default())
+}
+
+/// The same, for a program that goes on afterwards: `cancel` closes the window as expired.
+pub fn ask_until(
+    question: &Question,
+    cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> io::Result<Answer> {
     // Only this thread is DPI aware: a process-wide setting would make every participant
     // initialize its desktop connection at start, which fails for tokens without desktop access.
     // SAFETY: changes the DPI awareness of the calling thread only.
@@ -182,6 +195,7 @@ pub fn ask(question: &Question) -> io::Result<Answer> {
         seconds,
         hungarian,
         footer: wide(&remaining(seconds, hungarian)),
+        cancel: cancel.clone(),
     };
     let buttons = [
         TASKDIALOG_BUTTON {

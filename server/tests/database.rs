@@ -26,6 +26,8 @@ mod directory;
 mod enrollment;
 #[path = "support/install.rs"]
 mod install;
+#[path = "support/quick.rs"]
+mod quick;
 #[path = "support/record.rs"]
 mod record;
 #[path = "support/remote_decisions.rs"]
@@ -410,6 +412,7 @@ async fn postgres_isolates_tenants_and_reused_connections() {
     restored::verify(&authentication_database, &mut admin, urls).await;
     retention::verify(&authentication_database, &mut admin).await;
     record::verify(&mut admin).await;
+    quick::verify(&authentication_database, &mut admin).await;
     boundaries::verify(&authentication_database, &mut admin).await;
     checkpoints::no_secrets(&mut admin).await;
     authentication_database.close().await;

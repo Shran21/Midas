@@ -103,6 +103,8 @@ export type DeviceSummary = {
   kind: "workstation" | "server";
   platform: "windows" | "linux";
   enrollment: "active" | "revoked";
+  /** Only there while its user runs the program for support without installation. */
+  quick: boolean;
   site: Named | null;
   groups: Named[];
   online: boolean;
@@ -1010,6 +1012,12 @@ export const api = {
   ) =>
     request<void>(`${devicePath(tenant, device)}/${decision}`, {
       method: "POST",
+      csrf,
+    }),
+  claimQuick: (tenant: string, code: string, csrf: string) =>
+    request<{ device: string; name: string }>(`${tenantPath(tenant)}/quick`, {
+      method: "POST",
+      body: { code },
       csrf,
     }),
   createToken: (tenant: string, spec: TokenSpec, csrf: string) =>

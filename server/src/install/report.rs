@@ -111,7 +111,7 @@ SELECT json_build_object(
             FROM (SELECT * FROM stretch t WHERE t.device_id = d.id AND NOT t.online AND t.until - t.since >= interval '{OUTAGE_MINUTES} minutes' ORDER BY t.since LIMIT {LISTED_OUTAGES}) o), '[]')
         ) ORDER BY lower(d.name), d.id)
         FROM midas.devices d LEFT JOIN linked l ON l.device_id = d.id LEFT JOIN measured m ON m.device_id = d.id
-        WHERE d.tenant_id = '{tenant}' AND d.enrollment IN ('active', 'revoked')), '[]')
+        WHERE d.tenant_id = '{tenant}' AND d.enrollment IN ('active', 'revoked') AND NOT d.quick), '[]')
 )::text FROM span s;",
         from_text = moment("s.a"),
         until_text = moment("s.b"),

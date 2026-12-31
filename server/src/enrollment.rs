@@ -29,7 +29,7 @@ use crate::{
     database::Database,
 };
 
-const CERTIFICATE_DAYS: i64 = 365;
+const LIFETIME: time::Duration = time::Duration::days(365);
 const REQUEST_DAYS: i64 = 30;
 const MAX_TOKEN_HOURS: u32 = 720;
 const MAX_TOKEN_USES: u32 = 1000;
@@ -72,6 +72,16 @@ impl Authority {
         tenant: Uuid,
         device: Uuid,
     ) -> Result<Certificate, AccessError> {
+        self.issue_for(csr, tenant, device, LIFETIME)
+    }
+
+    pub(crate) fn issue_for(
+        &self,
+        csr: &[u8],
+        tenant: Uuid,
+        device: Uuid,
+        lifetime: time::Duration,
+    ) -> Result<Certificate, AccessError> {
         let request = verify_csr(csr)?;
         let mut params = CertificateParams::default();
         let mut name = DistinguishedName::new();
@@ -92,7 +102,7 @@ impl Authority {
         params.serial_number = Some(SerialNumber::from_slice(&serial));
         let now = time::OffsetDateTime::now_utc();
         params.not_before = now - time::Duration::minutes(5);
-        params.not_after = now + time::Duration::days(CERTIFICATE_DAYS);
+        params.not_after = now + lifetime;
         let signed = CertificateSigningRequestParams {
             params,
             public_key: request.public_key,
@@ -108,7 +118,7 @@ impl Authority {
 }
 
 /// Verifies the request signature (proof of key possession) and accepts only P-256 keys.
-fn verify_csr(der: &[u8]) -> Result<CertificateSigningRequestParams, AccessError> {
+pub(crate) fn verify_csr(der: &[u8]) -> Result<CertificateSigningRequestParams, AccessError> {
     let request =
         CertificateSigningRequestParams::from_der(&CertificateSigningRequestDer::from(der))
             .map_err(|_| AccessError::InvalidInput)?;
@@ -122,7 +132,7 @@ pub fn fingerprint(der: &[u8]) -> Vec<u8> {
     Sha256::digest(der).to_vec()
 }
 
-fn digest(domain: &[u8], value: &str) -> Vec<u8> {
+pub(crate) fn digest(domain: &[u8], value: &str) -> Vec<u8> {
     let mut hash = Sha256::new();
     hash.update(domain);
     hash.update([0]);
@@ -130,13 +140,13 @@ fn digest(domain: &[u8], value: &str) -> Vec<u8> {
     hash.finalize().to_vec()
 }
 
-fn secret() -> Result<String, AccessError> {
+pub(crate) fn secret() -> Result<String, AccessError> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| AccessError::Unavailable)?;
     Ok(hex::encode(bytes))
 }
 
-fn well_formed(secret: &str) -> bool {
+pub(crate) fn well_formed(secret: &str) -> bool {
     secret.len() == 64 && secret.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -328,7 +338,7 @@ pub struct Enrollment {
     pub(crate) authorizer: Authorizer,
     /// Wakes whoever notes revocations outside the database.
     pub revoked: Arc<tokio::sync::Notify>,
-    authority: Authority,
+    pub(crate) authority: Authority,
     live: Live,
     /// Tenants whose device list changed; the panel refetches what the operator may see.
     changes: broadcast::Sender<Uuid>,
@@ -342,6 +352,8 @@ pub struct Enrollment {
     /// Releases of the agent, when this server was built for their publisher.
     pub(crate) releases: std::sync::OnceLock<crate::agent_updates::Releases>,
     pub(crate) update_busy: crate::agent_updates::Busy,
+    /// Set when people without an agent may ask for support.
+    pub(crate) quick: std::sync::OnceLock<crate::quick::Quick>,
 }
 
 impl Enrollment {
@@ -366,6 +378,7 @@ impl Enrollment {
             packages: std::sync::OnceLock::new(),
             releases: std::sync::OnceLock::new(),
             update_busy: Default::default(),
+            quick: std::sync::OnceLock::new(),
         }
     }
 
@@ -563,7 +576,8 @@ impl Enrollment {
                 .authority
                 .issue(csr.as_ref(), tenant, device)
                 .map_err(|_| Refusal::Unavailable)?;
-            self.store(&mut tx, tenant, device, &certificate).await?;
+            self.store(&mut tx, tenant, device, &certificate, LIFETIME)
+                .await?;
             EnrollAnswer::Issued(Issued {
                 device_id: device,
                 certificate: certificate.pem,
@@ -593,15 +607,16 @@ impl Enrollment {
         Ok(answer)
     }
 
-    async fn store(
+    pub(crate) async fn store(
         &self,
         tx: &mut Transaction<'_, Postgres>,
         tenant: Uuid,
         device: Uuid,
         certificate: &Certificate,
+        lifetime: time::Duration,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query("INSERT INTO midas.agent_credentials (fingerprint, tenant_id, device_id, expires_at) VALUES ($1, $2, $3, clock_timestamp() + make_interval(days => $4))")
-            .bind(&certificate.fingerprint).bind(tenant).bind(device).bind(CERTIFICATE_DAYS as i32)
+        sqlx::query("INSERT INTO midas.agent_credentials (fingerprint, tenant_id, device_id, expires_at) VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => $4))")
+            .bind(&certificate.fingerprint).bind(tenant).bind(device).bind(lifetime.as_seconds_f64())
             .execute(&mut **tx).await?;
         Ok(())
     }
@@ -664,7 +679,7 @@ impl Enrollment {
     ) -> Result<Vec<Decision>, AccessError> {
         self.operator(sessions, token, tenant, false).await?;
         let mut tx = self.tenant_tx(tenant).await?;
-        let decisions = sqlx::query_as("SELECT d.id, d.name, d.platform, d.kind, d.site_id, d.enrollment, extract(epoch FROM d.requested_at)::bigint AS requested_at, extract(epoch FROM d.decided_at)::bigint AS decided_at, o.display_name AS decided_by FROM midas.devices d LEFT JOIN midas.operators o ON o.id = d.decided_by WHERE d.enrollment <> 'pending' AND d.decided_at IS NOT NULL ORDER BY d.decided_at DESC, d.id LIMIT 100")
+        let decisions = sqlx::query_as("SELECT d.id, d.name, d.platform, d.kind, d.site_id, d.enrollment, extract(epoch FROM d.requested_at)::bigint AS requested_at, extract(epoch FROM d.decided_at)::bigint AS decided_at, o.display_name AS decided_by FROM midas.devices d LEFT JOIN midas.operators o ON o.id = d.decided_by WHERE NOT d.quick AND d.enrollment <> 'pending' AND d.decided_at IS NOT NULL ORDER BY d.decided_at DESC, d.id LIMIT 100")
             .fetch_all(&mut *tx).await?;
         tx.commit().await?;
         Ok(decisions)
@@ -689,7 +704,8 @@ impl Enrollment {
         let certificate = self.authority.issue(&csr, tenant, device)?;
         sqlx::query("UPDATE midas.enrollment_requests SET certificate_pem = $3 WHERE tenant_id = $1 AND device_id = $2")
             .bind(tenant).bind(device).bind(certificate.pem.as_bytes()).execute(&mut *tx).await?;
-        self.store(&mut tx, tenant, device, &certificate).await?;
+        self.store(&mut tx, tenant, device, &certificate, LIFETIME)
+            .await?;
         self.decided(
             &mut tx,
             Action::EnrollmentApprove,
@@ -750,7 +766,7 @@ impl Enrollment {
         Ok(())
     }
 
-    async fn decided(
+    pub(crate) async fn decided(
         &self,
         tx: &mut Transaction<'_, Postgres>,
         action: Action,
@@ -862,7 +878,7 @@ async fn collect(
     }
 }
 
-fn answered(status: StatusCode, body: &impl Serialize) -> axum::response::Response {
+pub(crate) fn answered(status: StatusCode, body: &impl Serialize) -> axum::response::Response {
     use axum::response::IntoResponse;
     (
         status,
@@ -872,7 +888,7 @@ fn answered(status: StatusCode, body: &impl Serialize) -> axum::response::Respon
         .into_response()
 }
 
-fn refused(refusal: Refusal) -> axum::response::Response {
+pub(crate) fn refused(refusal: Refusal) -> axum::response::Response {
     let (status, error) = match refusal {
         Refusal::Rejected => (StatusCode::FORBIDDEN, "enrollment_rejected"),
         Refusal::Invalid => (StatusCode::BAD_REQUEST, "invalid_request"),
@@ -881,7 +897,7 @@ fn refused(refusal: Refusal) -> axum::response::Response {
     answered(status, &serde_json::json!({ "error": error }))
 }
 
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     left.len() == right.len()
         && left
             .iter()
