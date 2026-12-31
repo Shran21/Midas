@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix="midas-sbom-") as folder:
     tool.chmod(stat.S_IRWXU)
     subprocess.run([sys.executable, str(SCRIPTS / "release-files.py"), "lists", str(folder)], check=True)
     files = sorted(folder.glob("*.cdx.json"))
-    assert len(files) == 6, files
+    assert len(files) == 7, files
     for file in files:
         subprocess.run([tool, "validate", "--input-file", file, "--input-version", "v1_6", "--fail-on-errors"], check=True)
         listed = json.loads(file.read_text(encoding="utf-8"))
@@ -36,6 +36,8 @@ with tempfile.TemporaryDirectory(prefix="midas-sbom-") as folder:
     # A few we know for certain, and one that only the tests use.
     assert {"OpenSSL", "ring", "rustls", "sqlx-postgres", "rustls-acme"} <= shipped, sorted(shipped)
     assert not {"webauthn-authenticator-rs", "midas-agent-core"} & {one["name"] for one in server["components"]}
+    desktop = json.loads((folder / "midas-agent-linux-desktop.cdx.json").read_text(encoding="utf-8"))
+    assert {"gtk4", "gstreamer", "x11rb"} <= {one["name"] for one in desktop["components"] if one["scope"] == "required"}
     notices = (folder / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8")
     assert "react 19" in notices and "OpenSSL 3" in notices and "Mozilla Public License" in notices
 print("every bill of materials is valid and closed")
