@@ -359,6 +359,21 @@ fn rows(own: Uuid, member: Uuid) -> Vec<Row> {
             Some(json!({"code": "000 000 000"})),
         )
         .absent(),
+        row("GET", t!("/recordings"), All(&[RecordingRead]), None),
+        row(
+            "POST",
+            t!("/recordings/{recording}/parts/{part}"),
+            All(&[RecordingRead]),
+            None,
+        )
+        .absent(),
+        row(
+            "DELETE",
+            t!("/recordings/{recording}"),
+            All(&[RecordingManage]),
+            None,
+        )
+        .absent(),
         row(
             "POST",
             t!("/enrollment-tokens"),
@@ -885,6 +900,9 @@ pub async fn verify(database: &Database, admin: &mut PgConnection) {
     }
     enrollment.set_packages(Store::open(folder.clone(), 1 << 20, 1 << 20).unwrap());
     enrollment.set_releases(Vec::new(), &folder).unwrap();
+    enrollment.set_recordings(
+        midas_server::recordings::Store::open(folder.clone(), &[4; 32], 1 << 20).unwrap(),
+    );
     // Nothing here leaves this machine.
     let webhooks = Webhooks::for_tests(&[3; 32], roots(&ca), "localhost");
     enrollment.set_webhooks(Arc::new(webhooks));

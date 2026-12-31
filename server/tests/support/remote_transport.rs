@@ -68,8 +68,17 @@ impl Broker {
             said: Mutex::new(Vec::new()),
         }
     }
+    /// Somebody is signed in and allows what they are asked, or nobody is there.
+    pub fn occupied(&self, somebody: bool) {
+        self.presence.store(u8::from(somebody), Ordering::SeqCst);
+        *self.answer.lock().unwrap() = Some(Consent::Allowed);
+    }
+    /// What the user was asked to allow last.
+    pub fn last_rights(&self) -> midas_remote_auth::Rights {
+        self.asked.lock().unwrap().last().unwrap().rights
+    }
     /// The local user's End on the agent side.
-    fn end_locally(&self) {
+    pub fn end_locally(&self) {
         if let Some((_, lease)) = self.lease.lock().unwrap().as_ref() {
             lease.cancellation().end_locally();
         }
@@ -187,6 +196,9 @@ impl Native for Broker {
             return Err(Error::Revoked);
         }
         Ok(format!("answer to {} bytes", offer.len()))
+    }
+    fn recording(&self) -> bool {
+        true
     }
     fn transfers(&self) -> Vec<midas_agent_core::media::transfer::Report> {
         std::mem::take(&mut *self.transfers.lock().unwrap())
@@ -610,7 +622,7 @@ pub async fn verify_attended(
     assert_eq!(active["state"], "active", "{active}");
     assert_eq!(
         active["transfer"],
-        serde_json::json!({ "clipboard": true, "upload": false, "download": true, "audio": true })
+        serde_json::json!({ "clipboard": true, "upload": false, "download": true, "audio": true, "recording": false })
     );
     assert_eq!(
         broker.asked.lock().unwrap().last().unwrap().rights.transfer,
@@ -619,6 +631,7 @@ pub async fn verify_attended(
             upload: false,
             download: true,
             audio: true,
+            recording: false,
         }
     );
     // The agent's transfer reports reach the audit with what they are about, never content.

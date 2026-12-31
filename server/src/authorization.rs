@@ -44,6 +44,9 @@ permissions! {
     RemoteFilesUpload => ("remote.files.upload", true),
     RemoteFilesDownload => ("remote.files.download", true),
     RemoteAudio => ("remote.audio", false),
+    RemoteRecord => ("remote.record", false),
+    RecordingRead => ("recording.read", true),
+    RecordingManage => ("recording.manage", true),
     TerminalExecute => ("terminal.execute", true),
     FilesRead => ("files.read", false),
     FilesWrite => ("files.write", true),
@@ -74,6 +77,7 @@ impl Permission {
                 | Self::RemoteFilesUpload
                 | Self::RemoteFilesDownload
                 | Self::RemoteAudio
+                | Self::RemoteRecord
         )
     }
 }
@@ -172,6 +176,8 @@ pub struct Transfer {
     pub download: bool,
     /// What the device plays; only agents that can send it understand such a grant.
     pub audio: bool,
+    /// Only with the customer's rule for recordings and with local consent.
+    pub recording: bool,
 }
 
 impl Transfer {
@@ -181,6 +187,7 @@ impl Transfer {
             (self.upload, Permission::RemoteFilesUpload),
             (self.download, Permission::RemoteFilesDownload),
             (self.audio, Permission::RemoteAudio),
+            (self.recording, Permission::RemoteRecord),
         ]
         .into_iter()
         .filter_map(|(on, permission)| on.then_some(permission))
@@ -192,6 +199,7 @@ impl Transfer {
             upload: self.upload,
             download: self.download,
             audio: self.audio,
+            recording: self.recording,
         }
     }
 }

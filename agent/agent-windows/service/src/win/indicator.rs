@@ -40,7 +40,7 @@ use windows_sys::Win32::{
 };
 
 use super::{consent::Controls, wide};
-use crate::consent::{Question, indicator};
+use crate::consent::{Question, indicator, record_title};
 
 const LANG_HUNGARIAN: u16 = 0x0e;
 const END: usize = 200;
@@ -53,6 +53,8 @@ const LABEL: usize = 205;
 const DISMISS: u32 = WM_APP + 1;
 /// A technician's message waits in `INCOMING`.
 const RECEIVED: u32 = WM_APP + 2;
+/// Whether the session is being recorded, in `wparam`.
+const RECORD: u32 = WM_APP + 3;
 /// Asked to close before the window existed.
 const CLOSED: isize = -1;
 /// `SS_NOPREFIX`: an ampersand in a name stays visible.
@@ -71,6 +73,8 @@ static CONVERSATION: Mutex<Option<Conversation>> = Mutex::new(None);
 struct Conversation {
     technician: String,
     you: String,
+    title: String,
+    hungarian: bool,
     open: bool,
     /// Window heights with the chat closed and open.
     heights: (i32, i32),
@@ -94,6 +98,15 @@ pub fn deliver(handle: &AtomicIsize, text: String) {
     drop(incoming);
     // SAFETY: posting to a window that may already be gone is harmless.
     unsafe { PostMessageW(window as HWND, RECEIVED, 0, 0) };
+}
+
+/// Says in the title whether the session is being recorded now.
+pub fn recording(handle: &AtomicIsize, on: bool) {
+    let window = handle.load(Ordering::Acquire);
+    if window != 0 && window != CLOSED {
+        // SAFETY: posting to a window that may already be gone is harmless.
+        unsafe { PostMessageW(window as HWND, RECORD, usize::from(on), 0) };
+    }
 }
 
 /// The user's messages since the last call.
@@ -221,6 +234,17 @@ unsafe extern "system" fn procedure(
             received(window);
             0
         }
+        RECORD => {
+            if let Some((title, hungarian)) = lock(&CONVERSATION)
+                .as_ref()
+                .map(|c| (c.title.clone(), c.hungarian))
+            {
+                let title = wide(&record_title(&title, wparam != 0, hungarian));
+                // SAFETY: the title of this thread's window; the text outlives the call.
+                unsafe { SetWindowTextW(window, title.as_ptr()) };
+            }
+            0
+        }
         DISMISS => {
             // SAFETY: as above; the controller asked the window to go away.
             unsafe { DestroyWindow(window) };
@@ -284,11 +308,16 @@ pub fn indicate(question: &Question, handle: &AtomicIsize) -> io::Result<bool> {
     *lock(&CONVERSATION) = Some(Conversation {
         technician: question.operator.clone(),
         you: text.you.clone(),
+        title: text.title.clone(),
+        hungarian,
         open: false,
         heights: (height + caption, height + panel + caption),
         width,
     });
-    let title = wide(&text.title);
+    let title = wide(&match question.transfer.recording {
+        true => record_title(&text.title, false, hungarian),
+        false => text.title.clone(),
+    });
     // SAFETY: every string outlives the call; the window belongs to this thread.
     let window = unsafe {
         CreateWindowExW(

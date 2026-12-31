@@ -28,6 +28,7 @@ A nap az esemény **befejezésétől** számít. A nyitott riasztás, a futó fe
 | --- | --- | --- | --- |
 | Szkriptek kimenete | bármi, amit a szkript kiír | 30 nap (1–3650 között állítható) | `script.execute` |
 | Lezárt futások, terminálok és háttéreszköz-munkamenetek, újraindítások, frissítések, tartományba léptetések, riasztások és értesítéseik, kapcsolatok | ki, mikor, melyik gépen; a használt fiók neve | 365 nap (30–3650 között állítható) | futás `script.execute`, terminál `terminal.execute`, újraindítás és frissítés `updates.manage`, tartomány `domain.join`, riasztás `monitor.read`, kapcsolat `device.read` |
+| [Felvétel a távsegítésről](felvetel.md) | bármi, ami a képernyőn látszott; ki segített, mikor, melyik gépen | alapból nem készül; 1–365 nap, amit az ügyfél megad | `recording.read`, minden megtekintés auditálva |
 | Leltár, állapot, hiányzó frissítések | gépnév, helyi rendszergazdák neve | a gép kezelésének végéig, majd a lezárt előzmények ideje szerint | `device.read`, a frissítéseké `updates.manage` |
 | Címtárból felderített gépek | gépnév, a legutóbbi belépés ideje | a címtárból való eltűnés után a lezárt előzmények ideje szerint | `directory.discover` |
 | Terhelési adatok | nincs | percenként 30 nap, óránként 13 hónap | `monitor.read` |
@@ -41,11 +42,11 @@ A nap az esemény **befejezésétől** számít. A nyitott riasztás, a futó fe
 
 Az adminisztrátor szerep minden jogot tartalmaz. A technikus az eszközadatokat látja, és távsegítést ad. A megfigyelő csak olvas. A naplót egyikük sem látja: [jogosultságok](jogosultsagok.md).
 
-**Nem kerül tárolásra:** a távsegítés képe és hangja, a billentyűleütés, a vágólap, a terminálba írt és ott megjelent szöveg, az átvitt fájlok tartalma és a megadott jelszavak. Felvételi funkció nincs; ha később lesz ([MIDAS-092](feladatlista.md)), külön jogalapot és megőrzési időt kap.
+**Nem kerül tárolásra:** a távsegítés hangja és – külön szabály és kérés nélkül – a képe, a billentyűleütés, a vágólap, a terminálba írt és ott megjelent szöveg, az átvitt fájlok tartalma és a megadott jelszavak. A [felvétel](felvetel.md) alapból ki van kapcsolva; bekapcsolása előtt az ügyféllel rögzíteni kell a célját, a jogalapját és a megőrzését.
 
 ### A megőrzés beállítása
 
-A két időt az ügyfél minden gépére egyszerre a panel **Adatmegőrzés** kártyáján lehet megadni, `policy.manage` joggal és friss passkey-jel. A módosítás auditbejegyzést kap. A szerver óránként töröl, ügyfelenként és fajtánként legfeljebb 5000 sort, így egy nagy lerövidítés több órára oszlik el. A törlés végleges. Amíg egy riasztás nyitott, az általa indított javítófuttatások megmaradnak, mert a szabály ezekből tudja, hányszor próbálkozott már.
+Az időket az ügyfél minden gépére egyszerre a panel **Adatmegőrzés** kártyáján lehet megadni, `policy.manage` joggal és friss passkey-jel. A módosítás auditbejegyzést kap. A szerver óránként töröl, ügyfelenként és fajtánként legfeljebb 5000 sort, így egy nagy lerövidítés több órára oszlik el. A törlés végleges. Amíg egy riasztás nyitott, az általa indított javítófuttatások megmaradnak, mert a szabály ezekből tudja, hányszor próbálkozott már.
 
 A lejárt kimenetű futás megmarad: látszik, ki és mikor futtatta és mi lett az eredménye, a kimenet helyén pedig az, hogy a szerver törölte.
 
@@ -165,6 +166,7 @@ Days count from the **end** of an event. An open alert, a running task and the p
 | --- | --- | --- | --- |
 | Output of scripts | anything the script prints | 30 days (1 to 3650 can be set) | `script.execute` |
 | Finished runs, terminals and background tool sessions, restarts, updates, domain joins, alerts and their notifications, connections | who, when, on which device; the name of the account used | 365 days (30 to 3650 can be set) | runs `script.execute`, terminals `terminal.execute`, restarts and updates `updates.manage`, domain joins `domain.join`, alerts `monitor.read`, connections `device.read` |
+| [Recording of remote support](felvetel.md#english) | anything shown on the screen; who helped, when, on which device | none are made by default; 1 to 365 days, as the customer sets | `recording.read`, every viewing is audited |
 | Inventory, health, missing updates | device name, names of local administrators | until the device is no longer managed, then as long as finished history | `device.read`, updates `updates.manage` |
 | Computers found in the directory | computer name, time of the last sign-in | after they disappear from the directory, as long as finished history | `directory.discover` |
 | Load figures | nothing | 30 days by the minute, 13 months by the hour | `monitor.read` |
@@ -178,11 +180,11 @@ Days count from the **end** of an event. An open alert, a running task and the p
 
 The administrator role has every permission. Technicians see device data and give remote support. Observers only read. Neither of the two sees the log: [permissions](jogosultsagok.md#english).
 
-**Never stored:** picture and sound of remote support, keystrokes, the clipboard, text typed or shown in a terminal, the contents of transferred files, and passwords that were entered. There is no recording; if it comes later ([MIDAS-092](feladatlista.md)), it gets a legal basis and a retention time of its own.
+**Never stored:** the sound of remote support and, without a separate rule and request, its picture, keystrokes, the clipboard, text typed or shown in a terminal, the contents of transferred files, and passwords that were entered. [Recording](felvetel.md#english) is off by default; before turning it on, agree with the customer on its purpose, legal basis and retention.
 
 ### Setting the retention
 
-Both times apply to all devices of a customer and are set on the panel's **Data retention** card, with the `policy.manage` permission and a fresh passkey. The change is audited. The server deletes every hour, at most 5000 rows of each kind for each customer, so a large cut is spread over several hours. Deletion is final. While an alert is open, the remediation runs it started stay, because the rule counts its attempts from them.
+The times apply to all devices of a customer and are set on the panel's **Data retention** card, with the `policy.manage` permission and a fresh passkey. The change is audited. The server deletes every hour, at most 5000 rows of each kind for each customer, so a large cut is spread over several hours. Deletion is final. While an alert is open, the remediation runs it started stay, because the rule counts its attempts from them.
 
 A run whose output has expired stays: it shows who ran it, when and how it ended, and in place of the output that the server deleted it.
 

@@ -32,8 +32,8 @@ impl Quiet {
         Busy(self.clone())
     }
 
-    #[cfg(test)]
-    pub(crate) fn kept(&self) -> bool {
+    /// Whether somebody is being helped now.
+    pub fn busy(&self) -> bool {
         *self.0.borrow() > 0
     }
 

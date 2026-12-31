@@ -126,6 +126,8 @@ impl UnattendedRequest {
             || self.reason.trim().is_empty()
             || self.reason.len() > 512
             || self.reason.chars().any(char::is_control)
+            // Nobody is there to agree, and the sign-in screen must stay out.
+            || self.transfer.recording
         {
             return Err(AccessError::InvalidInput);
         }
@@ -710,5 +712,23 @@ mod tests {
         assert!(observation_fresh(now, now + Duration::from_secs(29)));
         assert!(!observation_fresh(now, now + Duration::from_secs(30)));
         assert!(!observation_fresh(now + Duration::from_secs(1), now));
+    }
+
+    #[test]
+    fn nobody_can_agree_to_a_recording_in_an_unattended_session() {
+        let mut request = UnattendedRequest {
+            mode: RemoteMode::Administrative,
+            uac: false,
+            reason: "Trial".into(),
+            session: SessionSelection {
+                connection_id: Uuid::new_v4(),
+                os_session_id: "2".into(),
+                generation: Uuid::new_v4(),
+            },
+            transfer: Transfer::default(),
+        };
+        assert!(request.validate().is_ok());
+        request.transfer.recording = true;
+        assert!(matches!(request.validate(), Err(AccessError::InvalidInput)));
     }
 }

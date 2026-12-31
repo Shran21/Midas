@@ -60,6 +60,8 @@ pub struct Settings {
     pub inventory: Option<crate::inventory::Shared>,
     /// Latest health result; every session sends it once and then each newer one.
     pub health: Option<crate::health::Shared>,
+    /// Recordings of sessions that wait for the server.
+    pub recordings: Option<crate::recordings::Waiting>,
     /// Announced in the handshake so the server knows what this agent can do.
     pub capabilities: Vec<String>,
 }
@@ -91,6 +93,7 @@ impl Settings {
             metrics: None,
             inventory: None,
             health: None,
+            recordings: None,
             capabilities: Vec::new(),
         }
     }
@@ -179,6 +182,7 @@ async fn session(
             ![
                 midas_protocol::remote::CAPABILITY,
                 midas_protocol::remote::AUDIO_CAPABILITY,
+                midas_protocol::remote::RECORDING_CAPABILITY,
                 midas_protocol::script::CAPABILITY,
                 midas_protocol::restart::CAPABILITY,
                 midas_protocol::patches::CAPABILITY,
@@ -197,6 +201,9 @@ async fn session(
         capabilities.push(midas_protocol::remote::CAPABILITY.into());
         if backend.audio() {
             capabilities.push(midas_protocol::remote::AUDIO_CAPABILITY.into());
+        }
+        if backend.recording() {
+            capabilities.push(midas_protocol::remote::RECORDING_CAPABILITY.into());
         }
     }
     if settings.scripts.is_some() {
@@ -326,6 +333,11 @@ async fn session(
         return Outcome::Failed(Reason::Handshake);
     };
     let mut update = settings.update.clone().map(crate::update::Engine::new);
+    let (films, mut film) = tokio::sync::mpsc::channel(1);
+    let mut recordings = settings
+        .recordings
+        .clone()
+        .map(|waiting| crate::recordings::Upload::new(waiting, films));
     let proof = tokio::time::sleep(crate::update::PROOF);
     tokio::pin!(proof);
     let mut proven = update.is_none();
@@ -452,6 +464,9 @@ async fn session(
                     return Outcome::Ended { connected };
                 }
                 pending = Some(nonce);
+                if let Some(recordings) = &mut recordings {
+                    recordings.tick();
+                }
                 if upload.offer(&mut socket, settings, keepalive).await.is_err()
                     || inventory.offer(&mut socket, settings, keepalive).await.is_err()
                     || health.offer(&mut socket, settings, keepalive).await.is_err()
@@ -459,7 +474,22 @@ async fn session(
                     return Outcome::Ended { connected };
                 }
             }
+            Some(message) = film.recv() => {
+                if send(&mut socket, message, keepalive).await.is_err() {
+                    return Outcome::Ended { connected };
+                }
+            }
             frame = receive(&mut socket) => match frame {
+                Ok(Body::RecordingWant(want)) => {
+                    if let Some(recordings) = &mut recordings {
+                        recordings.wanted(want);
+                    }
+                }
+                Ok(Body::RecordingSettled(settled)) => {
+                    if let Some(recordings) = &mut recordings {
+                        recordings.settled(&settled);
+                    }
+                }
                 Ok(Body::RemotePrepare(request)) => {
                     if remote.as_mut().is_none_or(|remote| remote.prepare(request).is_err()) {
                         return Outcome::Ended { connected };

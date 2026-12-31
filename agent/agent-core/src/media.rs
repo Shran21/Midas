@@ -8,8 +8,10 @@ pub mod files;
 pub mod frame;
 pub mod input;
 pub mod link;
+pub mod mp4;
 #[cfg(feature = "webrtc")]
 pub mod peer;
+pub mod recording;
 #[cfg(feature = "webrtc")]
 pub mod run;
 #[cfg(feature = "webrtc")]

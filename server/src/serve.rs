@@ -163,6 +163,13 @@ pub async fn run(
                     origin: origin.clone(),
                 });
             }
+            if let Some(directory) = &args.recording_dir {
+                enrollment.set_recordings(crate::recordings::Store::open(
+                    directory.clone(),
+                    &key,
+                    args.recording_total_mib << 20,
+                )?);
+            }
             if let Some(directory) = &args.package_dir {
                 enrollment.set_packages(crate::packages::Store::open(
                     directory.clone(),

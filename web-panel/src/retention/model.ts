@@ -3,6 +3,7 @@ import type { PolicyValue } from "../releases/model";
 export const KEYS = [
   "retention.output_days",
   "retention.history_days",
+  "recording.days",
 ] as const;
 export type Key = (typeof KEYS)[number];
 

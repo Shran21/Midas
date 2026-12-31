@@ -130,6 +130,7 @@ impl Layout {
             ("MIDAS_DATABASE_URL", database.to_owned()),
             ("MIDAS_DATABASE_LOCAL_PLAINTEXT", "1".into()),
             ("MIDAS_PACKAGE_DIR", path(self.state.join("packages"))),
+            ("MIDAS_RECORDING_DIR", path(self.state.join("recordings"))),
             ("MIDAS_WEB_DIR", path(self.web.clone())),
         ];
         // Whoever has no agent does not know a private root either.
@@ -268,6 +269,7 @@ impl Layout {
             (self.config.join("secrets"), Access::Shared),
             (self.state.clone(), Access::Service),
             (self.state.join("packages"), Access::Service),
+            (self.state.join("recordings"), Access::Service),
             (self.state.join("quick"), Access::Service),
             (self.state.join("acme"), Access::Service),
             (self.state.join("logs"), Access::Service),

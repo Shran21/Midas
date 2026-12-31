@@ -337,3 +337,116 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod recorded {
+    use std::time::{Duration, Instant};
+
+    use midas_agent_core::media::{
+        adapt::Settings,
+        capture::Frame,
+        encoding::Encoding,
+        link::Assembler,
+        recording::{Out, Recorder},
+    };
+    use windows::{
+        Win32::Media::MediaFoundation::{
+            MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_ENDOFSTREAM, MF_VERSION,
+            MFCreateSourceReaderFromURL, MFSTARTUP_LITE, MFStartup,
+        },
+        core::HSTRING,
+    };
+
+    use super::Backend;
+
+    /// Windows' own reader opens the file and finds every picture at its time.
+    #[test]
+    fn a_recording_is_a_film_windows_can_read() {
+        let mut encoding = Encoding::<Backend>::software_only(Settings {
+            bitrate: 1_000_000,
+            scale: 0.5,
+            fps: 10,
+        });
+        let start = Instant::now();
+        let step = Duration::from_millis(100);
+        let mut recorder = Recorder::new(start);
+        recorder.guard(true, start);
+        let mut assembler = Assembler::default();
+        for round in 0..80u32 {
+            let at = start + step * round;
+            recorder.guard(true, at);
+            if round >= 50 {
+                continue;
+            }
+            let mut frame = Frame {
+                width: 1280,
+                height: 720,
+                bgra: vec![40; 1280 * 720 * 4],
+            };
+            let from = (round as usize * 20 % 700) * 1280 * 4;
+            frame.bgra[from..from + 10 * 1280 * 4].fill(220);
+            let messages = match encoding.encode(&frame, at) {
+                Ok(messages) => messages.unwrap_or_default(),
+                Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
+                    println!("skipped: {error}");
+                    return;
+                }
+                Err(error) => panic!("encoding: {error}"),
+            };
+            for message in messages {
+                if midas_agent_core::media::link::is_frame(&message)
+                    && let Some(picture) = assembler.push(&message).unwrap()
+                {
+                    recorder.frame(picture, at);
+                }
+            }
+        }
+        recorder.finish(start + step * 80);
+        let mut bytes = Vec::new();
+        for out in recorder.take() {
+            if let Out::Data(data) = out {
+                bytes.extend(data);
+            }
+        }
+        let folder = std::env::temp_dir().join(format!("midas-film-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("part.mp4");
+        std::fs::write(&file, &bytes).unwrap();
+        let mut times = Vec::new();
+        // SAFETY: documented calls with valid outputs; the reader is released before the file.
+        unsafe {
+            MFStartup(MF_VERSION, MFSTARTUP_LITE).unwrap();
+            let reader =
+                MFCreateSourceReaderFromURL(&HSTRING::from(file.as_os_str()), None).unwrap();
+            loop {
+                let (mut flags, mut time, mut sample) = (0, 0, None);
+                reader
+                    .ReadSample(
+                        MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32,
+                        0,
+                        None,
+                        Some(&mut flags),
+                        Some(&mut time),
+                        Some(&mut sample),
+                    )
+                    .unwrap();
+                if sample.is_some() {
+                    times.push(time);
+                }
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    break;
+                }
+            }
+        }
+        if let Some(keep) = std::env::var_os("MIDAS_TEST_KEEP_FILM") {
+            std::fs::copy(&file, keep).unwrap();
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(times.len(), 50);
+        let second = times[10] - times[0];
+        assert!(
+            (9_900_000..=10_100_000).contains(&second),
+            "{second} for a second"
+        );
+    }
+}

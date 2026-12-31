@@ -13,6 +13,7 @@ import type { Channel, NewChannel } from "./notifications/model";
 import type { Account, RecoveryCodes } from "./operators/model";
 import type { NewPackage, PackageView } from "./packages/model";
 import type { Approval, DevicePatches, Overview } from "./patches/model";
+import type { Recording } from "./recordings/model";
 import type {
   Overview as AgentReleases,
   PolicyValue,
@@ -105,6 +106,8 @@ export type DeviceSummary = {
   enrollment: "active" | "revoked";
   /** Only there while its user runs the program for support without installation. */
   quick: boolean;
+  /** Whether the customer allows recordings. */
+  recording: boolean;
   site: Named | null;
   groups: Named[];
   online: boolean;
@@ -343,6 +346,10 @@ async function request<T>(
     throw new ApiError(0, "network");
   }
   if (response.status === 204) return undefined as T;
+  if (response.ok && response.headers.get("content-type") === "video/mp4")
+    return (await response.blob().catch(() => {
+      throw new ApiError(0, "network");
+    })) as T;
   const body: unknown = await response.json().catch(() => null);
   if (response.ok && (typeof body !== "object" || body === null))
     throw new ApiError(502, "unexpected");
@@ -1014,6 +1021,23 @@ export const api = {
       method: "POST",
       csrf,
     }),
+  recordings: (tenant: string) =>
+    request<Recording[]>(`${tenantPath(tenant)}/recordings`),
+  recordingPart: (
+    tenant: string,
+    recording: string,
+    part: number,
+    csrf: string,
+  ) =>
+    request<Blob>(
+      `${tenantPath(tenant)}/recordings/${encodeURIComponent(recording)}/parts/${part}`,
+      { method: "POST", csrf },
+    ),
+  deleteRecording: (tenant: string, recording: string, csrf: string) =>
+    request<void>(
+      `${tenantPath(tenant)}/recordings/${encodeURIComponent(recording)}`,
+      { method: "DELETE", csrf },
+    ),
   claimQuick: (tenant: string, code: string, csrf: string) =>
     request<{ device: string; name: string }>(`${tenantPath(tenant)}/quick`, {
       method: "POST",

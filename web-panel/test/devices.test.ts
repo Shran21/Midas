@@ -20,6 +20,7 @@ const device = (changes: Partial<DeviceSummary> = {}): DeviceSummary => ({
   platform: "windows",
   enrollment: "active",
   quick: false,
+  recording: false,
   site: { id: "s1", name: "Budapest" },
   groups: [{ id: "g1", name: "Pénzügy" }],
   online: true,

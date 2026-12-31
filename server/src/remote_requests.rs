@@ -294,6 +294,9 @@ impl Enrollment {
         if self.remote_requests.unfinished(operator) >= OPERATOR_LIMIT {
             return refuse(AccessError::Conflict).await;
         }
+        if request.transfer.recording && !self.may_record(tenant, device).await? {
+            return refuse(AccessError::InvalidInput).await;
+        }
         let reserved = match self.reserve(target, &request.session) {
             Ok(reserved) => reserved,
             Err(error) => return refuse(error).await,
@@ -502,6 +505,14 @@ impl Enrollment {
             entry.session = Some(Arc::downgrade(&session));
             // Without a signed-in user there is nobody to chat with.
             entry.chat.open = matches!(start, Start::Attended(_));
+        }
+        if let (Start::Attended(asked), Some(device)) = (start, target.device)
+            && asked.request.transfer.recording
+            && let Err(error) = self
+                .expect_recording((target.tenant, device, identity.operator_id), id)
+                .await
+        {
+            tracing::error!(?error, "the recording of a session cannot be kept");
         }
         status.send_replace(Status::Active {
             until: unix_now() + session.remaining().as_secs() as i64,

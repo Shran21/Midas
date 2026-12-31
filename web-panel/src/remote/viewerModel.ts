@@ -59,6 +59,8 @@ export type Stats = {
     /** From a frame's input to its output; `null` while not measured. */
     latencyMs: number | null;
   } | null;
+  /** Whether the picture is being kept now; null when it is not recorded at all. */
+  recording: boolean | null;
 };
 
 const VENDORS = ["intel", "nvidia", "amd", "other"] as const;
@@ -214,6 +216,8 @@ export function readStats(text: string): Stats | null {
   if (network !== "good" && network !== "degraded") return null;
   const path = record.path ?? null;
   if (path !== null && path !== "direct" && path !== "relay") return null;
+  const recording = record.recording ?? null;
+  if (recording !== null && typeof recording !== "boolean") return null;
   const encoder = readEncoder(record.encoder);
   if (encoder === undefined) return null;
   if (
@@ -241,6 +245,7 @@ export function readStats(text: string): Stats | null {
     loss,
     degraded: network === "degraded",
     path,
+    recording,
     encoder,
   };
 }

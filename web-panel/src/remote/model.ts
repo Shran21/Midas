@@ -100,6 +100,8 @@ export type Transfer = {
   download: boolean;
   /** What the device plays. */
   audio: boolean;
+  /** The picture is kept for the customer. */
+  recording: boolean;
 };
 
 export const NO_TRANSFER: Transfer = {
@@ -107,6 +109,7 @@ export const NO_TRANSFER: Transfer = {
   upload: false,
   download: false,
   audio: false,
+  recording: false,
 };
 
 function readTransfer(value: unknown): Transfer | null {
@@ -115,7 +118,8 @@ function readTransfer(value: unknown): Transfer | null {
     typeof value.clipboard !== "boolean" ||
     typeof value.upload !== "boolean" ||
     typeof value.download !== "boolean" ||
-    typeof value.audio !== "boolean"
+    typeof value.audio !== "boolean" ||
+    typeof value.recording !== "boolean"
   )
     return null;
   return {
@@ -123,6 +127,7 @@ function readTransfer(value: unknown): Transfer | null {
     upload: value.upload,
     download: value.download,
     audio: value.audio,
+    recording: value.recording,
   };
 }
 
@@ -131,7 +136,8 @@ export function sameTransfer(a: Transfer, b: Transfer) {
     a.clipboard === b.clipboard &&
     a.upload === b.upload &&
     a.download === b.download &&
-    a.audio === b.audio
+    a.audio === b.audio &&
+    a.recording === b.recording
   );
 }
 

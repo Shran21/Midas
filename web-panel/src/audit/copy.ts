@@ -190,6 +190,11 @@ export const auditCopy: Record<Language, AuditText> = {
       "agent.release_stage": "Agentkiadás továbbléptetése vagy leállítása",
       "agent.update_offer": "Agentfrissítés felajánlása",
       "agent.update_end": "Agentfrissítés vége",
+      "recording.start": "Felvétel indul",
+      "recording.kept": "Felvétel megérkezett",
+      "recording.view": "Felvétel megtekintése",
+      "recording.delete": "Felvétel törlése",
+      "recording.expire": "Lejárt felvétel törölve",
     },
   },
   en: {
@@ -339,6 +344,11 @@ export const auditCopy: Record<Language, AuditText> = {
       "agent.release_stage": "Agent release moved on or stopped",
       "agent.update_offer": "Agent update offered",
       "agent.update_end": "Agent update ended",
+      "recording.start": "Recording started",
+      "recording.kept": "Recording arrived",
+      "recording.view": "Recording watched",
+      "recording.delete": "Recording deleted",
+      "recording.expire": "Expired recording deleted",
     },
   },
 };

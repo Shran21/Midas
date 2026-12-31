@@ -31,6 +31,7 @@ A csoportszintű felülírás csak a csoport tagjaira hat. A felülírás törl�
 | `agent.ring` | 0–2 | 2 | Az agentfrissítés gyűrűje: próba, pilot, mindenki ([agentfrissítés](agentfrissites.md)) |
 | `retention.output_days` | 1–3650 | 30 | Ennyi napig marad meg a szkriptek kimenete; csak ügyfélszinten ([adatkezelés](adatkezeles.md)) |
 | `retention.history_days` | 30–3650 | 365 | Ennyi napig maradnak meg a lezárt előzmények; csak ügyfélszinten |
+| `recording.days` | 0–365 | 0 | Ennyi napig marad meg a [távsegítés felvétele](felvetel.md); 0: nem készülhet. Csak ügyfélszinten |
 
 A szerver tartományon kívüli vagy ismeretlen kulcsot nem fogad el. Ha az öröklés ellentmondó párt ad (például a kritikus határ magasabb a figyelmeztetőnél), az agent a kritikus határt a figyelmeztetőhöz igazítja. A katalógus a megosztott protokollcsomagban van, így a szerver pontosan azt ellenőrzi, amit az agent ért.
 
@@ -94,6 +95,7 @@ A group override reaches only the group's members. Removing an override makes th
 | `agent.ring` | 0–2 | 2 | Ring of agent updates: test, pilot, everybody ([agent updates](agentfrissites.md#english)) |
 | `retention.output_days` | 1–3650 | 30 | How many days the output of scripts is kept; for the whole customer only ([data handling](adatkezeles.md#english)) |
 | `retention.history_days` | 30–3650 | 365 | How many days finished history is kept; for the whole customer only |
+| `recording.days` | 0–365 | 0 | How many days [recordings of remote support](felvetel.md#english) are kept; 0: none can be made. For the whole customer only |
 
 The server refuses out-of-range values and unknown keys. If inheritance yields a contradictory pair (for example a critical limit above the warning limit), the agent aligns the critical limit with the warning limit. The catalogue lives in the shared protocol crate, so the server validates exactly what agents understand.
 

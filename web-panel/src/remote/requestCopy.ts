@@ -13,12 +13,14 @@ const hu = {
   upload: "Fájlküldés a gépre",
   download: "Fájlletöltés a gépről",
   audio: "A gép hangjának hallgatása",
+  recording: "Felvétel készítése a képről",
   transfer: (transfer: Transfer) =>
     [
       transfer.clipboard && "vágólap",
       transfer.upload && "fájlküldés",
       transfer.download && "fájlletöltés",
       transfer.audio && "hang",
+      transfer.recording && "felvétel",
     ]
       .filter(Boolean)
       .join(", "),
@@ -95,12 +97,14 @@ const en: {
   upload: "Send files to the device",
   download: "Download files from the device",
   audio: "Listen to the sound of the device",
+  recording: "Record the picture",
   transfer: (transfer) =>
     [
       transfer.clipboard && "clipboard",
       transfer.upload && "sending files",
       transfer.download && "downloading files",
       transfer.audio && "sound",
+      transfer.recording && "recording",
     ]
       .filter(Boolean)
       .join(", "),

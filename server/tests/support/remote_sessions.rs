@@ -272,6 +272,11 @@ pub async fn verify(ctx: Context<'_>, admin: &mut PgConnection) {
         midas_agent_core::remote::transport::Backend::new(ctx.tenant, ctx.device, broker.clone())
             .unwrap(),
     );
+    let films = std::env::temp_dir().join(format!("midas-spool-{}", Uuid::new_v4()));
+    settings.recordings = Some(midas_agent_core::recordings::Waiting {
+        root: films.clone(),
+        quiet: Default::default(),
+    });
     let echo = Arc::new(super::script_runs::Echo::default());
     settings.scripts = Some(echo.host(&ctx));
     settings.sessions = Some(midas_agent_core::sessions::Probe::new(Arc::new(
@@ -307,6 +312,7 @@ pub async fn verify(ctx: Context<'_>, admin: &mut PgConnection) {
     assert_eq!(view["sessions"][0]["presence"], "vacant");
     super::script_runs::verify(&ctx, admin, &echo).await;
     super::remote_transport::verify_attended(&ctx, admin, &view, &broker).await;
+    super::recordings::verify(&ctx, admin, &view, &broker, &films).await;
     let active_grant = super::remote_transport::verify(&ctx, admin, &view, &broker).await;
     let endless = super::script_runs::start_endless(&ctx).await;
     tokio::time::sleep(Duration::from_millis(300)).await;

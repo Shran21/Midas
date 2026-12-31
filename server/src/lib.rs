@@ -33,6 +33,7 @@ pub mod panel;
 pub mod patches;
 pub mod policy;
 pub mod quick;
+pub mod recordings;
 pub mod remediation;
 pub mod remote_grants;
 pub mod remote_requests;

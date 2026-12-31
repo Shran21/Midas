@@ -16,8 +16,8 @@ use super::{
     adapt::{Controller, Limits, Profile, Settings, frame_size},
     link::{
         Assembler, Command, Desktop, Encoded, EncoderReport, LinkError, Monitors, is_monitors,
-        is_sound, monitor_name_valid, read_desktop, read_encoder, read_monitors, read_sas_result,
-        read_sound, read_transfer_reply,
+        is_sound, monitor_name_valid, read_desktop, read_encoder, read_monitors, read_recording,
+        read_sas_result, read_sound, read_transfer_reply,
     },
     peer::{Peer, PeerError, PeerEvent},
 };
@@ -88,6 +88,8 @@ pub struct Transport {
     ledger: Ledger,
     /// The technician listens; without that no sound leaves, whatever the worker sends.
     listening: bool,
+    /// Whether the session is being recorded now, once anything is known about it.
+    recording: Option<bool>,
     /// The encoder the current source reports, which also sets the limits.
     encoder: Option<EncoderReport>,
     /// The last reported monitors, until the browser has them.
@@ -120,6 +122,7 @@ impl Transport {
             transfer: Rights::NONE,
             ledger: Ledger::default(),
             listening: false,
+            recording: None,
             encoder: None,
             monitors: None,
             last_probe: now,
@@ -213,6 +216,10 @@ impl Transport {
                 "result": if sent { "sent" } else { "unavailable" },
             });
             let _ = self.peer.send_data(answer.to_string().as_bytes());
+            return Ok(());
+        }
+        if let Some(on) = read_recording(message) {
+            self.recording = Some(on);
             return Ok(());
         }
         if let Some(desktop) = read_desktop(message) {
@@ -411,6 +418,7 @@ impl Transport {
                 Desktop::Elevated => "elevated",
                 Desktop::Secure => "secure",
             },
+            "recording": self.recording,
             "encoder": self.encoder.as_ref().map(|encoder| json!({
                 "name": encoder.name,
                 "hardware": encoder.hardware,

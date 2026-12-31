@@ -34,6 +34,7 @@ import { Patches } from "./patches/Patches";
 import { permissionNames } from "./permissions";
 import { type Preferences, remember, stored } from "./preferences";
 import { QuickSupport } from "./quick/QuickSupport";
+import { Recordings } from "./recordings/Recordings";
 import { AgentReleases } from "./releases/AgentReleases";
 import { UpdateRings } from "./releases/UpdateRings";
 import { Retention } from "./retention/Retention";
@@ -624,14 +625,28 @@ export function Shell({
     );
   } else if (section === "audit" && tenantId && context.state === "ready") {
     content = (
-      <AuditView
-        key={tenantId}
-        tenant={tenantId}
-        t={t}
-        language={language}
-        csrf={signedIn.csrf_token}
-        fail={fail}
-      />
+      <div className="scripts-page">
+        <AuditView
+          key={tenantId}
+          tenant={tenantId}
+          t={t}
+          language={language}
+          csrf={signedIn.csrf_token}
+          fail={fail}
+        />
+        {context.value.tenant_wide.includes("recording.read") && (
+          <Recordings
+            key={`recordings-${tenantId}`}
+            tenant={tenantId}
+            manage={context.value.tenant_wide.includes("recording.manage")}
+            t={t}
+            language={language}
+            changes={changes}
+            fail={fail}
+            confirmIdentity={confirmIdentity}
+          />
+        )}
+      </div>
     );
   } else if (section === "alerts" && tenantId && context.state === "ready") {
     content = (

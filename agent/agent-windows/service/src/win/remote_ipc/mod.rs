@@ -5,6 +5,7 @@ pub mod broker;
 pub mod coordinator;
 mod desktop;
 mod identity;
+pub mod keeper;
 pub mod launch;
 pub mod media;
 pub mod participant;

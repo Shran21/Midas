@@ -66,6 +66,7 @@ test("agent statistics are read strictly", () => {
     loss: null,
     degraded: false,
     path: null,
+    recording: null,
     encoder: null,
   });
   // The encoder in use, as the agent reports it.

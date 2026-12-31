@@ -7,6 +7,7 @@ pub mod capture;
 pub mod consent;
 pub mod domain;
 pub mod encode;
+pub mod guard;
 pub mod health;
 pub mod indicator;
 pub mod inject;

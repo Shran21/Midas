@@ -18,11 +18,14 @@ export const retentionCopy: Record<Language, RetentionCopy> = {
     labels: {
       "retention.output_days": "Szkriptek kimenete (nap)",
       "retention.history_days": "Lezárt előzmények (nap)",
+      "recording.days": "Távsegítés felvételei (nap)",
     },
     hints: {
       "retention.output_days": "A futás ténye és eredménye megmarad.",
       "retention.history_days":
         "Futások, terminálok, újraindítások, frissítések, tartományba léptetések, riasztások, kapcsolatok; a már nem kezelt gépek leltára.",
+      "recording.days":
+        "0: nem készülhet felvétel. Bekapcsolás előtt az ügyféllel rögzítsétek a felvétel célját és jogalapját.",
     },
     range: (least, most) => `${least} és ${most} nap között adható meg.`,
     save: "Mentés",
@@ -34,11 +37,14 @@ export const retentionCopy: Record<Language, RetentionCopy> = {
     labels: {
       "retention.output_days": "Output of scripts (days)",
       "retention.history_days": "Finished history (days)",
+      "recording.days": "Recordings of remote support (days)",
     },
     hints: {
       "retention.output_days": "That a script ran and how it ended stays.",
       "retention.history_days":
         "Runs, terminals, restarts, updates, domain joins, alerts, connections; the inventory of devices no longer managed.",
+      "recording.days":
+        "0: no recordings can be made. Before turning them on, agree with the customer on their purpose and legal basis.",
     },
     range: (least, most) => `Give between ${least} and ${most} days.`,
     save: "Save",

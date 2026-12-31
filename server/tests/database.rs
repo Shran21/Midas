@@ -30,6 +30,8 @@ mod install;
 mod quick;
 #[path = "support/record.rs"]
 mod record;
+#[path = "support/recordings.rs"]
+mod recordings;
 #[path = "support/remote_decisions.rs"]
 mod remote_decisions;
 #[path = "support/remote_grants.rs"]

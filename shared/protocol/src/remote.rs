@@ -3,6 +3,8 @@ use prost::Message;
 pub const CAPABILITY: &str = "remote.grants";
 /// The agent can send the sound of a signed-in user's session.
 pub const AUDIO_CAPABILITY: &str = "remote.audio";
+/// The agent can record a session and leave out what shows while somebody signs in.
+pub const RECORDING_CAPABILITY: &str = "remote.recording";
 
 #[derive(Clone, PartialEq, Message)]
 pub struct Context {
@@ -42,6 +44,9 @@ pub struct Prepare {
     /// The sound of the device, only for agents that name `AUDIO_CAPABILITY`.
     #[prost(bool, tag = "11")]
     pub audio: bool,
+    /// Only for agents that name `RECORDING_CAPABILITY`, and only with local consent.
+    #[prost(bool, tag = "12")]
+    pub recording: bool,
 }
 
 /// What the local consent window names, as verified by the server.
@@ -283,6 +288,7 @@ mod tests {
                 upload: false,
                 download: true,
                 audio: true,
+                recording: true,
             }),
             Body::RemoteChallenge(Challenge {
                 request: vec![1; 16],

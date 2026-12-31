@@ -317,6 +317,7 @@ async fn release_participants(parent: &Peer, token: &OwnedHandle, session: u32, 
                     None,
                     &browser_offer(),
                     midas_remote_auth::Transfer::NONE,
+                    None,
                 ),
                 tokio::time::Instant::now() + Duration::from_secs(5),
             )
@@ -338,6 +339,7 @@ async fn release_participants(parent: &Peer, token: &OwnedHandle, session: u32, 
                     None,
                     &browser_offer(),
                     midas_remote_auth::Transfer::NONE,
+                    None,
                 ),
                 tokio::time::Instant::now() + Duration::from_secs(5),
             )
@@ -503,6 +505,7 @@ async fn vacant_participants(parent: &Peer, session: u32, image: &Path) {
                 None,
                 &browser_offer(),
                 midas_remote_auth::Transfer::NONE,
+                None,
             ),
             soon(),
         )

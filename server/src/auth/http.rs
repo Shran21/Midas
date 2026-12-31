@@ -198,6 +198,15 @@ pub fn router(state: Arc<WebAuth>) -> Router {
         )
         .route("/api/tenants/{id}/sites", get(sites).post(create_site))
         .route("/api/tenants/{id}/quick", post(claim_quick))
+        .route("/api/tenants/{id}/recordings", get(recordings))
+        .route(
+            "/api/tenants/{id}/recordings/{recording}",
+            delete(delete_recording),
+        )
+        .route(
+            "/api/tenants/{id}/recordings/{recording}/parts/{part}",
+            post(watch_recording),
+        )
         .route(
             "/api/tenants/{id}/enrollment-tokens",
             post(create_enrollment_token),
@@ -2003,6 +2012,41 @@ async fn claim_quick(
         .quick_claim(&state.sessions, &context.token, id, &claim)
         .await?;
     Ok((StatusCode::CREATED, Json(claimed)))
+}
+
+async fn recordings(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<crate::recordings::RecordingView>>> {
+    Ok(Json(
+        enrollment(&state)?
+            .recordings(&state.sessions, &context.token, id)
+            .await?,
+    ))
+}
+
+async fn delete_recording(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, recording)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .delete_recording(&state.sessions, &context.token, id, recording)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A film is asked for with a `POST`, because watching it leaves a trace.
+async fn watch_recording(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(place): Path<(Uuid, Uuid, u32)>,
+) -> Result<Response> {
+    let film = enrollment(&state)?
+        .watch_recording(&state.sessions, &context.token, place)
+        .await?;
+    Ok(([(header::CONTENT_TYPE, "video/mp4")], film).into_response())
 }
 
 async fn alert_channels(

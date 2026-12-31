@@ -55,6 +55,8 @@ A `…` az `/api/tenants/{id}` rövidítése. A táblázat minden bejelentkezés
 | `script.manage` vagy `script.execute` | `…/script-jobs`, `…/scripts`, `…/scripts/{script}`, `…/scripts/{script}/versions/{version}` | – | – |
 | `directory.discover` | `…/directory-connector`, `…/directory/computers` | `PUT …/directory-connector` | – |
 | `audit.read` | – | – | `POST …/audit/search`, `POST …/audit/verify` |
+| `recording.read` | `…/recordings` | `POST …/recordings/{recording}/parts/{part}` | – |
+| `recording.manage` | – | `DELETE …/recordings/{recording}` | – |
 | `device.read` | `…/devices/{device}`, `…/devices/{device}/inventory`, `…/devices/{device}/health`, `…/devices/{device}/policy`, `…/devices/{device}/maintenance`, `…/devices/{device}/unattended-policy` | – | – |
 | `terminal.execute` | `…/devices/{device}/terminals` | – | `DELETE …/devices/{device}/terminals/{terminal}` |
 | `domain.join` | `…/devices/{device}/domain-join` | `POST …/devices/{device}/domain-join/units`, `POST …/devices/{device}/domain-join`, `POST …/devices/{device}/domain-join/start` | `DELETE …/devices/{device}/domain-join/{join}` |
@@ -93,6 +95,9 @@ Ugyanitt a **Kezelői fiókok** kártya más fiókjáról dönt, friss passkey-j
 | `remote.files.upload` | Fájlküldés a célgépre, távsegítés közben | Igen |
 | `remote.files.download` | Fájlletöltés a célgépről, távsegítés közben | Igen |
 | `remote.audio` | A gép hangjának hallgatása távsegítés közben | Nem |
+| `remote.record` | [Felvétel](felvetel.md) készítése távsegítésről, ha az ügyfél szabálya engedi | Nem |
+| `recording.read` | Felvételek megtekintése | Igen |
+| `recording.manage` | Felvételek törlése | Igen |
 | `terminal.execute` | Háttérterminál | Igen |
 | `files.read` | Háttér-fájlolvasás | Nem |
 | `files.write` | Háttér-fájlmódosítás | Igen |
@@ -119,7 +124,7 @@ A `check_remote_request` egy célgéphez ellenőrzi a kérés indításának jog
 2. A rendszergazdai módhoz hozzáadódik `remote.admin`.
 3. Az UAC kérése külön `remote.uac.interact` jogot igényel, normál módban is. Csak Windows-célgépnél értelmezett.
 4. A felügyelet nélküli kéréshez `remote.unattended`, szerver típusú célgép, valamint az ügyfél és a konkrét gép `unattended_enabled` beállítása is kell. Mindkét kapcsoló alapból hamis.
-5. A felügyelt és a felügyelet nélküli kérés `transfer` része külön kérheti a vágólapot (`remote.clipboard`), a fájlküldést (`remote.files.upload`) a fájlletöltést (`remote.files.download`) és a gép hangját (`remote.audio`). Alapból egyik sincs bekapcsolva. A kért részek bekerülnek az aláírt felhatalmazásba és a helyi jóváhagyó ablakba. A munkamenet minden megújításakor és a kép indításakor ugyanezek a jogok újra ellenőrzésre kerülnek (MIDAS-055). A beépített Technikus szerep egyiket sem kapja meg; az Administrator mindet.
+5. A felügyelt és a felügyelet nélküli kérés `transfer` része külön kérheti a vágólapot (`remote.clipboard`), a fájlküldést (`remote.files.upload`), a fájlletöltést (`remote.files.download`), a gép hangját (`remote.audio`), felügyelt kérésnél pedig a felvételt (`remote.record`). Alapból egyik sincs bekapcsolva. A kért részek bekerülnek az aláírt felhatalmazásba és a helyi jóváhagyó ablakba. A munkamenet minden megújításakor és a kép indításakor ugyanezek a jogok újra ellenőrzésre kerülnek (MIDAS-055). A beépített Technikus szerep egyiket sem kapja meg; az Administrator mindet.
 
 Ugyanezek a gép- és szabályzatfeltételek az `authorize` hívásra is vonatkoznak, ha az önmagában `remote.uac.interact` vagy `remote.unattended` jogot kér. Az eredmény csak jogosultsági döntés. Nem bizonyítja, hogy nincs helyi felhasználó, és nem helyettesíti a cél OS-munkamenet hitelesített azonosítását, a beleegyezést, az indoklást, a lejáratot, az auditot vagy az agent által ellenőrzött felhatalmazást. Ezek nélkül az eredmény nem használható kép, bevitel, UAC vagy háttérparancs indítására. Normál kapcsolatban az UAC-jog nem változtatja át a felhasználó Windows-fiókját rendszergazdává.
 
@@ -180,6 +185,8 @@ Managers cannot exceed their own access: granting a role or allow, removing a de
 | `script.manage` or `script.execute` | `…/script-jobs`, `…/scripts`, `…/scripts/{script}`, `…/scripts/{script}/versions/{version}` | – | – |
 | `directory.discover` | `…/directory-connector`, `…/directory/computers` | `PUT …/directory-connector` | – |
 | `audit.read` | – | – | `POST …/audit/search`, `POST …/audit/verify` |
+| `recording.read` | `…/recordings` | `POST …/recordings/{recording}/parts/{part}` | – |
+| `recording.manage` | – | `DELETE …/recordings/{recording}` | – |
 | `device.read` | `…/devices/{device}`, `…/devices/{device}/inventory`, `…/devices/{device}/health`, `…/devices/{device}/policy`, `…/devices/{device}/maintenance`, `…/devices/{device}/unattended-policy` | – | – |
 | `terminal.execute` | `…/devices/{device}/terminals` | – | `DELETE …/devices/{device}/terminals/{terminal}` |
 | `domain.join` | `…/devices/{device}/domain-join` | `POST …/devices/{device}/domain-join/units`, `POST …/devices/{device}/domain-join`, `POST …/devices/{device}/domain-join/start` | `DELETE …/devices/{device}/domain-join/{join}` |
@@ -218,6 +225,9 @@ The **Operator accounts** card on the same page decides about somebody else's ac
 | `remote.files.upload` | Sending files to the device during remote support | Yes |
 | `remote.files.download` | Downloading files from the device during remote support | Yes |
 | `remote.audio` | Listening to the sound of the device during remote support | No |
+| `remote.record` | [Recording](felvetel.md#english) remote support, where the customer's rule allows it | No |
+| `recording.read` | Watching recordings | Yes |
+| `recording.manage` | Deleting recordings | Yes |
 | `terminal.execute` | Background terminal | Yes |
 | `files.read` | Background file reads | No |
 | `files.write` | Background file changes | Yes |
@@ -238,7 +248,7 @@ Fresh currently means a verified passkey login within five minutes, with a still
 
 ### Remote eligibility
 
-`check_remote_request` requires a concrete device and checks `device.read`, `remote.view` and `remote.control`; administrative mode additionally requires `remote.admin`. UAC separately requires `remote.uac.interact` in either mode and a Windows target. Unattended requests require `remote.unattended`, a server target and both tenant/device `unattended_enabled` flags; both default to false. The `transfer` part of an attended or unattended request can separately ask for the clipboard (`remote.clipboard`), sending files (`remote.files.upload`), downloading files (`remote.files.download`) and the sound of the device (`remote.audio`); none is on by default. Requested parts go into the signed grant and the local consent window, and every renewal and the picture start check the same permissions again (MIDAS-055). The built-in Technician role gets none of them; Administrator gets all of them.
+`check_remote_request` requires a concrete device and checks `device.read`, `remote.view` and `remote.control`; administrative mode additionally requires `remote.admin`. UAC separately requires `remote.uac.interact` in either mode and a Windows target. Unattended requests require `remote.unattended`, a server target and both tenant/device `unattended_enabled` flags; both default to false. The `transfer` part of an attended or unattended request can separately ask for the clipboard (`remote.clipboard`), sending files (`remote.files.upload`), downloading files (`remote.files.download`), the sound of the device (`remote.audio`) and, in an attended request, recording (`remote.record`); none is on by default. Requested parts go into the signed grant and the local consent window, and every renewal and the picture start check the same permissions again (MIDAS-055). The built-in Technician role gets none of them; Administrator gets all of them.
 
 The same device and policy conditions apply when `authorize` is called with `remote.uac.interact` or `remote.unattended` alone. The result is only a policy decision. It does not prove absence of a local user or replace authenticated OS-session targeting, consent, reason, expiry, audit or an agent-validated grant. It cannot by itself start capture, input, UAC interaction or commands. Normal-mode UAC permission does not elevate the local user's Windows account.
 

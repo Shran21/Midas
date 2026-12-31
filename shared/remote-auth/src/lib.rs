@@ -77,6 +77,8 @@ pub struct Transfer {
     pub download: bool,
     /// What the device plays, for the operator to hear.
     pub audio: bool,
+    /// The picture is kept for the customer, except where somebody signs in.
+    pub recording: bool,
 }
 impl Transfer {
     pub const NONE: Self = Self {
@@ -84,6 +86,7 @@ impl Transfer {
         upload: false,
         download: false,
         audio: false,
+        recording: false,
     };
 }
 
@@ -193,6 +196,8 @@ struct Wire {
     download: bool,
     #[prost(bool, tag = "17")]
     audio: bool,
+    #[prost(bool, tag = "18")]
+    recording: bool,
 }
 
 impl From<&Claims> for Wire {
@@ -218,6 +223,7 @@ impl From<&Claims> for Wire {
             upload: c.rights.transfer.upload,
             download: c.rights.transfer.download,
             audio: c.rights.transfer.audio,
+            recording: c.rights.transfer.recording,
         }
     }
 }
@@ -315,6 +321,7 @@ pub fn verify(key: &[u8; 32], grant: &SignedGrant) -> Result<VerifiedGrant, Erro
                 upload: wire.upload,
                 download: wire.download,
                 audio: wire.audio,
+                recording: wire.recording,
             },
         },
         issued_at: wire.issued_at,

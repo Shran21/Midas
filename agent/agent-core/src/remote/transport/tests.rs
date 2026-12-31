@@ -15,6 +15,7 @@ const TRANSFER: Transfer = Transfer {
     upload: false,
     download: true,
     audio: true,
+    recording: true,
 };
 
 struct Broker {
@@ -34,6 +35,8 @@ struct Broker {
     transfers: Mutex<Vec<Report>>,
     shown: Mutex<Vec<String>>,
     said: Mutex<Vec<String>>,
+    /// Whether sign-in surfaces can be left out of a recording here.
+    records: AtomicBool,
 }
 
 impl Broker {
@@ -59,6 +62,9 @@ fn worker(lease: &Lease) -> Worker {
 }
 
 impl Native for Broker {
+    fn recording(&self) -> bool {
+        self.records.load(Ordering::SeqCst)
+    }
     fn transfers(&self) -> Vec<Report> {
         std::mem::take(&mut *self.transfers.lock().unwrap())
     }
@@ -153,6 +159,7 @@ impl Fixture {
             transfers: Mutex::new(Vec::new()),
             shown: Mutex::new(Vec::new()),
             said: Mutex::new(Vec::new()),
+            records: AtomicBool::new(true),
         });
         let key = SigningKey::generate().unwrap();
         Self {
@@ -186,6 +193,7 @@ impl Fixture {
                 upload: TRANSFER.upload,
                 download: TRANSFER.download,
                 audio: TRANSFER.audio,
+                recording: TRANSFER.recording,
             },
             key,
             broker,
@@ -298,7 +306,7 @@ async fn delivery_is_single_use_and_stopping_or_disconnect_revokes_the_native_le
             Body::RemoteAck(wire::Ack { accepted: true, .. })
         ));
         assert!(f.allowed());
-        assert!(f.backend.quiet.kept(), "collecting waits meanwhile");
+        assert!(f.backend.quiet.busy(), "collecting waits meanwhile");
         match end {
             "revoke" => {
                 transport
@@ -729,4 +737,21 @@ async fn chat_goes_both_ways_only_for_the_active_request() {
     .await
     .expect("the operator's message is shown");
     assert_eq!(*f.broker.shown.lock().unwrap(), ["Mindjárt nézem."]);
+}
+
+#[tokio::test]
+async fn a_recording_is_refused_unasked_where_nothing_can_be_left_out() {
+    let f = Fixture::attended(Some(Consent::Allowed));
+    f.broker.records.store(false, Ordering::SeqCst);
+    let mut transport = f.connect();
+    let challenge = attended_challenge(&mut transport, &f).await;
+    assert_eq!(challenge.consent, wire::Consent::Unavailable as i32);
+    assert!(challenge.challenge.is_empty());
+    assert!(f.broker.asked.lock().unwrap().is_empty());
+    let mut f = Fixture::attended(Some(Consent::Allowed));
+    f.broker.records.store(false, Ordering::SeqCst);
+    f.prepare.recording = false;
+    let mut transport = f.connect();
+    let challenge = attended_challenge(&mut transport, &f).await;
+    assert_eq!(challenge.consent, wire::Consent::Allowed as i32);
 }

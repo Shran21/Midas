@@ -3817,3 +3817,10 @@ h1[tabindex="-1"]:focus {
 .stop-panel .inline-form .button {
   margin-bottom: 21px;
 }
+
+.recording-film {
+  width: 100%;
+  max-height: 70vh;
+  border-radius: 8px;
+  background: #000;
+}

@@ -44,6 +44,7 @@ Ez a lap leírja, mit véd a MIDAS, kitől, mivel, és mi az, amit nem tud kivé
 | Ügyfél ↔ ügyfél | átlátás, átírás | alkalmazásszintű ellenőrzés és PostgreSQL RLS együtt | `tenants`, `boundaries` |
 | Felhasználó → helyi szolgáltatás | jogemelés mappán, csövön, socketen vagy telepítőn át | csak rendszergazdai tulajdonú mappa, név szerint engedélyezett csövek, root segéd külön kapcsolóval | `private-folder`, `remote_ipc` |
 | Távsegítés | jóváhagyás nélküli nézés, be nem fejezett munkamenet | helyi jóváhagyás, állandó jelzés, azonnali Befejezés, 30 másodperces felhatalmazás | `remote`, `remote_transport` |
+| [Felvétel](felvetel.md) | jelszó a képen, jogosulatlan megtekintés, idegen vagy cserélt felvétel | kizárás a forrásnál, a várakozó képpel együtt; külön jog és friss passkey, auditált megtekintés; csak a szerver által engedélyezett munkamenet; darabonként titkosítva | `recordings`, egységtesztek |
 | Relé | belső hálózat elérése a relén át | tiltott címtartományok, rövid életű belépő, végig titkosított tartalom | `check-turn` |
 | Kiadás → agent | hamis vagy régebbi agent | kiadói Ed25519-aláírás, Windows-aláírás, verzióhatár, visszatérés hibánál | `agent_updates`, telepítési próbák |
 | Függőségek, build | megváltoztatott csomag | rögzített verziók, heti ellenőrzés, alkatrészjegyzék, buildigazolás | Security és Release munkafolyamat |
@@ -135,6 +136,7 @@ This page describes what MIDAS protects, from whom, with what, and what it canno
 | Customer ↔ customer | seeing, changing | checks in the application together with PostgreSQL RLS | `tenants`, `boundaries` |
 | User → local service | elevation through a folder, pipe, socket or installer | only folders owned by administrators, pipes for named parties, root helper with a switch of its own | `private-folder`, `remote_ipc` |
 | Remote support | watching without consent, a session that does not end | local consent, permanent indicator, immediate End, 30-second grant | `remote`, `remote_transport` |
+| [Recording](felvetel.md#english) | a password in the picture, unauthorised viewing, foreign or exchanged recordings | left out at the source, together with waiting pictures; a right of its own and a fresh passkey, audited viewing; only sessions the server allowed; encrypted piece by piece | `recordings`, unit tests |
 | Relay | reaching the internal network through the relay | forbidden address ranges, short-lived credentials, content encrypted all the way | `check-turn` |
 | Release → agent | false or older agent | publisher's Ed25519 signature, Windows signature, version limit, return after a failure | `agent_updates`, installation trials |
 | Dependencies, build | changed package | pinned versions, weekly check, bill of materials, build attestation | Security and Release workflows |

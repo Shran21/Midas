@@ -43,6 +43,9 @@ impl Enrollment {
         let (mut outputs, mut entries) = (0, 0);
         let mut failed = None;
         for tenant in tenants {
+            if let Err(error) = self.expire_recordings(tenant).await {
+                tracing::error!(%tenant, ?error, "expired recordings could not be deleted");
+            }
             // Trouble with one customer must not keep the data of the others.
             match self.retain_for(tenant).await {
                 Ok((emptied, deleted)) => {
@@ -86,7 +89,10 @@ impl Enrollment {
     }
 }
 
-async fn days(tx: &mut sqlx::PgConnection, setting: &Setting) -> Result<i32, sqlx::Error> {
+pub(crate) async fn days(
+    tx: &mut sqlx::PgConnection,
+    setting: &Setting,
+) -> Result<i32, sqlx::Error> {
     let value: Option<i64> = sqlx::query_scalar(
         "SELECT value FROM midas.policy_values WHERE level = 'tenant' AND key = $1",
     )

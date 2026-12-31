@@ -105,7 +105,16 @@ pub const RETENTION_HISTORY_DAYS: Setting = Setting {
     tenant_only: true,
 };
 
-pub const SETTINGS: [Setting; 10] = [
+/// Server-side: how long recordings of remote sessions are kept; zero means that none are made.
+pub const RECORDING_DAYS: Setting = Setting {
+    key: "recording.days",
+    minimum: 0,
+    maximum: 365,
+    default: 0,
+    tenant_only: true,
+};
+
+pub const SETTINGS: [Setting; 11] = [
     LOW_SPACE_PERCENT,
     CRITICAL_SPACE_PERCENT,
     UPDATE_WARNING_DAYS,
@@ -116,6 +125,7 @@ pub const SETTINGS: [Setting; 10] = [
     AGENT_RING,
     RETENTION_OUTPUT_DAYS,
     RETENTION_HISTORY_DAYS,
+    RECORDING_DAYS,
 ];
 
 pub fn find(key: &str) -> Option<&'static Setting> {

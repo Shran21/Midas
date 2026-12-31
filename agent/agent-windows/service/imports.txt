@@ -346,8 +346,11 @@ user32.dll DestroyMenu
 user32.dll DestroyWindow
 user32.dll DispatchMessageW
 user32.dll EmptyClipboard
+user32.dll EnumChildWindows
+user32.dll EnumWindows
 user32.dll FlashWindowEx
 user32.dll GetAncestor
+user32.dll GetClassNameW
 user32.dll GetClipboardData
 user32.dll GetCursorPos
 user32.dll GetDlgItem
@@ -356,10 +359,12 @@ user32.dll GetForegroundWindow
 user32.dll GetMessageW
 user32.dll GetSystemMetrics
 user32.dll GetUserObjectInformationW
+user32.dll GetWindowLongW
 user32.dll GetWindowTextLengthW
 user32.dll GetWindowTextW
 user32.dll GetWindowThreadProcessId
 user32.dll IsDialogMessageW
+user32.dll IsWindowVisible
 user32.dll LoadIconW
 user32.dll MessageBoxW
 user32.dll OpenClipboard

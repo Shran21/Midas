@@ -248,6 +248,7 @@ async fn serve(
         }
     }
     let mut patches = crate::patches::Inbox::default();
+    let mut arriving: Option<crate::recordings::Arrival> = None;
     if !assign(&mut socket, &protocol, identity, &mut assigned).await
         || !send_policy(&mut socket, &protocol, identity, &mut policy).await
         || !send_packages(&mut socket, &protocol, packaged, &mut packages).await
@@ -397,6 +398,33 @@ async fn serve(
                 if let Some(scripts) = &mut scripts {
                     scripts.receive_terminal(message);
                 }
+            }
+            Ok(Ok(message @ (Body::RecordingOffer(_) | Body::RecordingPiece(_)))) => {
+                let (Some(identities), Some(identity)) = (&protocol.identities, identity) else {
+                    continue;
+                };
+                let result = match (message, arriving.take()) {
+                    (Body::RecordingOffer(offer), _) => {
+                        identities.recording_offered(identity, offer).await
+                    }
+                    (Body::RecordingPiece(piece), Some(arrival)) => {
+                        identities.recording_piece(identity, arrival, piece).await
+                    }
+                    _ => continue,
+                };
+                match result {
+                    Ok((arrival, answer)) => {
+                        arriving = arrival;
+                        if let Some(answer) = answer
+                            && send(&mut socket, answer, protocol.keepalive).await.is_err()
+                        {
+                            break "closed";
+                        }
+                    }
+                    // It stays on the device and is offered again by the next connection.
+                    Err(error) => tracing::error!(?error, "a recording could not be taken over"),
+                }
+                continue;
             }
             Ok(Ok(Body::AgentReport(report))) if offers.update => {
                 if let (Some(identities), Some(identity)) = (&protocol.identities, identity)

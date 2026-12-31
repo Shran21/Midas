@@ -119,6 +119,11 @@ names!(Action {
     ReleaseStage => "agent.release_stage",
     AgentUpdateOffer => "agent.update_offer",
     AgentUpdateEnd => "agent.update_end",
+    RecordingStart => "recording.start",
+    RecordingKept => "recording.kept",
+    RecordingView => "recording.view",
+    RecordingDelete => "recording.delete",
+    RecordingExpire => "recording.expire",
 });
 names!(Outcome {
     Success => "success",

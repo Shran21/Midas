@@ -18,6 +18,7 @@ pub mod patches;
 pub mod profile;
 pub mod quick;
 pub mod quiet;
+pub mod recordings;
 pub mod remote;
 
 pub mod restart;

@@ -100,6 +100,12 @@ pub struct Arguments {
     /// Existing private directory for uploaded installers; without it there is no package library.
     #[arg(long, env = "MIDAS_PACKAGE_DIR")]
     pub package_dir: Option<PathBuf>,
+    /// Existing private directory for recordings of sessions; without it none can be made.
+    #[arg(long, env = "MIDAS_RECORDING_DIR")]
+    pub recording_dir: Option<PathBuf>,
+    /// All recordings of one customer together, in MiB.
+    #[arg(long, env = "MIDAS_RECORDING_TOTAL_MIB", default_value_t = 102_400, value_parser = clap::value_parser!(u64).range(1..=10_485_760))]
+    pub recording_total_mib: u64,
     /// Where agents reach this server, as `host:port` with a certificate every computer trusts;
     /// it lets people without an agent ask for support.
     #[arg(long, env = "MIDAS_QUICK_AGENTS")]

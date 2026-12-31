@@ -21,6 +21,9 @@ const hu = {
     monitor: { width: number; height: number; primary: boolean },
   ) =>
     `${number}. képernyő (${monitor.width} × ${monitor.height}${monitor.primary ? ", elsődleges" : ""})`,
+  recording: "Felvétel készül.",
+  recordingPaused:
+    "A felvétel szünetel: jelszókérés látszik, vagy a képernyő most nem ellenőrizhető.",
   soundOn: "Hang bekapcsolása",
   soundOff: "Hang kikapcsolása",
   soundBlocked: "A böngésző nem engedte lejátszani a hangot.",
@@ -98,6 +101,9 @@ const en: {
   allMonitors: "All screens",
   oneMonitor: (number, monitor) =>
     `Screen ${number} (${monitor.width} × ${monitor.height}${monitor.primary ? ", primary" : ""})`,
+  recording: "Being recorded.",
+  recordingPaused:
+    "Recording is paused: a password is asked for, or the screen cannot be checked now.",
   soundOn: "Turn sound on",
   soundOff: "Turn sound off",
   soundBlocked: "The browser did not allow the sound to play.",

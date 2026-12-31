@@ -99,7 +99,7 @@ impl Session {
             Command::Input(input) => self.input(input),
             Command::Release => self.release(),
             // Nothing here opens files or the clipboard to the technician yet.
-            Command::Sas | Command::Transfer(_) | Command::Listen(_) => {}
+            Command::Sas | Command::Transfer(_) | Command::Listen(_) | Command::Watch => {}
             command => {
                 if let Some(commands) = &self.commands {
                     let _ = commands.send(command);

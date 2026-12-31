@@ -3,7 +3,7 @@
 
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
 };
 
@@ -22,11 +22,15 @@ use super::{
     bootstrap::{attach_privileged, delivery::Control, start_consent, start_pair},
     broker::SuspendedBroker,
     denied,
+    keeper::{NONE, ON},
     launch::{RunningWorker, SuspendedWorker, supervise},
     tokens::PreparedToken,
 };
 use crate::{
-    consent::{Answer, COLLECT, END, INDICATE, Question, chat_message, decode_answer, read_said},
+    consent::{
+        Answer, COLLECT, END, INDICATE, Question, chat_message, decode_answer, read_said,
+        record_message,
+    },
     win::sessions::Observer,
 };
 
@@ -37,6 +41,7 @@ const START_WAIT: Duration = Duration::from_secs(30);
 
 /// The window of an allowed request, kept to become the session's indicator with its End button.
 struct Window {
+    request: uuid::Uuid,
     allowed: std::time::Instant,
     session: u32,
     running: RunningWorker,
@@ -49,15 +54,24 @@ pub struct Coordinator {
     observer: Arc<Observer>,
     runtime: tokio::runtime::Handle,
     active: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// The running session's companion, which carries its video, and the transfer it allows.
-    media: Arc<tokio::sync::Mutex<Option<(Control, Transfer)>>>,
+    /// The running session's companion, which carries its video.
+    media: Arc<tokio::sync::Mutex<Option<Media>>>,
     window: Mutex<Option<Window>>,
     chat: Arc<Chat>,
+}
+
+struct Media {
+    control: Control,
+    transfer: Transfer,
+    /// The request to keep a recording under, when the user allowed one.
+    recording: Option<uuid::Uuid>,
 }
 
 /// Chat messages between the server and the session indicator, both ways.
 #[derive(Default)]
 struct Chat {
+    /// Whether the session is recorded, as the companion last said.
+    recording: std::sync::atomic::AtomicU8,
     /// The technician's messages for the indicator.
     outgoing: Mutex<std::collections::VecDeque<String>>,
     /// The user's messages for the server.
@@ -240,6 +254,7 @@ impl Coordinator {
             };
             if answer == Consent::Allowed {
                 *self.window.lock().unwrap_or_else(|e| e.into_inner()) = Some(Window {
+                    request: request.request,
                     allowed: std::time::Instant::now(),
                     session: id,
                     running,
@@ -265,6 +280,7 @@ async fn watched(lease: &Lease, window: Option<Window>, chat: &Chat) {
         .await
         .is_ok();
     let mut poll = tokio::time::interval(INDICATOR_POLL);
+    let mut told = NONE;
     while shown {
         tokio::select! {
             () = lease.ended() => {
@@ -273,9 +289,12 @@ async fn watched(lease: &Lease, window: Option<Window>, chat: &Chat) {
             }
             _ = poll.tick() => {}
         }
-        let requests: Vec<Vec<u8>> = drain(&chat.outgoing)
-            .iter()
-            .map(|text| chat_message(text))
+        let recording = chat.recording.load(Ordering::Acquire);
+        let news = (recording != told).then(|| record_message(recording == ON));
+        told = recording;
+        let requests: Vec<Vec<u8>> = news
+            .into_iter()
+            .chain(drain(&chat.outgoing).iter().map(|text| chat_message(text)))
             .chain(std::iter::once(COLLECT.to_vec()))
             .collect();
         for request in requests {
@@ -389,7 +408,17 @@ impl Native for Coordinator {
             Kind::Ordinary => lease.rights().transfer,
             Kind::Privileged => Transfer::NONE,
         };
-        *media.blocking_lock() = Some((control, transfer));
+        // Without somebody who agreed there is nothing to record.
+        let recording = window
+            .as_ref()
+            .filter(|_| transfer.recording)
+            .map(|window| window.request);
+        self.chat.recording.store(NONE, Ordering::Release);
+        *media.blocking_lock() = Some(Media {
+            control,
+            transfer,
+            recording,
+        });
         *active = Some(self.runtime.spawn(async move {
             match supervise(workers, watched(&lease, window, &chat)).await {
                 Ok(stopped) => tracing::info!(lease = %id, ?stopped, "remote support workers stopped"),
@@ -415,20 +444,28 @@ impl Native for Coordinator {
         true
     }
 
+    fn recording(&self) -> bool {
+        true
+    }
+
     fn transfers(&self) -> Vec<Report> {
         self.runtime.block_on(async {
             let mut media = self.media.lock().await;
-            let Some((control, _)) = media.as_mut() else {
+            let Some(media) = media.as_mut() else {
                 return Vec::new();
             };
-            let reply = control
+            let reply = media
+                .control
                 .exchange(
                     &[super::media::REPORTS],
                     tokio::time::Instant::now() + IO_TIMEOUT,
                 )
                 .await;
             match reply.map(|reply| super::media::read_reports_reply(&reply)) {
-                Ok(Some(reports)) => reports,
+                Ok(Some((recording, reports))) => {
+                    self.chat.recording.store(recording, Ordering::Release);
+                    reports
+                }
                 Ok(None) => {
                     tracing::warn!("transfer reports refused: malformed answer");
                     Vec::new()
@@ -447,9 +484,16 @@ impl Native for Coordinator {
         let relay = midas_agent_core::media::turn::udp_relay(relays);
         let reply = self.runtime.block_on(async {
             let mut media = self.media.lock().await;
-            let (control, transfer) = media.as_mut().ok_or(Error::Target)?;
-            let request = super::media::offer_message(&hosts, relay.as_ref(), offer, *transfer);
-            control
+            let media = media.as_mut().ok_or(Error::Target)?;
+            let request = super::media::offer_message(
+                &hosts,
+                relay.as_ref(),
+                offer,
+                media.transfer,
+                media.recording,
+            );
+            media
+                .control
                 .exchange(&request, tokio::time::Instant::now() + IO_TIMEOUT)
                 .await
                 .map_err(|error| {

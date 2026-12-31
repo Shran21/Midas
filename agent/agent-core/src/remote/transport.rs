@@ -44,6 +44,10 @@ pub trait Native: Send + Sync {
     fn audio(&self) -> bool {
         false
     }
+    /// Whether a session can be recorded without what shows while somebody signs in.
+    fn recording(&self) -> bool {
+        false
+    }
     /// Clipboard and file transfers of the active session since the last call, for the audit.
     fn transfers(&self) -> Vec<Report> {
         Vec::new()
@@ -131,6 +135,10 @@ impl Backend {
 
     pub fn audio(&self) -> bool {
         self.native.audio()
+    }
+
+    pub fn recording(&self) -> bool {
+        self.native.recording()
     }
 
     /// Names what has to wait while somebody is helped here.
@@ -256,6 +264,12 @@ impl Engine {
                 let asked = attended.is_some();
                 let (pending, consent) = match (presence, attended) {
                     (Presence::Vacant, None) => (Some(pending), Consent::Unavailable),
+                    // A platform that cannot leave sign-in surfaces out must not record.
+                    (_, Some(attended))
+                        if attended.rights.transfer.recording && !self.native.recording() =>
+                    {
+                        (None, Consent::Unavailable)
+                    }
                     (Presence::Occupied, Some(attended)) => {
                         let question = ConsentRequest {
                             request,
@@ -612,6 +626,7 @@ impl Transport {
             uac: request.uac,
             transfer: Transfer {
                 audio: request.audio,
+                recording: request.recording,
                 clipboard: request.clipboard,
                 upload: request.upload,
                 download: request.download,

@@ -251,6 +251,7 @@ fn transfer_messages_pass_only_with_their_right_and_answers_come_back() {
         upload: true,
         download: true,
         audio: true,
+        recording: true,
     };
     let (mut browser, peer, _) = connect(software());
     let mut transport = Transport::new(peer, Profile::Text, (1920, 1080), Instant::now());

@@ -14,7 +14,8 @@ use tokio::{
 use super::IO_TIMEOUT;
 use super::{Connection, STARTUP_TIMEOUT, bootstrap::delivery, denied};
 use crate::consent::{
-    Answer, COLLECT, END, INDICATE, Question, SHOWN, encode_answer, read_chat, said_message,
+    Answer, COLLECT, END, INDICATE, Question, SHOWN, encode_answer, read_chat, read_record,
+    said_message,
 };
 
 pub(in crate::win::remote_ipc) const WORKER_HELLO: &[u8] = b"worker-ready/1";
@@ -188,6 +189,10 @@ pub(in crate::win::remote_ipc) async fn consent(
                 END.to_vec()
             }
             Some(message) if message == COLLECT => said_message(&crate::win::indicator::said()),
+            Some(message) if read_record(&message).is_some() => {
+                crate::win::indicator::recording(&handle, read_record(&message) == Some(true));
+                SHOWN.to_vec()
+            }
             Some(message) => match read_chat(&message) {
                 Some(text) => {
                     crate::win::indicator::deliver(&handle, text);

@@ -30,6 +30,9 @@ const MONITOR: u8 = 14;
 const MONITORS: u8 = 15;
 const LISTEN: u8 = 16;
 const SOUND: u8 = 17;
+const WATCH: u8 = 18;
+const GUARD: u8 = 19;
+const RECORDING: u8 = 20;
 /// Bytes of one Opus packet of 20 ms; far above what the encoder is set to.
 const SOUND_LIMIT: usize = 1275;
 /// Bytes of a monitor's device name, such as `\\.\DISPLAY1`.
@@ -167,6 +170,8 @@ pub enum Command {
     Monitor(Option<String>),
     /// Whether what the device plays is captured and sent.
     Listen(bool),
+    /// Watches the desktop for sign-in surfaces; only the side that records asks for it.
+    Watch,
 }
 
 /// An attached monitor as the technician can choose it.
@@ -278,6 +283,30 @@ pub fn read_sound(message: &[u8]) -> Option<&[u8]> {
     }
 }
 
+/// The guard has looked at the desktop: whether nothing on it asks for a password.
+pub fn guard_message(clean: bool) -> [u8; 2] {
+    [GUARD, u8::from(clean)]
+}
+
+pub fn read_guard(message: &[u8]) -> Option<bool> {
+    match message {
+        [GUARD, clean @ (0 | 1)] => Some(*clean == 1),
+        _ => None,
+    }
+}
+
+/// Whether pictures are being kept now; for the technician.
+pub fn recording_message(on: bool) -> [u8; 2] {
+    [RECORDING, u8::from(on)]
+}
+
+pub fn read_recording(message: &[u8]) -> Option<bool> {
+    match message {
+        [RECORDING, on @ (0 | 1)] => Some(*on == 1),
+        _ => None,
+    }
+}
+
 /// Whether `message` is a piece of an encoded frame.
 pub fn is_frame(message: &[u8]) -> bool {
     message.first() == Some(&FRAME)
@@ -351,6 +380,7 @@ pub fn command_message(command: &Command) -> Vec<u8> {
         Command::Sas => vec![SAS],
         Command::Stop => vec![STOP],
         Command::Listen(on) => vec![LISTEN, u8::from(*on)],
+        Command::Watch => vec![WATCH],
         Command::Transfer(request) => [&[TRANSFER], request.as_slice()].concat(),
         Command::Monitor(name) => {
             [&[MONITOR], name.as_deref().unwrap_or_default().as_bytes()].concat()
@@ -396,6 +426,7 @@ pub fn read_command(message: &[u8]) -> Option<Command> {
         [SAS] => Some(Command::Sas),
         [STOP] => Some(Command::Stop),
         [LISTEN, on @ (0 | 1)] => Some(Command::Listen(*on == 1)),
+        [WATCH] => Some(Command::Watch),
         [MONITOR] => Some(Command::Monitor(None)),
         [MONITOR, name @ ..] => {
             let name = std::str::from_utf8(name).ok()?;

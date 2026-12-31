@@ -43,6 +43,8 @@ pub struct DeviceSummary {
     pub enrollment: String,
     /// Only there while its user runs the program for support without installation.
     pub quick: bool,
+    /// Whether the customer allows recordings and has a place for them.
+    pub recording: bool,
     pub site: Option<Named>,
     pub groups: Vec<Named>,
     pub online: bool,
@@ -216,6 +218,8 @@ impl Enrollment {
             .bind(&readable).bind(MAX_DEVICES).fetch_all(&mut *tx).await?;
         let memberships: Vec<(Uuid, Uuid, String)> = sqlx::query_as("SELECT m.device_id, g.id, g.name FROM midas.device_group_members m JOIN midas.device_groups g ON g.tenant_id = m.tenant_id AND g.id = m.group_id WHERE m.device_id = ANY($1) ORDER BY lower(g.name), g.id")
             .bind(&readable).fetch_all(&mut *tx).await?;
+        let recording =
+            self.recordings.get().is_some() && crate::recordings::days(&mut tx).await? > 0;
         tx.commit().await?;
         let mut groups: HashMap<Uuid, Vec<Named>> = HashMap::new();
         for (device, id, name) in memberships {
@@ -223,7 +227,11 @@ impl Enrollment {
         }
         Ok(rows
             .into_iter()
-            .map(|row| summary(row, &mut groups, &mut permissions))
+            .map(|row| {
+                let mut device = summary(row, &mut groups, &mut permissions);
+                device.recording = recording && !device.quick;
+                device
+            })
             .collect())
     }
 
@@ -366,6 +374,7 @@ fn summary(
         platform: row.platform,
         enrollment: row.enrollment,
         quick: row.quick,
+        recording: false,
         site: row
             .site_id
             .zip(row.site_name)

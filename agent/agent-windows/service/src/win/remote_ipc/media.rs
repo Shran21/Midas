@@ -24,9 +24,9 @@ use midas_agent_core::media::{
     files::Files,
     input::Held,
     link::{
-        Command, Desktop, KEEPALIVE_MESSAGE, command_message, desktop_message, is_sound,
-        read_command, read_desktop, read_transfer_reply, sas_result_message, sound_message,
-        transfer_reply_message,
+        Command, Desktop, KEEPALIVE_MESSAGE, command_message, desktop_message, guard_message,
+        is_sound, read_command, read_desktop, read_transfer_reply, recording_message,
+        sas_result_message, sound_message, transfer_reply_message,
     },
     peer::{Answered, answer},
     run::{Reports, run as run_transport},
@@ -47,6 +47,7 @@ use super::{
     denied,
     desktop::{InputDesktop, secure_attention},
     identity::Role,
+    keeper::{self, Keeper},
     participant::{MEDIA_HELLO, WORKER_HELLO, expect},
     startup::current_process,
 };
@@ -72,6 +73,7 @@ pub fn offer_message(
     relay: Option<&Server>,
     sdp: &str,
     transfer: Transfer,
+    recording: Option<uuid::Uuid>,
 ) -> Vec<u8> {
     let mut message = vec![OFFER, hosts.len().min(16) as u8];
     let address = |message: &mut Vec<u8>, host: &IpAddr| match host {
@@ -103,8 +105,12 @@ pub fn offer_message(
         u8::from(transfer.clipboard)
             | (u8::from(transfer.upload) << 1)
             | (u8::from(transfer.download) << 2)
-            | (u8::from(transfer.audio) << 3),
+            | (u8::from(transfer.audio) << 3)
+            | (u8::from(recording.is_some()) << 4),
     );
+    if let Some(id) = recording {
+        message.extend_from_slice(id.as_bytes());
+    }
     message.extend_from_slice(sdp.as_bytes());
     message
 }
@@ -141,6 +147,8 @@ struct Offer {
     hosts: Vec<IpAddr>,
     relay: Option<Server>,
     transfer: Transfer,
+    /// The request to keep the recording under.
+    recording: Option<uuid::Uuid>,
     sdp: String,
 }
 
@@ -172,8 +180,8 @@ fn read_offer(message: &[u8]) -> Option<Offer> {
         }
         _ => return None,
     };
-    let (&[flags], rest) = rest.split_first_chunk::<1>()?;
-    if flags >= 16 {
+    let (&[flags], mut rest) = rest.split_first_chunk::<1>()?;
+    if flags >= 32 {
         return None;
     }
     let transfer = Transfer {
@@ -181,12 +189,21 @@ fn read_offer(message: &[u8]) -> Option<Offer> {
         upload: flags & 2 != 0,
         download: flags & 4 != 0,
         audio: flags & 8 != 0,
+        recording: flags & 16 != 0,
+    };
+    let recording = if transfer.recording {
+        let (id, tail) = rest.split_first_chunk::<16>()?;
+        rest = tail;
+        Some(uuid::Uuid::from_bytes(*id))
+    } else {
+        None
     };
     let sdp = String::from_utf8(rest.to_vec()).ok()?;
     (!sdp.is_empty() && sdp.len() <= midas_protocol::remote::MAX_SDP).then_some(Offer {
         hosts,
         relay,
         transfer,
+        recording,
         sdp,
     })
 }
@@ -403,6 +420,7 @@ pub(in crate::win) fn transfers(replies: mpsc::Sender<Vec<u8>>) -> blocking::Sen
             upload: true,
             download: true,
             audio: false,
+            recording: false,
         };
         let mut files = Files::new(platform, home, folder);
         while let Ok(request) = requests.recv() {
@@ -438,6 +456,8 @@ where
     let mut files: Option<blocking::Sender<Vec<u8>>> = None;
     let (sound_sender, mut sounds) = mpsc::channel::<Vec<u8>>(16);
     let mut sound: Option<crate::win::audio::Listening> = None;
+    let (guard_sender, mut words) = mpsc::channel::<bool>(2);
+    let mut guard: Option<crate::win::guard::Guard> = None;
     let result = loop {
         tokio::select! {
             message = incoming.recv() => {
@@ -454,7 +474,10 @@ where
                         let _ = sender.send(request);
                     }
                     // Only the user worker handles the user's files and clipboard.
-                    (Some(Command::Transfer(_) | Command::Listen(_)), None) => {}
+                    (Some(Command::Transfer(_) | Command::Listen(_) | Command::Watch), None) => {}
+                    (Some(Command::Watch), Some(_)) => {
+                        guard = Some(crate::win::guard::watch(guard_sender.clone()));
+                    }
                     (Some(Command::Listen(on)), Some(_)) => {
                         sound = on.then(|| crate::win::audio::listen(sound_sender.clone()));
                     }
@@ -468,6 +491,11 @@ where
             }
             Some(reply) = replies.recv() => {
                 if let Err(error) = send_all(&mut writer, &transfer_reply_message(&reply)).await {
+                    break Err(error);
+                }
+            }
+            Some(clean) = words.recv() => {
+                if let Err(error) = send_all(&mut writer, &guard_message(clean)).await {
                     break Err(error);
                 }
             }
@@ -498,7 +526,7 @@ where
             }
         }
     };
-    drop(sound);
+    drop((sound, guard));
     release(&mut held);
     let _ = commands.send(Command::Stop);
     drop(commands);
@@ -580,7 +608,7 @@ fn follow(
                 Command::Input(input) => inject(&mut held, input, &view),
                 Command::Release => release(&mut held),
                 // The transport side answers Ctrl+Alt+Del; a worker never acts on it.
-                Command::Sas | Command::Transfer(_) | Command::Listen(_) => {}
+                Command::Sas | Command::Transfer(_) | Command::Listen(_) | Command::Watch => {}
                 Command::Monitor(chosen) => {
                     selection = select(chosen);
                     stream = None;
@@ -693,20 +721,20 @@ fn software() -> Vec<Encoder> {
     }]
 }
 
-/// The companion's answer to a collection: the reports since the last one.
-fn reports_reply(reports: &Reports) -> Vec<u8> {
+/// The companion's answer to a collection: whether it records, and the reports since the last one.
+fn reports_reply(reports: &Reports, recording: u8) -> Vec<u8> {
     let taken: Vec<Report> = reports
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .drain(..)
         .collect();
-    [vec![REPORTED], reports_message(&taken)].concat()
+    [vec![REPORTED, recording], reports_message(&taken)].concat()
 }
 
 /// The reports in the companion's answer, or `None` when it is not one.
-pub fn read_reports_reply(message: &[u8]) -> Option<Vec<Report>> {
+pub fn read_reports_reply(message: &[u8]) -> Option<(u8, Vec<Report>)> {
     match message {
-        [REPORTED, rest @ ..] => read_reports(rest),
+        [REPORTED, recording @ 0..=2, rest @ ..] => Some((*recording, read_reports(rest)?)),
         _ => None,
     }
 }
@@ -722,6 +750,7 @@ fn start(offer: &Offer) -> Option<(String, Transport)> {
         relay,
         transfer,
         sdp,
+        ..
     } = offer;
     let socket = UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))).ok()?;
     let allocation = relay.as_ref().and_then(|relay| {
@@ -831,16 +860,19 @@ where
     let image = image.to_path_buf();
     let (incoming, mut writer) = connection.split()?;
     let mut incoming = reader(incoming);
-    let (offers_sender, mut offers) = mpsc::channel::<Transport>(1);
+    let (offers_sender, mut offers) = mpsc::channel::<(Transport, Option<uuid::Uuid>)>(1);
     let (attached_sender, mut attached) = mpsc::channel::<Connection<NamedPipeServer>>(1);
     let reports: Reports = Arc::default();
     let collected = reports.clone();
+    let recorded = Arc::new(std::sync::atomic::AtomicU8::new(keeper::NONE));
+    let kept = recorded.clone();
+    let mut keeper: Option<Keeper> = None;
     let control_task = tokio::spawn(async move {
         let mut started = false;
         let mut listening = false;
         while let Ok(Some(message)) = control.next().await {
             let reply = if message == [REPORTS] {
-                reports_reply(&collected)
+                reports_reply(&collected, kept.load(Ordering::Acquire))
             } else if let Some((handle, endpoint)) = read_listen(&message) {
                 let accepted = !vacant
                     && !listening
@@ -860,6 +892,7 @@ where
             } else {
                 let offer = read_offer(&message).filter(|_| !started);
                 // Allocating on the relay waits on the network, so it runs off this thread.
+                let recording = offer.as_ref().and_then(|offer| offer.recording);
                 let answered = match offer {
                     Some(offer) => tokio::task::spawn_blocking(move || start(&offer))
                         .await
@@ -870,7 +903,7 @@ where
                 match answered {
                     Some((answer, transport)) => {
                         started = true;
-                        let _ = offers_sender.send(transport).await;
+                        let _ = offers_sender.send((transport, recording)).await;
                         let mut reply = vec![ANSWER];
                         reply.extend_from_slice(answer.as_bytes());
                         reply
@@ -922,6 +955,21 @@ where
                     }
                     continue;
                 }
+                if let Some(keeper) = &mut keeper {
+                    if keeper.guard(&message, desktop == Desktop::User) {
+                        forward(&frames, recording_message(keeper.recording()).to_vec());
+                        if keeper.needs_keyframe()
+                            && let Err(error) =
+                                send_all(&mut writer, &command_message(&Command::Keyframe)).await
+                        {
+                            break Err(error);
+                        }
+                        continue;
+                    }
+                    if desktop == Desktop::User {
+                        keeper.frame(&message);
+                    }
+                }
                 // Frames and the encoder report follow the picture's source; the user's transfer
                 // answers and the sound pass whichever desktop is shown.
                 if read_transfer_reply(&message).is_some()
@@ -947,6 +995,12 @@ where
                 if let Some(state) = read_desktop(&message) {
                     let before = route(desktop, true);
                     desktop = state;
+                    if desktop != Desktop::User
+                        && let Some(keeper) = &mut keeper
+                    {
+                        keeper.pause();
+                        forward(&frames, recording_message(false).to_vec());
+                    }
                     let after = route(desktop, true);
                     switching |=
                         frames.is_some() && before.frames_privileged != after.frames_privileged;
@@ -979,7 +1033,20 @@ where
                 }
             }
             transport = offers.recv(), if running.is_none() => {
-                let Some(transport) = transport else { continue };
+                let Some((transport, recording)) = transport else { continue };
+                if let Some(id) = recording.filter(|_| !vacant) {
+                    let root = crate::win::service::data_dir().join("recordings");
+                    match Keeper::start(&root, id, recorded.clone()) {
+                        Ok(started) => {
+                            keeper = Some(started);
+                            let watch = command_message(&Command::Watch);
+                            if let Err(error) = send_all(&mut writer, &watch).await {
+                                break Err(error);
+                            }
+                        }
+                        Err(error) => tracing::warn!(%error, "the session is not recorded"),
+                    }
+                }
                 let (sender, receiver) = blocking::sync_channel(64);
                 if desktop != Desktop::User {
                     let _ = sender.try_send(desktop_message(desktop).to_vec());
@@ -1018,7 +1085,7 @@ where
                     Command::Keyframe | Command::Stop => (true, true),
                     // Files, the clipboard and the sound belong to the user; never to the
                     // privileged worker.
-                    Command::Transfer(_) | Command::Listen(_) => (!vacant, false),
+                    Command::Transfer(_) | Command::Listen(_) | Command::Watch => (!vacant, false),
                     // Only with UAC rights, whose privileged worker handles the secure desktop
                     // that Ctrl+Alt+Del opens; the console session and Windows policy decide too.
                     Command::Sas => {
@@ -1039,6 +1106,10 @@ where
                 }
             }
             _ = tick.tick() => {
+                if let Some(keeper) = &mut keeper {
+                    keeper.tick();
+                    forward(&frames, recording_message(keeper.recording()).to_vec());
+                }
                 if control_task.is_finished() {
                     let stopping = command_message(&Command::Stop);
                     send_privileged(&mut privileged, &stopping).await;
@@ -1053,6 +1124,7 @@ where
         }
     };
     stop.store(true, Ordering::Release);
+    drop(keeper);
     drop(frames);
     control_task.abort();
     if let Some(running) = running {
@@ -1075,18 +1147,19 @@ mod tests {
             download: true,
             ..Transfer::NONE
         };
-        let message = offer_message(&hosts, None, "v=0", download);
+        let message = offer_message(&hosts, None, "v=0", download, None);
         assert_eq!(
             read_offer(&message),
             Some(Offer {
                 hosts: hosts.to_vec(),
                 relay: None,
                 transfer: download,
+                recording: None,
                 sdp: "v=0".into()
             })
         );
         assert_eq!(
-            read_offer(&offer_message(&hosts, None, "", Transfer::NONE)),
+            read_offer(&offer_message(&hosts, None, "", Transfer::NONE, None)),
             None
         );
         let relay = Server {
@@ -1094,20 +1167,34 @@ mod tests {
             username: "1700000300:request".into(),
             password: "credential".into(),
         };
-        let with_relay = offer_message(&hosts, Some(&relay), "v=0", Transfer::NONE);
+        let with_relay = offer_message(&hosts, Some(&relay), "v=0", Transfer::NONE, None);
         assert_eq!(
             read_offer(&with_relay),
             Some(Offer {
                 hosts: hosts.to_vec(),
                 relay: Some(relay.clone()),
                 transfer: Transfer::NONE,
+                recording: None,
                 sdp: "v=0".into()
             })
         );
+        let id = uuid::Uuid::new_v4();
+        let recorded = Transfer {
+            recording: true,
+            ..Transfer::NONE
+        };
+        let read = read_offer(&offer_message(&hosts, None, "v=0", recorded, Some(id))).unwrap();
+        assert_eq!(
+            (read.recording, read.transfer, read.sdp.as_str()),
+            (Some(id), recorded, "v=0")
+        );
+        // Without an agreed request there is no recording, whatever the grant allows.
+        let read = read_offer(&offer_message(&hosts, None, "v=0", recorded, None)).unwrap();
+        assert_eq!((read.recording, read.transfer), (None, Transfer::NONE));
         // An unknown transfer flag is refused.
         let mut unknown = message.clone();
         let flags = unknown.len() - 4;
-        unknown[flags] = 16;
+        unknown[flags] = 32;
         assert_eq!(read_offer(&unknown), None);
         assert_eq!(read_offer(&with_relay[..with_relay.len() - 8]), None);
         assert_eq!(read_offer(&message[..5]), None);
@@ -1131,10 +1218,13 @@ mod tests {
         };
         reports.lock().unwrap().push_back(report.clone());
         assert_eq!(
-            read_reports_reply(&reports_reply(&reports)),
-            Some(vec![report])
+            read_reports_reply(&reports_reply(&reports, keeper::ON)),
+            Some((keeper::ON, vec![report]))
         );
-        assert_eq!(read_reports_reply(&reports_reply(&reports)), Some(vec![]));
+        assert_eq!(
+            read_reports_reply(&reports_reply(&reports, keeper::NONE)),
+            Some((keeper::NONE, vec![]))
+        );
         assert_eq!(read_reports_reply(&[ANSWER]), None);
     }
 
@@ -1150,7 +1240,7 @@ mod tests {
         longer.push(0);
         assert_eq!(read_listen(&longer), None);
         assert_eq!(
-            read_listen(&offer_message(&[], None, "v=0", Transfer::NONE)),
+            read_listen(&offer_message(&[], None, "v=0", Transfer::NONE, None)),
             None
         );
         assert!(listening(&[LISTENING]) && !listening(&[REFUSED]));

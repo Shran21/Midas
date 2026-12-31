@@ -354,6 +354,7 @@ pub struct Enrollment {
     pub(crate) update_busy: crate::agent_updates::Busy,
     /// Set when people without an agent may ask for support.
     pub(crate) quick: std::sync::OnceLock<crate::quick::Quick>,
+    pub(crate) recordings: std::sync::OnceLock<Arc<crate::recordings::Store>>,
 }
 
 impl Enrollment {
@@ -379,6 +380,7 @@ impl Enrollment {
             releases: std::sync::OnceLock::new(),
             update_busy: Default::default(),
             quick: std::sync::OnceLock::new(),
+            recordings: std::sync::OnceLock::new(),
         }
     }
 

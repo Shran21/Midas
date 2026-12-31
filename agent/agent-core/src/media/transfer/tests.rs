@@ -5,6 +5,7 @@ const ALL: Rights = Rights {
     upload: true,
     download: true,
     audio: true,
+    recording: true,
 };
 const ID: &str = "00112233445566778899aabbccddeeff";
 
@@ -82,6 +83,7 @@ fn browser_requests_are_read_strictly_and_only_with_their_right() {
             upload: !needed.upload,
             download: !needed.download,
             audio: true,
+            recording: true,
         };
         assert_eq!(control(text, others), None, "{text} without its right");
         // What reaches the worker reads back the same.

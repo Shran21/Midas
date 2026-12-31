@@ -550,11 +550,16 @@ pub async fn serve(
                 None
             }
         });
+    let resting = quiet.clone();
     let searching = patches.clone().map(|host| {
         tracing::info!("updates are on");
         tokio::spawn(host.schedule(crate::inventory::staggered(), quiet, shutdown.clone()))
     });
     let settings = Settings {
+        recordings: Some(crate::recordings::Waiting {
+            root: paths.root.join("recordings"),
+            quiet: resting,
+        }),
         remote,
         scripts,
         terminal,

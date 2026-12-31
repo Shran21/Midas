@@ -18,6 +18,8 @@ pub const END: &[u8] = b"end/1";
 /// The technician's chat message for the indicator; answered with `SHOWN`.
 pub const CHAT: &[u8] = b"chat/1:";
 pub const SHOWN: &[u8] = b"shown/1";
+/// Whether the session is being recorded now; answered with `SHOWN`.
+const RECORD: &[u8] = b"record/1:";
 /// The service collects the user's chat messages; answered with `SAID`.
 pub const COLLECT: &[u8] = b"collect/1";
 const SAID: &[u8] = b"said/1:";
@@ -30,6 +32,29 @@ pub fn chat_message(text: &str) -> Vec<u8> {
 pub fn read_chat(message: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(message.strip_prefix(CHAT)?).ok()?;
     midas_protocol::remote::chat_valid(text).then(|| text.to_owned())
+}
+
+pub fn record_message(on: bool) -> Vec<u8> {
+    [RECORD, if on { b"1" } else { b"0" }].concat()
+}
+
+pub fn read_record(message: &[u8]) -> Option<bool> {
+    match message.strip_prefix(RECORD)? {
+        b"1" => Some(true),
+        b"0" => Some(false),
+        _ => None,
+    }
+}
+
+/// The title of the indicator while a session is recorded, or the recording pauses.
+pub fn record_title(title: &str, on: bool, hungarian: bool) -> String {
+    let state = match (on, hungarian) {
+        (true, true) => "felvétel készül",
+        (true, false) => "being recorded",
+        (false, true) => "a felvétel szünetel",
+        (false, false) => "recording paused",
+    };
+    format!("{title} – {state}")
 }
 
 /// The user's messages, separated by NUL, which no chat message contains.
@@ -92,7 +117,8 @@ impl Question {
                 | (u8::from(self.transfer.clipboard) << 2)
                 | (u8::from(self.transfer.upload) << 3)
                 | (u8::from(self.transfer.download) << 4)
-                | (u8::from(self.transfer.audio) << 5),
+                | (u8::from(self.transfer.audio) << 5)
+                | (u8::from(self.transfer.recording) << 6),
         );
         for name in [&self.operator, &self.customer] {
             if name.is_empty() || name.len() > NAME_BYTES {
@@ -122,11 +148,12 @@ impl Question {
                 upload: flags & 8 != 0,
                 download: flags & 16 != 0,
                 audio: flags & 32 != 0,
+                recording: flags & 64 != 0,
             },
             seconds,
         };
         (bytes.is_empty()
-            && flags < 64
+            && flags < 128
             && !request.is_nil()
             && (1..=LONGEST_WAIT).contains(&seconds))
         .then_some(question)
@@ -203,6 +230,12 @@ pub fn texts(question: &Question, hungarian: bool) -> Texts {
         if question.transfer.audio {
             lines.push("• hallhatja, amit a géped lejátszik (a mikrofonodat nem)".into());
         }
+        if question.transfer.recording {
+            lines.push(String::new());
+            lines.push(
+                "A képernyődről felvétel készül a szervezetnek. Jelszókéréskor szünetel.".into(),
+            );
+        }
     } else {
         lines.push(format!("Organisation: {}", question.customer));
         lines.push(format!(
@@ -235,6 +268,10 @@ pub fn texts(question: &Question, hungarian: bool) -> Texts {
         }
         if question.transfer.audio {
             lines.push("• hear what your computer plays (not your microphone)".into());
+        }
+        if question.transfer.recording {
+            lines.push(String::new());
+            lines.push("Your screen is recorded for the organisation. Recording pauses while a password is asked for.".into());
         }
     }
     Texts {
@@ -362,6 +399,7 @@ mod tests {
                 upload: true,
                 download: true,
                 audio: true,
+                recording: true,
             },
             ..question.clone()
         };
@@ -370,7 +408,7 @@ mod tests {
             Some(everything)
         );
         let mut unknown = bytes.clone();
-        unknown[24] |= 64;
+        unknown[24] |= 128;
         assert_eq!(Question::decode(&unknown), None);
         for seconds in [0, LONGEST_WAIT + 1] {
             let encoded = Question {

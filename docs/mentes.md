@@ -40,7 +40,7 @@ Ha a megosztás nincs csatolva, a mentés hibát jelez, és nem ír a helyi leme
 | a teljes adatbázis | az adatbázis jelszavai (a gépé, új készül) |
 | beállítások és `extra.env` | a relé titka (új készül) |
 | az agentek CA-ja, a belépés, az audit és a TLS kulcsai | a helyreállító kulcs |
-| csomagtár, Let’s Encrypt-fiók és -tanúsítvány | naplófájlok |
+| csomagtár, Let’s Encrypt-fiók és -tanúsítvány | naplófájlok, [felvételek](felvetel.md) |
 
 A mentés szabványos [age](https://age-encryption.org/v1)-fájl, benne tar-archívummal. A szerver csak titkosítani tudja, visszaolvasni nem. A tartalomjegyzéket a szerver audit-kulcsa írja alá, ezért kicserélt vagy módosított mentésből nem lehet visszaállítani. Szükség esetén a MIDAS nélkül is kibontható az `age` programmal:
 
@@ -114,7 +114,7 @@ If the share is not mounted, the backup reports a failure and does not write to 
 | the whole database | the passwords of the database (they belong to the machine; new ones are made) |
 | settings and `extra.env` | the secret of the relay (a new one is made) |
 | the agents' CA and the keys for sign-in, audit and TLS | the recovery key |
-| package library, Let’s Encrypt account and certificate | log files |
+| package library, Let’s Encrypt account and certificate | log files, [recordings](felvetel.md#english) |
 
 A backup is a standard [age](https://age-encryption.org/v1) file with a tar archive inside. The server can only encrypt it, not read it again. The list of contents is signed with the server's audit key, so an exchanged or altered backup cannot be restored. If need be it opens without MIDAS as well, with the `age` program and the command above.
 

@@ -389,6 +389,11 @@ export function Viewer({
               ? c.elevatedWindow
               : ""}
         </p>
+        {request.transfer.recording && (
+          <p role="status" aria-live="polite">
+            {fresh?.recording ? c.recording : c.recordingPaused}
+          </p>
+        )}
         <p
           className="remote-viewer-degraded"
           role="status"
