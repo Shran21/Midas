@@ -2,6 +2,8 @@
 
 pub mod applications;
 pub mod backoff;
+#[cfg(unix)]
+pub mod companion;
 pub mod connection;
 pub mod directory;
 pub mod domain;

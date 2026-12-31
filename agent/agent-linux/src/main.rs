@@ -1,7 +1,11 @@
+#[cfg(any(test, unix))]
+mod desktops;
 mod health;
 mod inventory;
 #[cfg(unix)]
 mod scripts;
+#[cfg(unix)]
+mod support;
 #[cfg(unix)]
 mod terminal;
 #[cfg(unix)]
@@ -144,10 +148,19 @@ fn main() -> ExitCode {
                     tracing::info!(state = ?*observed.borrow_and_update(), "agent state");
                 }
             });
+            #[cfg(unix)]
+            let support = support::open(runtime.handle().clone())
+                .inspect_err(|error| tracing::info!(%error, "remote support of desktops is off"))
+                .ok();
             runtime.block_on(runner::serve(
                 paths,
                 Platform::Linux,
                 runner::Probes {
+                    #[cfg(unix)]
+                    remote: support
+                        .clone()
+                        .map(|support| Arc::new(support::Backend(support)) as _),
+                    #[cfg(not(unix))]
                     remote: None,
                     #[cfg(unix)]
                     scripts: Some(|root| Ok(Arc::new(scripts::Scripts::new(root)))),
@@ -177,6 +190,11 @@ fn main() -> ExitCode {
                     updater: Some(|_, _, _| Arc::new(updates::client::Helper)),
                     #[cfg(not(unix))]
                     updater: None,
+                    #[cfg(unix)]
+                    sessions: support.map(|support| {
+                        midas_agent_core::sessions::Probe::new(Arc::new(move || support.sessions()))
+                    }),
+                    #[cfg(not(unix))]
                     sessions: None,
                     inventory: Some(Arc::new(inventory::collect)),
                     health: Some(Arc::new(health::check)),

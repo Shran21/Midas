@@ -20,7 +20,7 @@ use windows_sys::Win32::UI::{
     },
 };
 
-use crate::input::{Button, Event};
+use midas_agent_core::media::input::{Button, Event};
 
 /// SendInput's absolute coordinates: 0..=65535 across the virtual desktop.
 fn absolute(point: (i32, i32), desktop: (i32, i32, i32, i32)) -> (i32, i32) {
@@ -161,7 +161,7 @@ pub fn send(events: &[Event]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::Scan;
+    use midas_agent_core::media::input::Scan;
 
     #[test]
     fn points_scale_across_the_virtual_desktop() {

@@ -21,13 +21,15 @@ use midas_agent_core::media::{
     adapt::{Limits, Profile, Settings},
     codec::{Encoder, Kind, Profile as H264Profile},
     files::Files,
+    input::Held,
     link::{
         Command, Desktop, KEEPALIVE_MESSAGE, command_message, desktop_message, read_command,
         read_desktop, read_transfer_reply, sas_result_message, transfer_reply_message,
     },
     peer::{Answered, answer},
+    run::{Reports, run as run_transport},
     session::{Input, Transport},
-    transfer::{REPORTS_LIMIT, Report, read_reports, read_request, reply_message, reports_message},
+    transfer::{Report, read_reports, read_request, reply_message, reports_message},
     turn::{Server, allocate},
 };
 use midas_remote_auth::Transfer;
@@ -48,7 +50,6 @@ use super::{
 };
 use crate::{
     capture::{Rect, Selection},
-    input::Held,
     win::{inject, stream::Stream},
 };
 
@@ -677,19 +678,6 @@ fn software() -> Vec<Encoder> {
     }]
 }
 
-/// The WebRTC transport on its own thread: worker frames in, worker commands out.
-/// Transfers waiting for the service, which collects them every few seconds.
-type Reports = Arc<Mutex<std::collections::VecDeque<Report>>>;
-
-fn keep_reports(transport: &mut Transport, reports: &Reports) {
-    let mut queue = reports.lock().unwrap_or_else(|e| e.into_inner());
-    while let Some(report) = transport.next_report() {
-        if queue.len() < REPORTS_LIMIT {
-            queue.push_back(report);
-        }
-    }
-}
-
 /// The companion's answer to a collection: the reports since the last one.
 fn reports_reply(reports: &Reports) -> Vec<u8> {
     let taken: Vec<Report> = reports
@@ -705,55 +693,6 @@ pub fn read_reports_reply(message: &[u8]) -> Option<Vec<Report>> {
     match message {
         [REPORTED, rest @ ..] => read_reports(rest),
         _ => None,
-    }
-}
-
-fn transport(
-    mut transport: Transport,
-    frames: blocking::Receiver<Vec<u8>>,
-    commands: mpsc::Sender<Command>,
-    stop: Arc<AtomicBool>,
-    reports: Reports,
-) {
-    while !stop.load(Ordering::Acquire) {
-        if transport
-            .drive(Instant::now() + Duration::from_millis(5))
-            .is_err()
-        {
-            break;
-        }
-        loop {
-            match frames.try_recv() {
-                Ok(message) => {
-                    if transport.worker_message(&message).is_err() {
-                        break;
-                    }
-                }
-                Err(blocking::TryRecvError::Empty) => break,
-                Err(blocking::TryRecvError::Disconnected) => {
-                    transport.stop();
-                    break;
-                }
-            }
-        }
-        let mut pending: Vec<Command> = std::iter::from_fn(|| transport.next_command()).collect();
-        pending.extend(std::iter::from_fn(|| transport.next_input()).map(Command::Input));
-        keep_reports(&mut transport, &reports);
-        for command in pending {
-            if commands.blocking_send(command).is_err() {
-                transport.stop();
-                keep_reports(&mut transport, &reports);
-                return;
-            }
-        }
-        if transport.is_stopped() {
-            break;
-        }
-    }
-    transport.stop();
-    keep_reports(&mut transport, &reports);
-    while let Some(command) = transport.next_command() {
-        let _ = commands.blocking_send(command);
     }
 }
 
@@ -1033,7 +972,8 @@ where
                 let (stop, commands) = (stop.clone(), commands_sender.clone());
                 let reports = reports.clone();
                 running = Some(std::thread::spawn(move || {
-                    self::transport(transport, receiver, commands, stop, reports)
+                    let deliver = |command| commands.blocking_send(command).is_ok();
+                    run_transport(transport, &receiver, deliver, &stop, &reports);
                 }));
             }
             command = commands.recv() => {

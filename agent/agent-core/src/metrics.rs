@@ -209,6 +209,20 @@ pub async fn collect(
     }
 }
 
+/// This machine's own addresses, for a direct connection; none that lead only back to itself.
+pub fn addresses() -> Vec<std::net::IpAddr> {
+    sysinfo::Networks::new_with_refreshed_list()
+        .map(|networks| {
+            networks
+                .values()
+                .flat_map(|network| network.ip_networks())
+                .map(|network| network.addr)
+                .filter(|address| !address.is_loopback() && !address.is_unspecified())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

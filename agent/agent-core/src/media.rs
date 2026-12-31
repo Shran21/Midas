@@ -4,9 +4,12 @@ pub mod adapt;
 pub mod codec;
 pub mod files;
 pub mod frame;
+pub mod input;
 pub mod link;
 #[cfg(feature = "webrtc")]
 pub mod peer;
+#[cfg(feature = "webrtc")]
+pub mod run;
 #[cfg(feature = "webrtc")]
 pub mod session;
 #[cfg(all(test, feature = "webrtc"))]
