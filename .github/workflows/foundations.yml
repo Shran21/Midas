@@ -59,6 +59,14 @@ jobs:
           cache-workspace-crates: false
           cache-on-failure: false
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+      - name: Desktop libraries and an X server (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly xvfb
+          Xvfb :99 -screen 0 1280x800x24 -nolisten tcp > /dev/null 2>&1 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          echo "MIDAS_TEST_X11=1" >> "$GITHUB_ENV"
       - name: Install dependencies
         run: just setup
       - name: Lint

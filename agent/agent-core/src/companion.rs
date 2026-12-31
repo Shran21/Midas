@@ -37,9 +37,6 @@ pub struct Question {
     pub request: Uuid,
     pub operator: String,
     pub customer: String,
-    pub clipboard: bool,
-    pub upload: bool,
-    pub download: bool,
     pub seconds: u64,
 }
 

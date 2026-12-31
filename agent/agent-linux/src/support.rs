@@ -327,9 +327,6 @@ impl Support {
                 request: request.request,
                 operator: request.operator_name.clone(),
                 customer: request.customer_name.clone(),
-                clipboard: rights.transfer.clipboard,
-                upload: rights.transfer.upload,
-                download: rights.transfer.download,
                 seconds: request.timeout.as_secs(),
             },
         );
@@ -525,7 +522,8 @@ impl Native for Backend {
                 session: target.session,
                 companion: companion.clone(),
                 end: lease.cancellation(),
-                transfer: lease.rights().transfer,
+                // The companion opens neither files nor the clipboard, whatever was asked.
+                transfer: Transfer::NONE,
                 stop: Arc::default(),
                 frames: None,
             });

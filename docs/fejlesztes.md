@@ -17,7 +17,7 @@ A webpanel keresése, szűrése, kártyás és listás nézete, eszközadatlapja
 - Rust 1.99.1, rustfmt és Clippy; a rust-toolchain.toml rögzíti őket.
 - Node.js 24.22.2 és pnpm 12.16.1.
 - just 1.59.0.
-- Windowson a Visual Studio C++ buildeszközei és Windows SDK; Linuxon C/C++ linker és fordítóeszközök.
+- Windowson a Visual Studio C++ buildeszközei és Windows SDK; Linuxon C/C++ linker és fordítóeszközök, valamint a GTK 4 és a GStreamer fejlesztői csomagja (Debianon és Ubuntun `libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev`) az `agent/agent-linux-desktop/` fordításához.
 - Natív Perl és make/nmake az OpenSSL forrásból fordításához. Windowson a `python .github/scripts/install-perl.py` ellenőrzőösszeghez kötött hordozható Perlt készít elő a projekt `.local/tools` mappájában. Ezután PowerShellben: `$env:OPENSSL_SRC_PERL = "$PWD\.local\tools\perl-5.42.3.1\perl\bin\perl.exe"`. Linuxon a rendszer Perl- és make-csomagja használható.
 
 A Windows MSVC-környezethez a [Microsoft leírása](https://learn.microsoft.com/en-us/windows/dev-environment/rust/setup) ad telepítési lépéseket. A just telepítése a [hivatalos útmutatóban](https://github.com/casey/just#installation) szerepel.
@@ -85,7 +85,7 @@ Search, filters, cards/list views, device details, themes and languages work loc
 - Rust 1.99.1, rustfmt and Clippy, pinned in rust-toolchain.toml.
 - Node.js 24.22.2 and pnpm 12.16.1.
 - just 1.59.0.
-- Windows: Visual Studio C++ build tools and Windows SDK. Linux: a C/C++ linker and build tools.
+- Windows: Visual Studio C++ build tools and Windows SDK. Linux: a C/C++ linker and build tools, and the development packages of GTK 4 and GStreamer (`libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` on Debian and Ubuntu) for building `agent/agent-linux-desktop/`.
 - Native Perl and make/nmake for building OpenSSL from source. On Windows, run `python .github/scripts/install-perl.py` and set `$env:OPENSSL_SRC_PERL = "$PWD\.local\tools\perl-5.42.3.1\perl\bin\perl.exe"` in PowerShell. The checksum-pinned portable tool stays inside `.local/tools`. Linux can use system Perl/make packages.
 
 Follow [Microsoft's guide](https://learn.microsoft.com/en-us/windows/dev-environment/rust/setup) for the Windows MSVC prerequisites and the [official instructions](https://github.com/casey/just#installation) for just.

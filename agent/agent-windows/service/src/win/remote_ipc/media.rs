@@ -19,6 +19,7 @@ use std::{
 
 use midas_agent_core::media::{
     adapt::{Limits, Profile, Settings},
+    capture::{Rect, Selection},
     codec::{Encoder, Kind, Profile as H264Profile},
     files::Files,
     input::Held,
@@ -48,10 +49,7 @@ use super::{
     participant::{MEDIA_HELLO, WORKER_HELLO, expect},
     startup::current_process,
 };
-use crate::{
-    capture::{Rect, Selection},
-    win::{inject, stream::Stream},
-};
+use crate::win::{inject, stream::Stream};
 
 const KEEPALIVE: Duration = Duration::from_secs(1);
 const OFFER: u8 = 1;
@@ -531,8 +529,8 @@ fn follow(
     // Input for an elevated window follows the monitor the user's worker shows.
     let area = |selection: &Selection| {
         let monitors = crate::win::capture::monitors().ok()?;
-        crate::capture::view(&monitors, selection)
-            .or_else(|_| crate::capture::view(&monitors, &Selection::Combined))
+        midas_agent_core::media::capture::view(&monitors, selection)
+            .or_else(|_| midas_agent_core::media::capture::view(&monitors, &Selection::Combined))
             .ok()
     };
     let mut selection = Selection::Combined;

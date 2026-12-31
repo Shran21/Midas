@@ -28,7 +28,7 @@ use windows::{
     core::Interface,
 };
 
-use crate::capture::{self, Frame, Monitor, Rect, Rotation, Selection};
+use midas_agent_core::media::capture::{self, Frame, Monitor, Rect, Rotation, Selection};
 
 struct Output {
     monitor: Monitor,

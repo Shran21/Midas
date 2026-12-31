@@ -18,7 +18,7 @@ Fejlesztői indítás: `just setup`, majd `just dev`. A szerveralap támogatja a
 
 - `server/`: a központi Rust-szerver.
 - `web-panel/`: a React/TypeScript webpanel.
-- `agent/agent-windows/` és `agent/agent-linux/`: a platformagentek.
+- `agent/agent-windows/` és `agent/agent-linux/`: a platformagentek; `agent/agent-linux-desktop/`: a Linux-asztalon futó rész.
 - `agent/agent-core/`: közös agentműködés.
 - `shared/protocol/` és `shared/remote-auth/`: közös üzenetek és [távsegítési felhatalmazások](docs/tavsegitesi-felhatalmazas.md).
 
@@ -67,7 +67,7 @@ Development startup: `just setup`, then `just dev`. The server foundation suppor
 
 - `server/`: the central Rust server.
 - `web-panel/`: the React/TypeScript web panel.
-- `agent/agent-windows/` and `agent/agent-linux/`: platform agents.
+- `agent/agent-windows/` and `agent/agent-linux/`: platform agents; `agent/agent-linux-desktop/`: the part that runs in a Linux desktop.
 - `agent/agent-core/`: shared agent behavior.
 - `shared/protocol/` and `shared/remote-auth/`: shared messages and [remote-support authorization](docs/tavsegitesi-felhatalmazas.md#english).
 

@@ -1,7 +1,9 @@
 //! Remote-support media: what both the encoder and the transport side need.
 
 pub mod adapt;
+pub mod capture;
 pub mod codec;
+pub mod encoding;
 pub mod files;
 pub mod frame;
 pub mod input;

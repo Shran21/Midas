@@ -8,12 +8,10 @@ use std::{
 };
 
 use midas_agent_core::media::{
-    adapt::{Limits, Settings, frame_size},
-    frame::{Bgra, bgra_to_nv12},
-    link::{
-        Command, Encoded, EncoderReport, MonitorInfo, Monitors, encoder_message, frame_messages,
-        monitors_message,
-    },
+    adapt::Settings,
+    capture::{Frame, Selection},
+    encoding::{self, Encoding, keep_attached, report},
+    link::{Command, EncoderReport, monitors_message},
 };
 
 use super::{
@@ -23,17 +21,24 @@ use super::{
         hardware::{HardwareH264, candidates},
     },
 };
-use crate::capture::{Frame, Monitor, Selection};
-
-/// How often the encoder in use and its latency are reported.
-const REPORT_EVERY: Duration = Duration::from_secs(1);
 
 enum Backend {
     Software(SoftwareH264),
     Hardware(HardwareH264),
 }
 
-impl Backend {
+impl encoding::Backend for Backend {
+    fn open(size: (u32, u32), fps: u32, bitrate: u32, try_hardware: bool) -> io::Result<Self> {
+        match try_hardware.then(|| hardware(size, fps, bitrate)).flatten() {
+            Some(encoder) => Ok(Self::Hardware(encoder)),
+            None => SoftwareH264::new(size.0, size.1, fps, bitrate).map(Self::Software),
+        }
+    }
+
+    fn hardware(&self) -> bool {
+        matches!(self, Self::Hardware(_))
+    }
+
     fn encode(&mut self, nv12: &[u8], keyframe: bool) -> io::Result<Vec<u8>> {
         match self {
             Self::Software(encoder) => encoder.encode(nv12, keyframe).map(<[u8]>::to_vec),
@@ -67,12 +72,6 @@ impl Backend {
     }
 }
 
-struct Encoder {
-    backend: Backend,
-    size: (u32, u32),
-    fps: u32,
-}
-
 /// The first hardware encoder that starts, if hardware may still be tried.
 fn hardware(size: (u32, u32), fps: u32, bitrate: u32) -> Option<HardwareH264> {
     let found = candidates()
@@ -87,205 +86,9 @@ fn hardware(size: (u32, u32), fps: u32, bitrate: u32) -> Option<HardwareH264> {
     })
 }
 
-/// Encoding at the transport's settings; the encoder is rebuilt only for a new size or rate.
-pub struct Encoding {
-    limits: Limits,
-    settings: Settings,
-    encoder: Option<Encoder>,
-    keyframe: bool,
-    nv12: Vec<u8>,
-    sequence: u32,
-    started: Instant,
-    /// Hardware is tried until it fails once; the software encoder serves the rest.
-    try_hardware: bool,
-    reported: Option<Instant>,
-    software_latency: Option<Duration>,
-}
-
-fn bitrate(settings: Settings) -> u32 {
-    settings.bitrate.min(u64::from(u32::MAX)) as u32
-}
-
-impl Encoding {
-    pub fn new(settings: Settings) -> Self {
-        Self {
-            limits: Limits::SOFTWARE,
-            settings,
-            encoder: None,
-            keyframe: true,
-            nv12: Vec::new(),
-            sequence: 0,
-            started: Instant::now(),
-            try_hardware: true,
-            reported: None,
-            software_latency: None,
-        }
-    }
-
-    /// Software only, as after a hardware failure.
-    #[cfg(test)]
-    fn software_only(settings: Settings) -> Self {
-        Self {
-            try_hardware: false,
-            ..Self::new(settings)
-        }
-    }
-
-    /// Applies a transport command; returns false on stop.
-    pub fn command(&mut self, command: Command) -> io::Result<bool> {
-        match command {
-            Command::Stop => return Ok(false),
-            Command::Keyframe => self.keyframe = true,
-            // Input is executed beside the stream, not by the encoder.
-            Command::Input(_)
-            | Command::Release
-            | Command::Sas
-            | Command::Transfer(_)
-            // A new selection opens a new stream.
-            | Command::Monitor(_) => {}
-            Command::Settings(settings) => {
-                let changed = settings.bitrate != self.settings.bitrate;
-                self.settings = settings;
-                if changed && let Some(current) = &mut self.encoder {
-                    current.backend.set_bitrate(bitrate(settings))?;
-                }
-            }
-        }
-        Ok(true)
-    }
-
-    pub fn interval(&self) -> Duration {
-        Duration::from_secs(1) / self.settings.fps.max(1)
-    }
-
-    pub fn request_keyframe(&mut self) {
-        self.keyframe = true;
-    }
-
-    pub fn keyframe_pending(&self) -> bool {
-        self.keyframe
-    }
-
-    /// Encodes `frame` and returns its link messages, or `None` while the encoder buffers.
-    pub fn encode(&mut self, frame: &Frame, captured: Instant) -> io::Result<Option<Vec<Vec<u8>>>> {
-        let size = frame_size(
-            (frame.width, frame.height),
-            self.settings.scale,
-            self.limits,
-        );
-        let fps = self.settings.fps;
-        if self
-            .encoder
-            .as_ref()
-            .is_none_or(|current| current.size != size || current.fps != fps)
-        {
-            // The old encoder goes first: a hardware one may hold the device the next needs.
-            self.encoder = None;
-            let rate = bitrate(self.settings);
-            let backend = match self
-                .try_hardware
-                .then(|| hardware(size, fps, rate))
-                .flatten()
-            {
-                Some(encoder) => Backend::Hardware(encoder),
-                None => Backend::Software(SoftwareH264::new(size.0, size.1, fps, rate)?),
-            };
-            self.limits = match backend {
-                Backend::Hardware(_) => Limits::HARDWARE,
-                Backend::Software(_) => Limits::SOFTWARE,
-            };
-            self.encoder = Some(Encoder { backend, size, fps });
-            self.keyframe = true;
-            self.reported = None;
-        }
-        bgra_to_nv12(
-            Bgra {
-                data: &frame.bgra,
-                width: frame.width,
-                height: frame.height,
-                stride: frame.width as usize * 4,
-            },
-            size.0,
-            size.1,
-            &mut self.nv12,
-        )
-        .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
-        let keyframe = std::mem::take(&mut self.keyframe);
-        let encoder = self.encoder.as_mut().expect("encoder just set");
-        let started = Instant::now();
-        let data = match encoder.backend.encode(&self.nv12, keyframe) {
-            Ok(data) => data,
-            // A failing hardware encoder is replaced by the software one with the next frame.
-            Err(error) if matches!(encoder.backend, Backend::Hardware(_)) => {
-                tracing::warn!(%error, "hardware encoder failed; the software encoder takes over");
-                self.try_hardware = false;
-                self.encoder = None;
-                self.limits = Limits::SOFTWARE;
-                self.keyframe = true;
-                return Ok(None);
-            }
-            Err(error) => return Err(error),
-        };
-        if matches!(encoder.backend, Backend::Software(_)) {
-            self.software_latency = Some(started.elapsed());
-        }
-        let report = self
-            .reported
-            .is_none_or(|at| at.elapsed() >= REPORT_EVERY)
-            .then(|| encoder_message(&encoder.backend.report(self.software_latency)));
-        if report.is_some() {
-            self.reported = Some(Instant::now());
-        }
-        if data.is_empty() {
-            self.keyframe |= keyframe;
-            return Ok(report.map(|report| vec![report]));
-        }
-        let encoded = Encoded {
-            sequence: self.sequence,
-            captured: captured.saturating_duration_since(self.started).as_micros() as u64,
-            width: size.0 as u16,
-            height: size.1 as u16,
-            keyframe,
-            data,
-        };
-        self.sequence = self.sequence.wrapping_add(1);
-        Ok(frame_messages(&encoded).map(|mut messages| {
-            messages.extend(report);
-            messages
-        }))
-    }
-}
-
-/// A monitor that is no longer attached gives way to the combined view.
-fn keep_attached(selection: &mut Selection, monitors: &[Monitor]) {
-    if let Selection::Monitor(id) = selection
-        && !monitors.iter().any(|monitor| &monitor.id == id)
-    {
-        *selection = Selection::Combined;
-    }
-}
-
-fn report(selection: &Selection, monitors: &[Monitor]) -> Monitors {
-    Monitors {
-        selected: match selection {
-            Selection::Monitor(id) => Some(id.clone()),
-            Selection::Combined => None,
-        },
-        list: monitors
-            .iter()
-            .map(|monitor| MonitorInfo {
-                id: monitor.id.clone(),
-                width: monitor.bounds.width,
-                height: monitor.bounds.height,
-                primary: monitor.primary,
-            })
-            .collect(),
-    }
-}
-
 pub struct Stream {
     duplicator: Duplicator,
-    encoding: Encoding,
+    encoding: Encoding<Backend>,
     /// The last captured desktop, re-encoded when the browser asks for a keyframe.
     last: Option<Frame>,
     generation: u64,
@@ -316,7 +119,7 @@ impl Stream {
     }
 
     /// The captured area of the virtual desktop, for mapping input onto it.
-    pub fn view(&self) -> crate::capture::Rect {
+    pub fn view(&self) -> midas_agent_core::media::capture::Rect {
         self.duplicator.view()
     }
 
@@ -356,7 +159,11 @@ impl Stream {
 
 #[cfg(test)]
 mod tests {
-    use midas_agent_core::media::link::{Assembler, is_frame, read_encoder};
+    use midas_agent_core::media::{
+        adapt::{Limits, frame_size},
+        capture::Monitor,
+        link::{Assembler, Encoded, is_frame, read_encoder},
+    };
 
     use super::*;
 
@@ -386,14 +193,14 @@ mod tests {
     fn a_detached_monitor_gives_way_to_the_combined_view() {
         let monitor = |id: &str, x: i32, primary: bool| Monitor {
             id: id.into(),
-            bounds: crate::capture::Rect {
+            bounds: midas_agent_core::media::capture::Rect {
                 x,
                 y: 0,
                 width: 1280,
                 height: 1024,
             },
             primary,
-            rotation: crate::capture::Rotation::Identity,
+            rotation: midas_agent_core::media::capture::Rotation::Identity,
         };
         let both = [monitor("A", 0, true), monitor("B", -1280, false)];
         let mut selection = Selection::Monitor("B".into());
@@ -414,7 +221,7 @@ mod tests {
             scale: 0.5,
             fps: 15,
         };
-        let mut software = Encoding::software_only(settings);
+        let mut software = Encoding::<Backend>::software_only(settings);
         let first = match software.encode(&desktop(0), Instant::now()) {
             Ok(messages) => messages.unwrap(),
             Err(error) if error.kind() == io::ErrorKind::Unsupported => {
@@ -433,7 +240,7 @@ mod tests {
             .unwrap();
         assert!(reports(&next).is_empty());
         // Where a hardware encoder exists it is used first and reported as such.
-        let mut encoding = Encoding::new(settings);
+        let mut encoding = Encoding::<Backend>::new(settings);
         let mut seen = Vec::new();
         for shift in 0..10 {
             if let Some(messages) = encoding.encode(&desktop(shift), Instant::now()).unwrap() {
@@ -444,13 +251,13 @@ mod tests {
         println!("encoder in use: {report:?}");
         if report.hardware {
             assert!(!report.vendor.is_empty());
-            assert_eq!(encoding.limits, Limits::HARDWARE);
+            assert_eq!(encoding.limits(), Limits::HARDWARE);
         }
     }
 
     #[test]
     fn frames_follow_the_settings_and_keyframes_come_on_request() {
-        let mut encoding = Encoding::software_only(Settings {
+        let mut encoding = Encoding::<Backend>::software_only(Settings {
             bitrate: 1_000_000,
             scale: 0.5,
             fps: 15,
