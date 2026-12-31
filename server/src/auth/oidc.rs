@@ -2,18 +2,15 @@
 //! exchanges it itself and believes only a token signed for this very sign-in. Who somebody is
 //! comes from issuer and subject, never from an address, and groups count in one customer only.
 
-use std::{net::IpAddr, sync::Arc, time::Duration};
+use std::{net::IpAddr, sync::Arc};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use http_body_util::{BodyExt, Full, Limited};
-use hyper::{Request, body::Bytes, header};
-use hyper_util::rt::TokioIo;
+use hyper::{Method, body::Bytes};
 use ring::signature;
-use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
+use rustls::ClientConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tokio_rustls::TlsConnector;
 use uuid::Uuid;
 use webauthn_rs::prelude::Url;
 use zeroize::Zeroizing;
@@ -28,10 +25,10 @@ use super::{
 use crate::{
     audit::{self, Action, Actor, Event, Outcome},
     database::driver as sqlx,
+    outgoing::{Ask, client, public_roots, send},
 };
 
 const CALLBACK: &str = "/oidc/callback";
-const TIMEOUT: Duration = Duration::from_secs(10);
 const ANSWER: usize = 512 * 1024;
 const TOKEN: usize = 128 * 1024;
 /// Clocks of the provider and the server may differ by this many seconds.
@@ -309,67 +306,32 @@ fn at_provider(address: &str, issuer: &Url) -> Result<Url> {
 }
 
 async fn ask(tls: &Arc<ClientConfig>, url: &Url, form: Option<String>) -> Result<Bytes> {
-    let host = url.host_str().ok_or(AuthError::Unavailable)?.to_owned();
-    let port = url.port_or_known_default().unwrap_or(443);
-    let name = ServerName::try_from(host.clone()).map_err(|_| AuthError::Unavailable)?;
-    let path = match url.query() {
-        Some(query) => format!("{}?{query}", url.path()),
-        None => url.path().to_owned(),
-    };
-    let authority = match url.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.clone(),
-    };
-    let exchange = async {
-        let tcp = tokio::net::TcpStream::connect((host.as_str(), port))
-            .await
-            .map_err(|_| "connect")?;
-        let tls = TlsConnector::from(tls.clone())
-            .connect(name, tcp)
-            .await
-            .map_err(|_| "tls")?;
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
-            .await
-            .map_err(|_| "http")?;
-        let driver = tokio::spawn(connection);
-        let request = match &form {
-            Some(_) => Request::post(path)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded"),
-            None => Request::get(path),
-        }
-        .header(header::HOST, authority)
-        .header(header::ACCEPT, "application/json")
-        .body(Full::new(Bytes::from(form.unwrap_or_default())))
-        .map_err(|_| "http")?;
-        let answer = async {
-            let response = sender.send_request(request).await.map_err(|_| "http")?;
-            let status = response.status();
-            let body = Limited::new(response.into_body(), ANSWER)
-                .collect()
-                .await
-                .map_err(|_| "too_large")?
-                .to_bytes();
-            if status.is_success() {
-                Ok(body)
-            } else if status.is_client_error() {
-                Err("refused")
-            } else {
-                Err("server_error")
-            }
-        }
-        .await;
-        driver.abort();
-        answer
-    };
-    match tokio::time::timeout(TIMEOUT, exchange).await {
-        Ok(Ok(body)) => Ok(body),
-        Ok(Err("refused")) => Err(refused()),
-        other => {
-            let reason = other.map_or("timeout", |result| result.err().unwrap_or_default());
-            tracing::warn!(host, reason, "the sign-in provider did not answer");
-            Err(AuthError::Unavailable)
-        }
+    let mut headers = vec![("accept", "application/json".to_owned())];
+    if form.is_some() {
+        headers.push(("content-type", "application/x-www-form-urlencoded".into()));
     }
+    let ask = Ask {
+        method: match form {
+            Some(_) => Method::POST,
+            None => Method::GET,
+        },
+        url,
+        headers,
+        body: form.unwrap_or_default().into_bytes(),
+        limit: ANSWER,
+    };
+    let reason = match send(tls, ask).await {
+        Ok((200..=299, body)) => return Ok(body),
+        Ok((400..=499, _)) => return Err(refused()),
+        Ok(_) => "server_error",
+        Err(reason) => reason,
+    };
+    tracing::warn!(
+        host = url.host_str(),
+        reason,
+        "the sign-in provider did not answer"
+    );
+    Err(AuthError::Unavailable)
 }
 
 async fn describe(tls: &Arc<ClientConfig>, issuer: &str) -> Result<(Url, Discovery)> {
@@ -398,19 +360,7 @@ async fn describe(tls: &Arc<ClientConfig>, issuer: &str) -> Result<(Url, Discove
 fn tls(ca_pem: Option<&str>) -> Result<Arc<ClientConfig>> {
     match ca_pem {
         Some(ca) => client_config(ca),
-        None => {
-            let roots = RootCertStore {
-                roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-            };
-            let config = ClientConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .map_err(|_| AuthError::Unavailable)?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-            Ok(Arc::new(config))
-        }
+        None => client(public_roots()).map_err(|_| AuthError::Unavailable),
     }
 }
 

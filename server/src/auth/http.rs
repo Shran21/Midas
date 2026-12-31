@@ -483,6 +483,12 @@ pub fn router(state: Arc<WebAuth>) -> Router {
         .route("/api/platform/audit/search", post(platform_audit))
         .route("/api/platform/audit/verify", post(verify_platform_audit))
         .route("/api/account/passkeys/start", post(enroll_start))
+        .route(
+            "/api/account/push",
+            get(push_subscriptions).post(push_subscribe),
+        )
+        .route("/api/account/push/{subscription}", delete(push_unsubscribe))
+        .route("/api/account/push/{subscription}/test", post(push_test))
         .route("/api/account/passkeys/finish", post(enroll_finish))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     Router::new()
@@ -2167,6 +2173,51 @@ async fn unmap_group(
         .unmap_group(&state.sessions, &context.token, id, mapping)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn push_subscriptions(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+) -> Result<Json<crate::push::Subscriptions>> {
+    Ok(Json(
+        enrollment(&state)?
+            .push_subscriptions(&state.sessions, &context.token)
+            .await?,
+    ))
+}
+
+async fn push_subscribe(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Json(new): Json<crate::push::Subscribe>,
+) -> Result<(StatusCode, Json<serde_json::Value>)> {
+    let id = enrollment(&state)?
+        .push_subscribe(&state.sessions, &context.token, &new)
+        .await?;
+    Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))))
+}
+
+async fn push_unsubscribe(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(subscription): Path<Uuid>,
+) -> Result<StatusCode> {
+    enrollment(&state)?
+        .unsubscribe(&state.sessions, &context.token, subscription)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn push_test(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(subscription): Path<Uuid>,
+) -> Result<Json<crate::push::Tried>> {
+    Ok(Json(
+        enrollment(&state)?
+            .try_push(&state.sessions, &context.token, subscription)
+            .await?,
+    ))
 }
 
 async fn alert_channels(

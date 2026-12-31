@@ -18,6 +18,7 @@ import type { Channel, NewChannel } from "./notifications/model";
 import type { Account, RecoveryCodes } from "./operators/model";
 import type { NewPackage, PackageView } from "./packages/model";
 import type { Approval, DevicePatches, Overview } from "./patches/model";
+import type { NewSubscription, Subscriptions } from "./push/model";
 import type { Recording } from "./recordings/model";
 import type {
   Overview as AgentReleases,
@@ -430,6 +431,23 @@ export const api = {
     request<void>(
       `${tenantPath(tenant)}/directory-groups/${encodeURIComponent(mapping)}`,
       { method: "DELETE", csrf },
+    ),
+  pushSubscriptions: () => request<Subscriptions>("/api/account/push"),
+  pushSubscribe: (subscription: NewSubscription, csrf: string) =>
+    request<{ id: string }>("/api/account/push", {
+      method: "POST",
+      body: subscription,
+      csrf,
+    }),
+  pushUnsubscribe: (subscription: string, csrf: string) =>
+    request<void>(`/api/account/push/${encodeURIComponent(subscription)}`, {
+      method: "DELETE",
+      csrf,
+    }),
+  pushTest: (subscription: string, csrf: string) =>
+    request<{ ok: boolean; error: string | null }>(
+      `/api/account/push/${encodeURIComponent(subscription)}/test`,
+      { method: "POST", csrf },
     ),
   recovery: (login: string, code: string) =>
     request<SignedIn>("/api/auth/recovery", {

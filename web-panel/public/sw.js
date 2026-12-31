@@ -68,3 +68,39 @@ self.addEventListener("fetch", (event) => {
       ),
   );
 });
+
+// Browsers require that every message is shown, so an unreadable one still says something.
+self.addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = event.data?.json() ?? {};
+  } catch {
+    // Shown without a text below.
+  }
+  const text = (value) => (typeof value === "string" ? value : "");
+  event.waitUntil(
+    self.registration.showNotification(text(message.title) || "MIDAS", {
+      body: text(message.body),
+      lang: text(message.lang),
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      data: { tenant: text(message.tenant) },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const tenant = event.notification.data?.tenant ?? "";
+  const place = /^[0-9a-f-]{36}$/.test(tenant) ? `/#alerts=${tenant}` : "/";
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((windows) => {
+        const open = windows[0];
+        if (!open) return self.clients.openWindow(place);
+        open.postMessage({ type: "alerts", tenant });
+        return open.focus();
+      }),
+  );
+});

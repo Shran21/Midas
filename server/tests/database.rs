@@ -28,6 +28,8 @@ mod enrollment;
 mod install;
 #[path = "support/oidc.rs"]
 mod oidc;
+#[path = "support/push.rs"]
+mod push;
 #[path = "support/quick.rs"]
 mod quick;
 #[path = "support/record.rs"]
@@ -418,6 +420,7 @@ async fn postgres_isolates_tenants_and_reused_connections() {
     record::verify(&mut admin).await;
     quick::verify(&authentication_database, &mut admin).await;
     oidc::verify(&authentication_database, &mut admin).await;
+    push::verify(&authentication_database, &mut admin).await;
     boundaries::verify(&authentication_database, &mut admin).await;
     checkpoints::no_secrets(&mut admin).await;
     authentication_database.close().await;

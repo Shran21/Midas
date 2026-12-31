@@ -42,7 +42,7 @@ A `…` az `/api/tenants/{id}` rövidítése. A táblázat minden bejelentkezés
 
 | Szükséges jog | `GET` | Friss passkey-jel | Passkey-frissítés nélkül |
 | --- | --- | --- | --- |
-| bejelentkezés | `/api/session`, `/api/sessions`, `/api/tenants`, `/api/roles` | – | `DELETE …/devices/{device}/remote-requests/{request}`, `DELETE /api/sessions/{id}`, `POST /api/account/passkeys/start`, `POST /api/account/passkeys/finish`, `POST /api/session/logout` |
+| bejelentkezés | `/api/session`, `/api/sessions`, `/api/tenants`, `/api/roles`, `/api/account/push` | – | `DELETE …/devices/{device}/remote-requests/{request}`, `DELETE /api/sessions/{id}`, `POST /api/account/passkeys/start`, `POST /api/account/passkeys/finish`, `POST /api/session/logout`, `POST /api/account/push`, `POST /api/account/push/{subscription}/test`, `DELETE /api/account/push/{subscription}` |
 | tagság az ügyfélnél | `…`, `…/devices`, `…/emergency-stop` | – | – |
 | `access.manage` | `…/members`, `…/sites`, `…/groups`, `…/unattended-policy` | `PUT …/unattended-policy`, `PUT …/devices/{device}/unattended-policy`, `POST …/sites`, `POST …/groups`, `PUT …/groups/{group}/devices/{device}`, `DELETE …/groups/{group}/devices/{device}`, `POST …/members`, `PUT …/members/{operator}`, `POST …/assignments`, `DELETE …/assignments/{assignment}`, `POST …/overrides`, `DELETE …/overrides/{rule}` | – |
 | `device.enroll` | `…/devices/pending`, `…/devices/decisions` | `POST …/enrollment-tokens`, `POST …/devices/{device}/approve`, `POST …/devices/{device}/reject`, `POST …/devices/{device}/revoke` | – |
@@ -173,7 +173,7 @@ Managers cannot exceed their own access: granting a role or allow, removing a de
 
 | Required permission | `GET` | With a fresh passkey | Without a new passkey sign-in |
 | --- | --- | --- | --- |
-| being signed in | `/api/session`, `/api/sessions`, `/api/tenants`, `/api/roles` | – | `DELETE …/devices/{device}/remote-requests/{request}`, `DELETE /api/sessions/{id}`, `POST /api/account/passkeys/start`, `POST /api/account/passkeys/finish`, `POST /api/session/logout` |
+| being signed in | `/api/session`, `/api/sessions`, `/api/tenants`, `/api/roles`, `/api/account/push` | – | `DELETE …/devices/{device}/remote-requests/{request}`, `DELETE /api/sessions/{id}`, `POST /api/account/passkeys/start`, `POST /api/account/passkeys/finish`, `POST /api/session/logout`, `POST /api/account/push`, `POST /api/account/push/{subscription}/test`, `DELETE /api/account/push/{subscription}` |
 | membership of the customer | `…`, `…/devices`, `…/emergency-stop` | – | – |
 | `access.manage` | `…/members`, `…/sites`, `…/groups`, `…/unattended-policy` | `PUT …/unattended-policy`, `PUT …/devices/{device}/unattended-policy`, `POST …/sites`, `POST …/groups`, `PUT …/groups/{group}/devices/{device}`, `DELETE …/groups/{group}/devices/{device}`, `POST …/members`, `PUT …/members/{operator}`, `POST …/assignments`, `DELETE …/assignments/{assignment}`, `POST …/overrides`, `DELETE …/overrides/{rule}` | – |
 | `device.enroll` | `…/devices/pending`, `…/devices/decisions` | `POST …/enrollment-tokens`, `POST …/devices/{device}/approve`, `POST …/devices/{device}/reject`, `POST …/devices/{device}/revoke` | – |

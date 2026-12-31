@@ -35,6 +35,8 @@ import { Packages } from "./packages/Packages";
 import { Patches } from "./patches/Patches";
 import { permissionNames } from "./permissions";
 import { type Preferences, remember, stored } from "./preferences";
+import { alertsOf } from "./push/model";
+import { Push } from "./push/Push";
 import { QuickSupport } from "./quick/QuickSupport";
 import { Recordings } from "./recordings/Recordings";
 import { AgentReleases } from "./releases/AgentReleases";
@@ -205,6 +207,16 @@ export function Shell({
           items.map((item) => item.id),
           "",
         );
+        // A tapped notification leads to the alerts of its customer.
+        const told = alertsOf(window.location.hash);
+        if (told) {
+          window.history.replaceState(null, "", window.location.pathname);
+          if (items.some((item) => item.id === told)) {
+            setTenantId(told);
+            setSection("alerts");
+            return;
+          }
+        }
         setTenantId(saved || items[0]?.id || null);
       },
       (error) => {
@@ -286,6 +298,20 @@ export function Shell({
       ? tenants.value.find((item) => item.id === tenantId)?.name
       : undefined;
   const title = t[section];
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const told = (event: MessageEvent) => {
+      const tenant = alertsOf(`#alerts=${event.data?.tenant ?? ""}`);
+      if (event.data?.type !== "alerts" || !tenant) return;
+      if (tenants.state !== "ready") return;
+      if (!tenants.value.some((item) => item.id === tenant)) return;
+      setTenantId(tenant);
+      setSection("alerts");
+    };
+    navigator.serviceWorker.addEventListener("message", told);
+    return () => navigator.serviceWorker.removeEventListener("message", told);
+  }, [tenants]);
+
   const openDevice = useCallback((id: string, tab: Tab) => {
     setSection("devices");
     setDeviceName(null);
@@ -431,14 +457,22 @@ export function Shell({
     );
   } else if (section === "sessions") {
     content = (
-      <Sessions
-        t={t}
-        language={language}
-        current={signedIn}
-        fail={fail}
-        onSignedOut={onSignedOut}
-        onSessionReplaced={onSessionReplaced}
-      />
+      <div className="access-sections">
+        <Sessions
+          t={t}
+          language={language}
+          current={signedIn}
+          fail={fail}
+          onSignedOut={onSignedOut}
+          onSessionReplaced={onSessionReplaced}
+        />
+        <Push
+          csrf={signedIn.csrf_token}
+          t={t}
+          language={language}
+          fail={fail}
+        />
+      </div>
     );
   } else if (tenants.state === "loading") {
     content = <p className="loading-line">{t.loading}</p>;

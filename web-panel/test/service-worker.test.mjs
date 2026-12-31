@@ -20,7 +20,9 @@ function response(url, type) {
   };
 }
 
-async function load({ offline = false } = {}) {
+async function load({ offline = false, windows = [] } = {}) {
+  const shown = [];
+  const opened = [];
   const stores = new Map();
   const handlers = {};
   const open = async (name) => {
@@ -68,7 +70,15 @@ async function load({ offline = false } = {}) {
       handlers[type] = handler;
     },
     skipWaiting: () => {},
-    clients: { claim: async () => {} },
+    clients: {
+      claim: async () => {},
+      matchAll: async () => windows,
+      openWindow: async (place) => opened.push(place),
+    },
+    registration: {
+      showNotification: async (title, options) =>
+        shown.push({ title, ...options }),
+    },
   };
   const source = await readFile(
     new URL("../public/sw.js", import.meta.url),
@@ -97,7 +107,12 @@ async function load({ offline = false } = {}) {
     return responded === undefined ? undefined : await responded;
   };
   await dispatch("install");
-  return { stores, dispatch, caches };
+  const wake = async (type, about) => {
+    const pending = [];
+    handlers[type]({ ...about, waitUntil: (value) => pending.push(value) });
+    await Promise.all(pending);
+  };
+  return { stores, dispatch, caches, wake, shown, opened };
 }
 
 const get = (path, mode = "cors", method = "GET") => ({
@@ -144,4 +159,37 @@ test("serves the cached shell offline and removes old caches", async () => {
   const shell = await offline.dispatch("fetch", get("/devices", "navigate"));
   assert.equal(shell.headers.get("content-type"), "text/html");
   assert.ok(online.stores.get("midas-static-v1").has(`${origin}/`));
+});
+
+test("a message is shown whatever it holds, and a tap leads to its alerts", async () => {
+  const tenant = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const closed = await load();
+  const message = { title: "Alert", body: "PC", lang: "en", tenant };
+  await closed.wake("push", { data: { json: () => message } });
+  await closed.wake("push", {
+    data: {
+      json: () => {
+        throw new SyntaxError("not JSON");
+      },
+    },
+  });
+  await closed.wake("push", { data: null });
+  assert.deepEqual(
+    closed.shown.map((one) => one.title),
+    ["Alert", "MIDAS", "MIDAS"],
+  );
+  const tap = (data) => ({ notification: { close: () => {}, data } });
+  await closed.wake("notificationclick", tap({ tenant }));
+  await closed.wake("notificationclick", tap({ tenant: "//evil.example" }));
+  assert.deepEqual(closed.opened, [`/#alerts=${tenant}`, "/"]);
+
+  const told = [];
+  const page = {
+    postMessage: (value) => told.push(value.tenant),
+    focus: async () => told.push("focus"),
+  };
+  const open = await load({ windows: [page] });
+  await open.wake("notificationclick", tap({ tenant }));
+  assert.deepEqual(told, [tenant, "focus"]);
+  assert.deepEqual(open.opened, []);
 });

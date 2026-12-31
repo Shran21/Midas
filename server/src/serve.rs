@@ -92,6 +92,17 @@ pub async fn run(
                 }
             }
         });
+        let telling = enrollment.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(crate::push::EVERY);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                if let Err(error) = telling.deliver_push().await {
+                    tracing::error!(?error, "push delivery failed");
+                }
+            }
+        });
         let updating = enrollment.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(60));
@@ -151,6 +162,7 @@ pub async fn run(
         )?;
         if let Some(enrollment) = &enrollment {
             enrollment.set_webhooks(Arc::new(crate::channels::Webhooks::new(&key)));
+            enrollment.set_push(crate::push::Pusher::new(&key, origin)?);
             if let Some(agents) = &args.quick_agents {
                 let (host, port) = agents
                     .rsplit_once(':')

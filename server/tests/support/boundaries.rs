@@ -715,6 +715,24 @@ fn rows(own: Uuid, member: Uuid) -> Vec<Row> {
             None,
         ),
         row("DELETE", "/api/sessions/{id}", SignIn, None).absent(),
+        row("GET", "/api/account/push", SignIn, None),
+        row(
+            "POST",
+            "/api/account/push",
+            SignIn,
+            Some(json!({
+                "endpoint": "x", "p256dh": "x", "auth": "x", "label": "x",
+                "language": "hu", "severity": "critical", "details": false,
+            })),
+        ),
+        row(
+            "POST",
+            "/api/account/push/{subscription}/test",
+            SignIn,
+            None,
+        )
+        .absent(),
+        row("DELETE", "/api/account/push/{subscription}", SignIn, None).absent(),
         row("POST", "/api/account/passkeys/start", SignIn, None),
         row("POST", "/api/account/passkeys/finish", SignIn, None),
         row("POST", "/api/session/logout", SignIn, None),
@@ -948,6 +966,12 @@ pub async fn verify(database: &Database, admin: &mut PgConnection) {
     );
     // Nothing here leaves this machine.
     let webhooks = Webhooks::for_tests(&[3; 32], roots(&ca), "localhost");
+    enrollment.set_push(midas_server::push::Pusher::for_tests(
+        &[3; 32],
+        &Url::parse(ORIGIN).unwrap(),
+        roots(&ca),
+        "localhost",
+    ));
     enrollment.set_webhooks(Arc::new(webhooks));
     let mut config = AuthConfig::new(Url::parse(ORIGIN).unwrap(), Zeroizing::new([5; 32]));
     config.account_attempts = 300;

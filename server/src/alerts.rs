@@ -63,16 +63,26 @@ pub(crate) async fn raise(
     summary: &str,
 ) -> std::result::Result<Raised, sqlx::Error> {
     let summary: String = summary.chars().filter(|c| *c != '\0').take(512).collect();
+    // The one an update or a reopening below would change.
+    let before: Option<String> = sqlx::query_scalar("SELECT severity FROM midas.alerts WHERE device_id = $1 AND kind = $2 AND (resolved_at IS NULL OR resolved_at > clock_timestamp() - make_interval(secs => $3)) ORDER BY resolved_at DESC NULLS FIRST LIMIT 1")
+        .bind(device).bind(kind).bind(REOPEN_SECONDS).fetch_optional(&mut *tx).await?;
+    let worse = before.as_deref() == Some("warning") && severity == Severity::Critical;
     let open: Option<Uuid> = sqlx::query_scalar("UPDATE midas.alerts SET last_seen_at = clock_timestamp(), severity = $3, summary = $4 WHERE device_id = $1 AND kind = $2 AND resolved_at IS NULL RETURNING id")
         .bind(device).bind(kind).bind(severity.as_str()).bind(&summary)
         .fetch_optional(&mut *tx).await?;
     if let Some(id) = open {
+        if worse {
+            queue_push(&mut *tx, tenant, id, &["critical"]).await?;
+        }
         return Ok(Raised::Updated(id));
     }
     let reopened: Option<Uuid> = sqlx::query_scalar("UPDATE midas.alerts SET resolved_at = NULL, last_seen_at = clock_timestamp(), occurrences = occurrences + 1, severity = $3, summary = $4 WHERE id = (SELECT id FROM midas.alerts WHERE device_id = $1 AND kind = $2 AND resolved_at > clock_timestamp() - make_interval(secs => $5) ORDER BY resolved_at DESC LIMIT 1) RETURNING id")
         .bind(device).bind(kind).bind(severity.as_str()).bind(&summary).bind(REOPEN_SECONDS)
         .fetch_optional(&mut *tx).await?;
     if let Some(id) = reopened {
+        if worse {
+            queue_push(&mut *tx, tenant, id, &["critical"]).await?;
+        }
         return Ok(Raised::Reopened(id));
     }
     let id = Uuid::new_v4();
@@ -83,7 +93,25 @@ pub(crate) async fn raise(
         .bind(tenant).bind(id).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO midas.alert_deliveries (tenant_id, id, alert_id, channel_id) SELECT $1, gen_random_uuid(), $2, id FROM midas.alert_channels")
         .bind(tenant).bind(id).execute(&mut *tx).await?;
+    let told: &[&str] = match severity {
+        Severity::Critical => &["critical", "warning"],
+        Severity::Warning => &["warning"],
+    };
+    queue_push(&mut *tx, tenant, id, told).await?;
     Ok(Raised::New(id))
+}
+
+/// For the browsers of the customer's operators that asked for alerts from one of these
+/// severities on. Whether they may know of this one is checked when it is sent.
+async fn queue_push(
+    tx: &mut PgConnection,
+    tenant: Uuid,
+    alert: Uuid,
+    from: &[&str],
+) -> std::result::Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO midas.push_deliveries (tenant_id, id, alert_id, subscription_id) SELECT $1, gen_random_uuid(), $2, s.id FROM midas.push_subscriptions s JOIN midas.tenant_memberships m ON m.operator_id = s.operator_id WHERE m.tenant_id = $1 AND m.enabled AND s.severity = ANY($3)")
+        .bind(tenant).bind(alert).bind(from).execute(&mut *tx).await?;
+    Ok(())
 }
 
 /// Opens alerts for warning and critical checks and resolves every other health alert.
@@ -242,7 +270,7 @@ pub(crate) fn backoff(attempts: i32) -> f64 {
     }
 }
 
-fn label(kind: &str) -> (&'static str, &'static str) {
+pub(crate) fn label(kind: &str) -> (&'static str, &'static str) {
     match kind {
         OFFLINE => ("Az eszköz nem elérhető", "Device offline"),
         "health.services" => ("Leállt szolgáltatás", "Stopped service"),
