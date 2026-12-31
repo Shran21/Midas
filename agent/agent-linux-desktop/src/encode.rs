@@ -53,7 +53,8 @@ const KINDS: [Kind; 5] = [
         element: "openh264enc",
         vendor: "",
         hardware: false,
-        settings: "usage-type=screen rate-control=bitrate complexity=low \
+        // Its way for screens sends a whole picture after every large change, whatever is set.
+        settings: "usage-type=camera rate-control=bitrate complexity=low \
                    gop-size=100000 scene-change-detection=false",
         bitrate: ("bitrate", 1),
     },
