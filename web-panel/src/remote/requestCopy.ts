@@ -6,6 +6,8 @@ const hu = {
     "A bejelentkezett felhasználó a saját gépén látja a nevedet, a szervezetet és a kért műveleteket, és ő dönt. Válasz nélkül a kérés 60 másodperc után lejár.",
   normal: "Távoli vezérlés kérése",
   administrative: "Rendszergazdai távvezérlés kérése",
+  linux:
+    "Linux-asztalon normál távvezérlés kérhető. Rendszergazdai munkához a terminál, fájlokhoz a háttéreszközök használhatók.",
   uac: "Windows rendszergazdai engedélykérések (UAC) kezelése",
   clipboard: "Vágólap (szöveg) mindkét irányban",
   upload: "Fájlküldés a gépre",
@@ -84,6 +86,8 @@ const en: {
     "The signed-in user sees your name, your organisation and the requested actions on their computer, and decides. Without an answer, the request expires after 60 seconds.",
   normal: "Request remote control",
   administrative: "Request administrative remote control",
+  linux:
+    "A Linux desktop can be asked for ordinary remote control. Use the terminal for administrative work and the background tools for files.",
   uac: "Handle Windows administrator prompts (UAC)",
   clipboard: "Clipboard (text) both ways",
   upload: "Send files to the device",

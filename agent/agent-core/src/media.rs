@@ -14,8 +14,8 @@ pub mod peer;
 pub mod run;
 #[cfg(feature = "webrtc")]
 pub mod session;
-#[cfg(all(test, feature = "webrtc"))]
-mod testing;
+#[cfg(all(any(test, feature = "testing"), feature = "webrtc"))]
+pub mod testing;
 pub mod transfer;
 #[cfg(feature = "webrtc")]
 pub mod turn;

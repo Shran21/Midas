@@ -172,11 +172,14 @@ export function RequestButtons({
     }
   };
   const disabled = busy || blocked;
+  // A Linux desktop has only ordinary support: no administrators' desktop, clipboard or files.
+  const windows = device.platform === "windows";
   return (
     <section className="remote-request" aria-labelledby={`${id}-title`}>
       <h3 id={`${id}-title`}>{c.title}</h3>
       <p className="muted">{c.intro}</p>
-      {device.permissions.includes("remote.uac.interact") && (
+      {!windows && <p className="muted">{c.linux}</p>}
+      {windows && device.permissions.includes("remote.uac.interact") && (
         <label className="remote-check-uac">
           <input
             type="checkbox"
@@ -190,8 +193,8 @@ export function RequestButtons({
           {c.uac}
         </label>
       )}
-      {TRANSFER_PERMISSIONS.filter(([, permission]) =>
-        device.permissions.includes(permission),
+      {TRANSFER_PERMISSIONS.filter(
+        ([, permission]) => windows && device.permissions.includes(permission),
       ).map(([kind]) => (
         <label key={kind} className="remote-check-uac">
           <input
@@ -216,7 +219,7 @@ export function RequestButtons({
         >
           {busy ? c.sending : c.normal}
         </button>
-        {device.permissions.includes("remote.admin") && (
+        {windows && device.permissions.includes("remote.admin") && (
           <button
             type="button"
             className="button"

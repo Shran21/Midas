@@ -26,7 +26,7 @@ const DATAGRAM: usize = 2048;
 /// apply both ways; the bandwidth limit applies to the agent's packets, behind a bounded buffer,
 /// like the uplink of a busy office line.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Impairment {
+pub struct Impairment {
     /// One-way delay.
     pub delay: Duration,
     /// Each packet's delay varies by up to this much either way.
@@ -62,17 +62,17 @@ fn insert(queue: &mut VecDeque<Delayed>, packet: Delayed) {
 }
 
 /// A browser stand-in: offers to receive video and opens a data channel, over loopback UDP.
-pub(crate) struct Browser {
-    pub(crate) rtc: Rtc,
+pub struct Browser {
+    pub rtc: Rtc,
     socket: UdpSocket,
     local: SocketAddr,
-    pub(crate) frames: Vec<Vec<u8>>,
-    pub(crate) messages: Vec<Vec<u8>>,
+    pub frames: Vec<Vec<u8>>,
+    pub messages: Vec<Vec<u8>>,
     /// What arrived on the `transfer` channel.
-    pub(crate) transfers: Vec<Vec<u8>>,
+    pub transfers: Vec<Vec<u8>>,
     channel: Option<ChannelId>,
     transfer: Option<ChannelId>,
-    pub(crate) open: bool,
+    pub open: bool,
     buffer: Vec<u8>,
     impairment: Impairment,
     inbound: VecDeque<Delayed>,
@@ -83,12 +83,12 @@ pub(crate) struct Browser {
     clock: Instant,
     random: u64,
     /// Packets the impairment dropped, by direction: from the agent, to the agent.
-    pub(crate) dropped: (u64, u64),
+    pub dropped: (u64, u64),
 }
 
 impl Browser {
     /// A browser whose only candidate is a host address on `ip`.
-    pub(crate) fn offer_on(ip: IpAddr) -> (Self, String, SdpPendingOffer) {
+    pub fn offer_on(ip: IpAddr) -> (Self, String, SdpPendingOffer) {
         crypto();
         let socket = UdpSocket::bind((ip, 0)).unwrap();
         socket.set_nonblocking(cfg!(windows)).unwrap();
@@ -127,7 +127,7 @@ impl Browser {
     }
 
     /// Changes the network from now on; packets already on their way keep their timing.
-    pub(crate) fn impair(&mut self, impairment: Impairment) {
+    pub fn impair(&mut self, impairment: Impairment) {
         self.impairment = impairment;
     }
 
@@ -257,7 +257,7 @@ impl Browser {
     }
 
     /// Handles every datagram that arrives within a few milliseconds, like a browser would.
-    pub(crate) fn step(&mut self) {
+    pub fn step(&mut self) {
         let until = Instant::now() + Duration::from_millis(5);
         loop {
             self.release();
@@ -285,14 +285,14 @@ impl Browser {
         }
     }
 
-    pub(crate) fn send_transfer(&mut self, message: &[u8]) -> bool {
+    pub fn send_transfer(&mut self, message: &[u8]) -> bool {
         let Some(mut channel) = self.transfer.and_then(|id| self.rtc.channel(id)) else {
             return false;
         };
         channel.write(false, message).unwrap_or(false)
     }
 
-    pub(crate) fn send(&mut self, message: &[u8]) -> bool {
+    pub fn send(&mut self, message: &[u8]) -> bool {
         let Some(mut channel) = self.channel.and_then(|id| self.rtc.channel(id)) else {
             return false;
         };
@@ -300,7 +300,7 @@ impl Browser {
     }
 }
 
-pub(crate) fn software() -> Vec<Encoder> {
+pub fn software() -> Vec<Encoder> {
     vec![Encoder {
         name: "software".into(),
         kind: Kind::Software,
@@ -310,7 +310,7 @@ pub(crate) fn software() -> Vec<Encoder> {
 }
 
 /// A minimal Annex B keyframe: SPS, PPS and an IDR slice with filler payload.
-pub(crate) fn keyframe(seed: u8) -> Vec<u8> {
+pub fn keyframe(seed: u8) -> Vec<u8> {
     let mut frame = vec![0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x1f, 0x8c, 0x8d, 0x40];
     frame.extend([0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80]);
     frame.extend([0, 0, 0, 1, 0x65, 0x88, 0x84]);
@@ -318,14 +318,14 @@ pub(crate) fn keyframe(seed: u8) -> Vec<u8> {
     frame
 }
 
-pub(crate) fn connect(encoders: Vec<Encoder>) -> (Browser, Peer, Vec<PeerEvent>) {
+pub fn connect(encoders: Vec<Encoder>) -> (Browser, Peer, Vec<PeerEvent>) {
     let localhost = IpAddr::V4(Ipv4Addr::LOCALHOST);
     let socket = UdpSocket::bind((localhost, 0)).unwrap();
     connect_with(encoders, localhost, socket, &[localhost], None)
 }
 
 /// Connects a browser on `browser` to an agent answering on `socket` with `hosts` and `relay`.
-pub(crate) fn connect_with(
+pub fn connect_with(
     encoders: Vec<Encoder>,
     browser: IpAddr,
     socket: UdpSocket,

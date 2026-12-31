@@ -13,6 +13,8 @@ workspace = true
 [features]
 # The WebRTC side of remote support; only agents that serve remote support need it.
 webrtc = ["dep:str0m", "dep:hmac", "dep:md-5", "dep:sha1"]
+# A stand-in for the browser, for the trials of other crates.
+testing = []
 
 [dependencies]
 futures-util.workspace = true

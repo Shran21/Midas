@@ -29,6 +29,9 @@ serde_json.workspace = true
 uuid.workspace = true
 x11rb.workspace = true
 
+[target.'cfg(unix)'.dev-dependencies]
+midas-agent-core = { path = "../agent-core", version = "0.1.0", features = ["testing", "webrtc"] }
+
 [package.metadata.deb]
 name = "midas-agent-desktop"
 maintainer = "MIDAS maintainers"

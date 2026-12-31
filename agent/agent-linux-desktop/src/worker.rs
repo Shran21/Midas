@@ -226,3 +226,102 @@ fn stream(
         std::thread::sleep(encoding.interval().saturating_sub(started.elapsed()));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use midas_agent_core::{
+        companion::receive,
+        media::{
+            adapt::Profile,
+            link::command_message,
+            run::run,
+            session::Transport,
+            testing::{connect, software},
+        },
+    };
+    use x11rb::{connection::Connection, protocol::xproto::ConnectionExt};
+
+    use super::*;
+
+    /// From a browser's connection to the screen and back, with everything between them but the
+    /// question, which the service's own trial asks.
+    #[test]
+    fn a_browser_sees_the_screen_and_moves_its_pointer() {
+        let _alone = crate::x11::ALONE.lock().unwrap_or_else(|e| e.into_inner());
+        if Screen::open().is_err() || !crate::encode::available() {
+            assert!(
+                std::env::var_os("MIDAS_TEST_X11").is_none(),
+                "nothing to show"
+            );
+            println!("skipped: no X server or no encoder");
+            return;
+        }
+        let (service, desktop) = UnixStream::pair().unwrap();
+        let writer: Writer = Arc::new(Mutex::new(desktop.try_clone().unwrap()));
+        let mut heard = desktop;
+        let mut session = Session::begin(writer).unwrap();
+        let companion = std::thread::spawn(move || {
+            while let Ok((MEDIA, body)) = receive(&mut heard) {
+                assert!(session.take(&body));
+            }
+            // The session ends here, with the connection.
+        });
+
+        let (mut browser, peer, _) = connect(software());
+        let transport = Transport::new(peer, Profile::Text, (1280, 800), Instant::now());
+        let (sender, frames) = mpsc::sync_channel(64);
+        let mut incoming = service.try_clone().unwrap();
+        std::thread::spawn(move || {
+            while let Ok((MEDIA, body)) = receive(&mut incoming) {
+                if body != KEEPALIVE_MESSAGE && sender.send(body).is_err() {
+                    return;
+                }
+            }
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let (stopped, mut outgoing) = (stop.clone(), service.try_clone().unwrap());
+        let running = std::thread::spawn(move || {
+            let deliver =
+                |command: Command| send(&mut outgoing, MEDIA, &command_message(&command)).is_ok();
+            run(transport, &frames, deliver, &stopped, &Arc::default());
+        });
+
+        let until = Instant::now() + Duration::from_secs(20);
+        while browser.frames.is_empty() {
+            assert!(Instant::now() < until, "no picture: {:?}", browser.messages);
+            browser.step();
+        }
+        let picture = &browser.frames[0];
+        let holds = |part: u8| {
+            picture
+                .windows(4)
+                .any(|bytes| bytes[..3] == [0, 0, 1] && bytes[3] & 0x1f == part)
+        };
+        assert!(holds(7) && holds(5), "the first picture stands by itself");
+
+        let (watcher, number) = x11rb::connect(None).unwrap();
+        let screen = &watcher.setup().roots[number];
+        let (width, height) = (screen.width_in_pixels, screen.height_in_pixels);
+        let place = || {
+            let pointer = watcher.query_pointer(screen.root).unwrap().reply().unwrap();
+            (pointer.root_x, pointer.root_y)
+        };
+        let wanted = ((width - 1) as i16, (height - 1) as i16);
+        while place() != wanted {
+            assert!(
+                Instant::now() < until,
+                "the pointer stayed at {:?}",
+                place()
+            );
+            browser.send(br#"{"type":"pointer","x":1.0,"y":1.0,"buttons":0}"#);
+            browser.step();
+        }
+
+        stop.store(true, Ordering::Release);
+        running.join().unwrap();
+        service.shutdown(std::net::Shutdown::Both).unwrap();
+        companion.join().unwrap();
+    }
+}

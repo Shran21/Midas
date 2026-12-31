@@ -342,6 +342,10 @@ fn spare_key(connection: &RustConnection) -> std::result::Result<Option<u8>, Rep
     Ok(free.map(|at| first + at as u8))
 }
 
+/// There is one pointer and one keyboard, so the trials take turns.
+#[cfg(test)]
+pub static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use midas_agent_core::media::{
@@ -380,6 +384,7 @@ mod tests {
     /// On a real X server, as CI starts one; without any it has nothing to try.
     #[test]
     fn a_window_is_seen_and_gets_what_is_typed() {
+        let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(mut screen) = Screen::open() else {
             assert!(std::env::var_os("MIDAS_TEST_X11").is_none(), "no X server");
             println!("skipped: no X server");
