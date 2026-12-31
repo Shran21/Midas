@@ -79,8 +79,8 @@ sudo midas-setup customer delete --id <azonosító> --name "<pontos név>"
 ```
 
 1. **Előtte** töröld az agentet az ügyfél gépeiről, vagy add át az eltávolítást az ügyfélnek. A törölt ügyfél agentje többé nem tud kapcsolódni, de a gépen marad.
-2. Az `export` soronként egy JSON-objektumot ír: a táblát és a sort. A tárolt titkok (csatornák címe, csatlakozási csomag, beiratkozási kód) kimaradnak. A kezelőkről csak az azonosító és a név kerül bele. A fájlt csak rendszergazda olvashatja; biztonságos úton add át, majd töröld. A csomagtár telepítői a szerver `packages/<azonosító>` mappájában vannak.
-3. A `delete` a törlés idejére leállítja a szervert. Mindent egyszerre töröl, vagy hibánál semmit; a csomagtár mappáját is. A platformnaplóban az azonosító, a bejegyzések száma és az utolsó lenyomat marad. **Nem vonható vissza.**
+2. Az `export` soronként egy JSON-objektumot ír: a táblát és a sort. A tárolt titkok (csatornák címe, csatlakozási csomag, beiratkozási kód) kimaradnak. A kezelőkről csak az azonosító és a név kerül bele. A fájlt csak rendszergazda olvashatja; biztonságos úton add át, majd töröld. A csomagtár telepítői a szerver `packages/<azonosító>` mappájában vannak. A [felvételek](felvetel.md) sincsenek benne: a szerveren titkosítva állnak, és csak a panelen, a törlés előtt nézhetők meg.
+3. A `delete` a törlés idejére leállítja a szervert. Mindent egyszerre töröl, vagy hibánál semmit; a csomagok és a felvételek mappáját is. A platformnaplóban az azonosító, a bejegyzések száma és az utolsó lenyomat marad. **Nem vonható vissza.**
 4. A mentésekben az adat a ritkításig megmarad: alapbeállítással legfeljebb nyolc hétig. A máshova tett példányokat külön kell törölni.
 5. Ha a szervert egy törlés előtti mentésből állítják vissza, az ügyfél is visszatér. A törlést **meg kell ismételni**, ezért a törölt azonosítókat jegyezd fel a szerveren kívül.
 6. Az ellenőrzőpontok összevetése `DELETED` sorral jelzi a törlést, és addig eltérésként kezeli, amíg az ellenőr a `--deleted <azonosító>` kapcsolóval el nem ismeri: [audit](audit.md).
@@ -221,8 +221,8 @@ sudo midas-setup customer delete --id <number> --name "<exact name>"
 ```
 
 1. **Before that**, remove the agent from the customer's devices, or hand the removal over to the customer. The agent of a deleted customer can no longer connect but stays on the device.
-2. `export` writes one JSON object a line: the table and the row. Stored secrets (addresses of channels, join packages, enrolment codes) are left out. Of operators it holds only number and name. Only administrators can read the file; hand it over safely, then delete it. The installers of the package library are in the server's `packages/<number>` folder.
-3. `delete` stops the server while it works. It deletes everything at once, or nothing if it fails; the package folder as well. The platform log keeps the number, the count of entries and the last digest. **It cannot be undone.**
+2. `export` writes one JSON object a line: the table and the row. Stored secrets (addresses of channels, join packages, enrolment codes) are left out. Of operators it holds only number and name. Only administrators can read the file; hand it over safely, then delete it. The installers of the package library are in the server's `packages/<number>` folder. [Recordings](felvetel.md#english) are not in it either: they are encrypted on the server and can be watched only in the panel, before the deletion.
+3. `delete` stops the server while it works. It deletes everything at once, or nothing if it fails; the folders of packages and recordings as well. The platform log keeps the number, the count of entries and the last digest. **It cannot be undone.**
 4. The data stays in the backups until they are thinned out: at most eight weeks with the default settings. Copies taken elsewhere have to be deleted separately.
 5. If the server is restored from a backup made before the deletion, the customer returns too. The deletion **has to be repeated**, so note the deleted numbers outside the server.
 6. The comparison with the checkpoints shows the deletion in a `DELETED` line and treats it as a difference until the auditor acknowledges it with `--deleted <number>`: [audit](audit.md#external-checkpoints).

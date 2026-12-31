@@ -146,6 +146,17 @@ pub async fn verify(database: &Database, admin: &mut PgConnection) {
         claim(&helper, tenant, &json!("12")).await.0,
         StatusCode::BAD_REQUEST
     );
+    // During an emergency stop nobody new comes in; the code stays good for afterwards.
+    let stop = format!("/api/tenants/{tenant}/emergency-stop");
+    let reason = Some(json!({"reason": "trial"}));
+    let started = call(&panel, "POST", &stop, Some(&helper), reason, &[]).await;
+    assert!(started.0.is_success(), "{}", started.1);
+    assert_eq!(
+        claim(&helper, tenant, &first["code"]).await.0,
+        StatusCode::LOCKED
+    );
+    let lifted = call(&panel, "DELETE", &stop, Some(&helper), None, &[]).await;
+    assert!(lifted.0.is_success(), "{}", lifted.1);
     let (status, taken) = claim(&helper, tenant, &first["code"]).await;
     assert_eq!(status, StatusCode::CREATED, "{taken}");
     assert_eq!(taken["name"], "HOME-PC");

@@ -77,6 +77,24 @@ COMMIT;\n"
     sql
 }
 
+/// What the server keeps of a customer outside the database. All are tried, whatever stays.
+fn delete_files(state: &std::path::Path, tenant: Uuid) -> Result<()> {
+    let mut stayed = Vec::new();
+    for kind in ["packages", "recordings"] {
+        let folder = state.join(kind).join(tenant.to_string());
+        match std::fs::remove_dir_all(&folder) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                stayed.push(format!("{} stayed: {error}", folder.display()));
+            }
+            _ => {}
+        }
+    }
+    match stayed.is_empty() {
+        true => Ok(()),
+        false => Err(stayed.join("; ")),
+    }
+}
+
 impl Layout {
     pub fn customers(&self) -> Result<Vec<Customer>> {
         system::supported()?;
@@ -162,16 +180,7 @@ impl Layout {
         // No agent of the customer may write anything while its rows go.
         system::stop(system::SERVER)?;
         let deleted = self.cluster(&settings).sql("midas", &sql);
-        let packages = self.state.join("packages").join(id.to_string());
-        let removed = match deleted {
-            Ok(_) => match std::fs::remove_dir_all(&packages) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    Err(format!("{} stayed: {error}", packages.display()))
-                }
-                _ => Ok(()),
-            },
-            Err(error) => Err(error),
-        };
+        let removed = deleted.and_then(|_| delete_files(&self.state, id));
         system::restart(system::SERVER)?;
         removed
     }
@@ -180,6 +189,27 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installers_and_films_go_with_their_customer_only() {
+        let state = std::env::temp_dir().join(format!("midas-leaving-{}", Uuid::new_v4()));
+        let [leaving, staying] = [Uuid::from_u128(1), Uuid::from_u128(2)];
+        for tenant in [leaving, staying] {
+            for kind in ["packages", "recordings"] {
+                let folder = state.join(kind).join(tenant.to_string()).join("one");
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join("000.sealed"), b"x").unwrap();
+            }
+        }
+        delete_files(&state, leaving).unwrap();
+        delete_files(&state, leaving).unwrap();
+        for kind in ["packages", "recordings"] {
+            assert!(!state.join(kind).join(leaving.to_string()).exists());
+            let left = state.join(kind).join(staying.to_string()).join("one");
+            assert!(left.join("000.sealed").exists());
+        }
+        std::fs::remove_dir_all(&state).unwrap();
+    }
 
     #[test]
     fn a_deletion_names_one_customer_everywhere_and_is_whole() {

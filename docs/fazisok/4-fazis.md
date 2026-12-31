@@ -53,7 +53,8 @@ Az átnézés összevetette az elfogadási feltételeket a megvalósítással, �
 ### Döntést kérő pontok a pilot előtt
 
 - **Szabályzatok:** a panelen csak a megőrzés, az agent frissítési köre, a karbantartási ablak és a felügyelet nélküli hozzáférés állítható. A többi szabályzat, például az offline riasztás késleltetése, csak API-n érhető el; az alapértékek használhatók.
-- **Kezelők címtáras belépése, egyedi szerepkörök, tartalék jelszavas belépés:** a szerverben megvannak, de sem a panelen, sem parancsból nem állíthatók be, ezért ma nem használhatók. Passkeyjel, helyreállító kódokkal és a három beépített szerepkörrel a pilot nélkülük is megy.
+- **Kezelők címtáras belépése:** azóta elkészült Entra ID-hoz és AD FS-hez ([5. fázis](5-fazis.md)); a pilothoz nem szükséges.
+- **Egyedi szerepkörök, tartalék jelszavas belépés:** a szerverben megvannak, de sem a panelen, sem parancsból nem állíthatók be, ezért ma nem használhatók. Passkeyjel, helyreállító kódokkal és a három beépített szerepkörrel a pilot nélkülük is megy.
 - **A tulajdonos kulcsai:** kiadói kulcs, kódaláíró tanúsítvány, csomagtároló címe és GPG-kulcsa, valamint a `release` környezet jóváhagyója.
 - **Windows Server 2016:** támogatása 2027. január 12-én véget ér, a pilotba nem ajánlott.
 
@@ -112,7 +113,8 @@ The review compared the acceptance criteria with the implementation, and searche
 ### Points to decide before the pilot
 
 - **Policies:** the panel sets only retention, the agent's update ring, maintenance windows and unattended access. The other policies, such as the delay of the offline alert, are reachable only through the API; the defaults are usable.
-- **Directory sign-in of operators, custom roles, fallback sign-in with a password:** the server has them, but neither the panel nor a command can set them up, so they cannot be used today. The pilot works without them, with passkeys, recovery codes and the three built-in roles.
+- **Directory sign-in of operators:** finished since then for Entra ID and AD FS ([phase 5](5-fazis.md#english)); the pilot does not need it.
+- **Custom roles, fallback sign-in with a password:** the server has them, but neither the panel nor a command can set them up, so they cannot be used today. The pilot works without them, with passkeys, recovery codes and the three built-in roles.
 - **The owner's keys:** publisher key, code-signing certificate, address and GPG key of the package repository, and the approver of the `release` environment.
 - **Windows Server 2016:** its support ends on January 12, 2027; not recommended for the pilot.
 

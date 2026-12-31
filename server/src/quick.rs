@@ -177,6 +177,7 @@ impl Enrollment {
         for permission in [Permission::RemoteView, Permission::RemoteControl] {
             may(&mut tx, tenant, identity.operator_id, device, permission).await?;
         }
+        self.halt.check(tenant)?;
         let lifetime = time::Duration::hours(HOURS);
         let certificate = self.authority.issue_for(&csr, tenant, device, lifetime)?;
         self.store(&mut tx, tenant, device, &certificate, lifetime)

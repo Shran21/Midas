@@ -20,6 +20,7 @@ Az indításhoz ok kell, passkey-megerősítés nem, hogy ne késleltesse a leá
 | Művelet | Leállításkor | Feloldás után |
 | --- | --- | --- |
 | Távsegítés, felügyelet nélküli elérés | azonnal véget ér | újra kérhető |
+| [Gyorssegítség](gyorssegitseg.md) kódja | nem váltható be | tíz percen belül beváltható, később új kód kell |
 | Terminál, fájlkezelő, folyamatok és szolgáltatások | bezárul, a benne futó program leáll | újra megnyitható |
 | Futó szkript | leáll a gyermekfolyamataival együtt | újra kell indítani |
 | Függő vagy bejelentett újraindítás | visszavonva | újra kell kérni |
@@ -69,6 +70,7 @@ Starting needs a reason but no passkey confirmation, so that nothing delays it. 
 | Operation | On the stop | After lifting |
 | --- | --- | --- |
 | Remote support, unattended access | ends at once | can be requested again |
+| Code of [quick support](gyorssegitseg.md#english) | cannot be used | can be used within its ten minutes; later a new one is needed |
 | Terminal, file manager, processes and services | closes, and the program running in it ends | can be opened again |
 | Running script | ends together with its child processes | has to be started again |
 | Pending or announced restart | withdrawn | has to be requested again |
