@@ -29,6 +29,10 @@ use super::{
 /// Datagrams larger than this are not WebRTC traffic.
 const DATAGRAM: usize = 2048;
 const STATS_INTERVAL: Duration = Duration::from_millis(500);
+/// Samples of one 20 ms Opus packet, and how far the count may be from the clock before the
+/// sound counts as interrupted: nothing arrives while the device plays nothing.
+const PACKET: u64 = 960;
+const GAP: u64 = 3 * PACKET;
 
 #[derive(Debug)]
 pub enum PeerError {
@@ -77,6 +81,9 @@ pub struct Peer {
     local: SocketAddr,
     encoders: Vec<Encoder>,
     video: Option<(Mid, Pt)>,
+    audio: Option<(Mid, Pt)>,
+    /// The time of the next sound packet, in samples since the start.
+    next_sound: u64,
     choice: Option<Choice>,
     channel: Option<ChannelId>,
     /// Clipboard and files, apart from input so bulk data never holds it up.
@@ -138,6 +145,23 @@ pub(super) fn receive_within(
     socket.recv_from(buffer)
 }
 
+/// Browsers align sound with the picture only when both belong to one stream; each media line
+/// comes with a stream name of its own here.
+fn one_stream(sdp: String) -> String {
+    let names: Vec<String> = sdp
+        .lines()
+        .filter_map(|line| line.strip_prefix("a=msid:")?.split(' ').next())
+        .map(str::to_owned)
+        .collect();
+    let Some((first, others)) = names.split_first() else {
+        return sdp;
+    };
+    others
+        .iter()
+        .filter(|name| name.len() > 8)
+        .fold(sdp, |sdp, name| sdp.replace(name.as_str(), first))
+}
+
 /// Answers `offer` on `socket`, advertising one host candidate per address in `hosts`, and with
 /// `relay` (allocated on the same socket) also the relayed and server-reflexive addresses.
 pub fn answer(
@@ -163,6 +187,7 @@ pub fn answer(
     let mut rtc = RtcConfig::new()
         .clear_codecs()
         .enable_h264(true)
+        .enable_opus(true, false)
         .enable_bwe(Some(Bitrate::kbps(1_000)))
         .set_stats_interval(Some(STATS_INTERVAL))
         .build(now);
@@ -192,6 +217,8 @@ pub fn answer(
         local,
         encoders,
         video: None,
+        audio: None,
+        next_sound: 0,
         choice: None,
         channel: None,
         transfer: None,
@@ -208,7 +235,7 @@ pub fn answer(
     };
     peer.pump()?;
     Ok(Answered {
-        answer: answer.to_sdp_string(),
+        answer: one_stream(answer.to_sdp_string()),
         peer,
     })
 }
@@ -319,6 +346,17 @@ impl Peer {
                     && matches!(added.direction, Direction::SendOnly | Direction::SendRecv) =>
             {
                 self.choose(added.mid)
+            }
+            Event::MediaAdded(added)
+                if added.kind == MediaKind::Audio
+                    && matches!(added.direction, Direction::SendOnly | Direction::SendRecv) =>
+            {
+                self.audio = self.rtc.writer(added.mid).and_then(|writer| {
+                    let opus = writer
+                        .payload_params()
+                        .find(|params| params.spec().codec == Codec::Opus)?;
+                    Some((added.mid, opus.pt()))
+                });
             }
             Event::ChannelOpen(id, label) if label == "transfer" => self.transfer = Some(id),
             Event::ChannelOpen(id, _) => self.channel = Some(id),
@@ -491,6 +529,27 @@ impl Peer {
         let micros = captured.saturating_duration_since(self.started).as_micros() as u64;
         let time = MediaTime::new(micros * 9 / 100, Frequency::NINETY_KHZ);
         let sent = writer.write(pt, captured, time, frame.to_vec()).is_ok();
+        self.pump()?;
+        Ok(sent)
+    }
+
+    /// Sends one Opus packet that was captured at `captured`. Packets follow each other by their
+    /// length, so uneven delivery is not heard; after a pause the clock counts again. Picture
+    /// and sound are stamped by the same clock, which is what the browser aligns them by.
+    pub fn send_sound(&mut self, packet: &[u8], captured: Instant) -> Result<bool, PeerError> {
+        let Some((mid, pt)) = self.audio else {
+            return Ok(false);
+        };
+        let Some(writer) = self.rtc.writer(mid) else {
+            return Ok(false);
+        };
+        let clock = captured.saturating_duration_since(self.started).as_micros() as u64 * 48 / 1000;
+        if self.next_sound.abs_diff(clock) > GAP {
+            self.next_sound = clock.max(self.next_sound);
+        }
+        let time = MediaTime::new(self.next_sound, Frequency::FORTY_EIGHT_KHZ);
+        self.next_sound += PACKET;
+        let sent = writer.write(pt, captured, time, packet.to_vec()).is_ok();
         self.pump()?;
         Ok(sent)
     }

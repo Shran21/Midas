@@ -581,33 +581,36 @@ pub async fn verify_attended(
     // window and the grant carry exactly what was asked.
     let with_transfer = || {
         let mut body = request("normal", false);
-        body["transfer"] = serde_json::json!({ "clipboard": true, "download": true });
+        body["transfer"] =
+            serde_json::json!({ "clipboard": true, "download": true, "audio": true });
         body
     };
-    sqlx::query("INSERT INTO midas.permission_overrides (tenant_id,id,operator_id,permission,effect) VALUES ($1,gen_random_uuid(),$2,'remote.files.download','deny')")
-        .bind(ctx.tenant).bind(operator).execute(&mut *admin).await.unwrap();
-    assert_eq!(
-        call(
-            ctx.app,
-            "POST",
-            &base,
-            Some(ctx.manager),
-            Some(with_transfer()),
-            &[]
-        )
-        .await
-        .0,
-        StatusCode::NOT_FOUND,
-        "downloads without remote.files.download"
-    );
-    sqlx::query("DELETE FROM midas.permission_overrides WHERE tenant_id=$1 AND operator_id=$2 AND permission='remote.files.download'")
-        .bind(ctx.tenant).bind(operator).execute(&mut *admin).await.unwrap();
+    for permission in ["remote.files.download", "remote.audio"] {
+        sqlx::query("INSERT INTO midas.permission_overrides (tenant_id,id,operator_id,permission,effect) VALUES ($1,gen_random_uuid(),$2,$3,'deny')")
+            .bind(ctx.tenant).bind(operator).bind(permission).execute(&mut *admin).await.unwrap();
+        assert_eq!(
+            call(
+                ctx.app,
+                "POST",
+                &base,
+                Some(ctx.manager),
+                Some(with_transfer()),
+                &[]
+            )
+            .await
+            .0,
+            StatusCode::NOT_FOUND,
+            "without {permission}"
+        );
+        sqlx::query("DELETE FROM midas.permission_overrides WHERE tenant_id=$1 AND operator_id=$2 AND permission=$3")
+            .bind(ctx.tenant).bind(operator).bind(permission).execute(&mut *admin).await.unwrap();
+    }
     let path = start(with_transfer()).await;
     let active = settled(ctx, &path, "waiting").await;
     assert_eq!(active["state"], "active", "{active}");
     assert_eq!(
         active["transfer"],
-        serde_json::json!({ "clipboard": true, "upload": false, "download": true })
+        serde_json::json!({ "clipboard": true, "upload": false, "download": true, "audio": true })
     );
     assert_eq!(
         broker.asked.lock().unwrap().last().unwrap().rights.transfer,
@@ -615,6 +618,7 @@ pub async fn verify_attended(
             clipboard: true,
             upload: false,
             download: true,
+            audio: true,
         }
     );
     // The agent's transfer reports reach the audit with what they are about, never content.

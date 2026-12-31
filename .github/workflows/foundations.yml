@@ -92,6 +92,10 @@ jobs:
       - name: Isolated SYSTEM broker access (Windows)
         if: runner.os == 'Windows'
         run: .github/scripts/check-broker-access.ps1
+      # Its output says whether this desktop could be captured or the test skipped itself.
+      - name: Picture of the desktop in quick support (Windows)
+        if: runner.os == 'Windows'
+        run: cargo test --workspace --lib --locked a_browser_sees -- --nocapture
       - name: Agent installer (Windows)
         if: runner.os == 'Windows'
         run: |

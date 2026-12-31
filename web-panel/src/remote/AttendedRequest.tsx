@@ -24,6 +24,7 @@ const TRANSFER_PERMISSIONS = [
   ["clipboard", "remote.clipboard"],
   ["upload", "remote.files.upload"],
   ["download", "remote.files.download"],
+  ["audio", "remote.audio"],
 ] as const satisfies readonly (readonly [keyof Transfer, string])[];
 
 /** A request the panel follows; the server keeps its state, the panel only reads it. */
@@ -194,7 +195,10 @@ export function RequestButtons({
         </label>
       )}
       {TRANSFER_PERMISSIONS.filter(
-        ([, permission]) => windows && device.permissions.includes(permission),
+        ([kind, permission]) =>
+          windows &&
+          device.permissions.includes(permission) &&
+          (kind !== "audio" || device.capabilities.includes("remote.audio")),
       ).map(([kind]) => (
         <label key={kind} className="remote-check-uac">
           <input

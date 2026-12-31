@@ -21,6 +21,7 @@ fn claims() -> Claims {
                 clipboard: true,
                 upload: false,
                 download: true,
+                audio: false,
             },
         },
         issued_at: 100,
@@ -149,6 +150,7 @@ fn transfer_rights_are_signed_and_absent_ones_stay_absent() {
             clipboard: false,
             upload: true,
             download: false,
+            audio: true,
         },
     ] {
         c.rights.transfer = transfer;

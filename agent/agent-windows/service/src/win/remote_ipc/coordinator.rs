@@ -411,6 +411,10 @@ impl Native for Coordinator {
         drain(&self.chat.said)
     }
 
+    fn audio(&self) -> bool {
+        true
+    }
+
     fn transfers(&self) -> Vec<Report> {
         self.runtime.block_on(async {
             let mut media = self.media.lock().await;

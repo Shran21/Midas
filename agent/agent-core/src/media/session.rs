@@ -16,8 +16,8 @@ use super::{
     adapt::{Controller, Limits, Profile, Settings, frame_size},
     link::{
         Assembler, Command, Desktop, Encoded, EncoderReport, LinkError, Monitors, is_monitors,
-        monitor_name_valid, read_desktop, read_encoder, read_monitors, read_sas_result,
-        read_transfer_reply,
+        is_sound, monitor_name_valid, read_desktop, read_encoder, read_monitors, read_sas_result,
+        read_sound, read_transfer_reply,
     },
     peer::{Peer, PeerError, PeerEvent},
 };
@@ -42,6 +42,10 @@ enum Control {
     /// Shows one monitor, or all of them without an `id`.
     Monitor {
         id: Option<String>,
+    },
+    /// Turns the sound on or off; off until the technician asks.
+    Sound {
+        on: bool,
     },
 }
 
@@ -82,6 +86,8 @@ pub struct Transport {
     /// What the grant allows besides picture and input.
     transfer: Rights,
     ledger: Ledger,
+    /// The technician listens; without that no sound leaves, whatever the worker sends.
+    listening: bool,
     /// The encoder the current source reports, which also sets the limits.
     encoder: Option<EncoderReport>,
     /// The last reported monitors, until the browser has them.
@@ -113,6 +119,7 @@ impl Transport {
             desktop: Desktop::User,
             transfer: Rights::NONE,
             ledger: Ledger::default(),
+            listening: false,
             encoder: None,
             monitors: None,
             last_probe: now,
@@ -252,6 +259,16 @@ impl Transport {
                 .send_transfer(&transfer::reply_message(&reply), binary);
             return Ok(());
         }
+        if is_sound(message) {
+            let Some(packet) = read_sound(message) else {
+                self.stop();
+                return Err(LinkError::Invalid);
+            };
+            if self.listening && self.transfer.audio {
+                let _ = self.peer.send_sound(packet, Instant::now());
+            }
+            return Ok(());
+        }
         let frame = match self.assembler.push(message) {
             Ok(frame) => frame,
             Err(error) => {
@@ -338,6 +355,12 @@ impl Transport {
             Ok(Control::Monitor { id }) => {
                 if id.as_deref().is_none_or(monitor_name_valid) {
                     self.commands.push_back(Command::Monitor(id));
+                }
+            }
+            Ok(Control::Sound { on }) => {
+                if self.transfer.audio && self.listening != on {
+                    self.listening = on;
+                    self.commands.push_back(Command::Listen(on));
                 }
             }
             Ok(Control::Profile { profile }) => {

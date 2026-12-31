@@ -90,6 +90,9 @@ export function Viewer({
   const [transferChannel, setTransferChannel] = useState<RTCDataChannel | null>(
     null,
   );
+  const [sound, setSound] = useState(false);
+  const [soundBlocked, setSoundBlocked] = useState(false);
+  const audible = request.transfer.audio;
   const transfers =
     request.transfer.clipboard ||
     request.transfer.upload ||
@@ -110,6 +113,7 @@ export function Viewer({
         const peer = new RTCPeerConnection({ iceServers });
         connection = peer;
         peer.addTransceiver("video", { direction: "recvonly" });
+        if (audible) peer.addTransceiver("audio", { direction: "recvonly" });
         const control = peer.createDataChannel("control");
         channel.current = control;
         control.onmessage = (event) => {
@@ -170,7 +174,7 @@ export function Viewer({
       setTransferChannel(null);
       connection?.close();
     };
-  }, [tenant, device.id, request.id, transfers]);
+  }, [tenant, device.id, request.id, transfers, audible]);
 
   const send = useCallback((message: object) => {
     const control = channel.current;
@@ -266,6 +270,24 @@ export function Viewer({
     if (!code) return;
     event.preventDefault();
     send({ type: "key", code, down });
+  };
+
+  // The device records nothing until this is on; the click also lets the browser play sound.
+  const listen = (on: boolean) => {
+    const element = video.current;
+    if (!element) return;
+    setSound(on);
+    setSoundBlocked(false);
+    element.muted = !on;
+    send({ type: "sound", on });
+    if (on)
+      element.play().catch(() => {
+        element.muted = true;
+        setSound(false);
+        setSoundBlocked(true);
+        send({ type: "sound", on: false });
+        void element.play().catch(() => undefined);
+      });
   };
 
   const choose = (next: "text" | "motion") => {
@@ -422,6 +444,21 @@ export function Viewer({
                 </option>
               ))}
             </select>
+          </div>
+        )}
+        {audible && (
+          <div className="remote-viewer-monitor">
+            <button
+              type="button"
+              className="button"
+              disabled={phase !== "live"}
+              onClick={() => listen(!sound)}
+            >
+              {sound ? c.soundOff : c.soundOn}
+            </button>
+            <p role="alert" hidden={!soundBlocked}>
+              {soundBlocked ? c.soundBlocked : ""}
+            </p>
           </div>
         )}
         <fieldset className="remote-viewer-profile">

@@ -178,6 +178,7 @@ async fn session(
         .filter(|name| {
             ![
                 midas_protocol::remote::CAPABILITY,
+                midas_protocol::remote::AUDIO_CAPABILITY,
                 midas_protocol::script::CAPABILITY,
                 midas_protocol::restart::CAPABILITY,
                 midas_protocol::patches::CAPABILITY,
@@ -192,8 +193,11 @@ async fn session(
         })
         .cloned()
         .collect();
-    if settings.remote.is_some() {
+    if let Some(backend) = &settings.remote {
         capabilities.push(midas_protocol::remote::CAPABILITY.into());
+        if backend.audio() {
+            capabilities.push(midas_protocol::remote::AUDIO_CAPABILITY.into());
+        }
     }
     if settings.scripts.is_some() {
         capabilities.push(midas_protocol::script::CAPABILITY.into());

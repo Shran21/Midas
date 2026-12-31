@@ -45,6 +45,7 @@ zeroize.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true
+unsafe-libopus = "0.2"
 windows-service.workspace = true
 base64.workspace = true
 midas-private-folder = { path = "../../../shared/private-folder", version = "0.1.0" }

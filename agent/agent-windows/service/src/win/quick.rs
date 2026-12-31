@@ -23,7 +23,7 @@ use midas_agent_core::{
         capture::Rect,
         codec::{Encoder, Kind, Profile as H264Profile},
         input::Held,
-        link::{Command, sas_result_message, transfer_reply_message},
+        link::{Command, sas_result_message, sound_message, transfer_reply_message},
         peer::{Answered, answer},
         run::{Reports, run as serve_browser},
         session::Transport,
@@ -289,6 +289,10 @@ impl Native for Program {
         Ok(answer)
     }
 
+    fn audio(&self) -> bool {
+        true
+    }
+
     fn transfers(&self) -> Vec<Report> {
         lock(&self.0.reports).drain(..).collect()
     }
@@ -329,6 +333,7 @@ fn serve(transport: Transport, stop: &AtomicBool, reports: &Reports) {
     });
     let mut held = Held::default();
     let mut files: Option<blocking::Sender<Vec<u8>>> = None;
+    let mut sound: Option<super::audio::Listening> = None;
     let deliver = |command: Command| {
         match command {
             Command::Input(input) => inject(&mut held, input, &view),
@@ -347,6 +352,20 @@ fn serve(transport: Transport, stop: &AtomicBool, reports: &Reports) {
                     transfers(replies)
                 });
                 let _ = files.send(request);
+            }
+            Command::Listen(on) => {
+                sound = on.then(|| {
+                    let (packets, mut played) = mpsc::channel::<Vec<u8>>(16);
+                    let forward = sender.clone();
+                    std::thread::spawn(move || {
+                        while let Some(packet) = played.blocking_recv() {
+                            if forward.send(sound_message(&packet)).is_err() {
+                                return;
+                            }
+                        }
+                    });
+                    super::audio::listen(packets)
+                });
             }
             Command::Sas => {
                 let _ = sender.try_send(sas_result_message(false).to_vec());

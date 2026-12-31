@@ -24,8 +24,9 @@ use midas_agent_core::media::{
     files::Files,
     input::Held,
     link::{
-        Command, Desktop, KEEPALIVE_MESSAGE, command_message, desktop_message, read_command,
-        read_desktop, read_transfer_reply, sas_result_message, transfer_reply_message,
+        Command, Desktop, KEEPALIVE_MESSAGE, command_message, desktop_message, is_sound,
+        read_command, read_desktop, read_transfer_reply, sas_result_message, sound_message,
+        transfer_reply_message,
     },
     peer::{Answered, answer},
     run::{Reports, run as run_transport},
@@ -101,7 +102,8 @@ pub fn offer_message(
     message.push(
         u8::from(transfer.clipboard)
             | (u8::from(transfer.upload) << 1)
-            | (u8::from(transfer.download) << 2),
+            | (u8::from(transfer.download) << 2)
+            | (u8::from(transfer.audio) << 3),
     );
     message.extend_from_slice(sdp.as_bytes());
     message
@@ -171,13 +173,14 @@ fn read_offer(message: &[u8]) -> Option<Offer> {
         _ => return None,
     };
     let (&[flags], rest) = rest.split_first_chunk::<1>()?;
-    if flags >= 8 {
+    if flags >= 16 {
         return None;
     }
     let transfer = Transfer {
         clipboard: flags & 1 != 0,
         upload: flags & 2 != 0,
         download: flags & 4 != 0,
+        audio: flags & 8 != 0,
     };
     let sdp = String::from_utf8(rest.to_vec()).ok()?;
     (!sdp.is_empty() && sdp.len() <= midas_protocol::remote::MAX_SDP).then_some(Offer {
@@ -399,6 +402,7 @@ pub(in crate::win) fn transfers(replies: mpsc::Sender<Vec<u8>>) -> blocking::Sen
             clipboard: true,
             upload: true,
             download: true,
+            audio: false,
         };
         let mut files = Files::new(platform, home, folder);
         while let Ok(request) = requests.recv() {
@@ -432,6 +436,8 @@ where
     let mut tick = tokio::time::interval(KEEPALIVE);
     let (replies_sender, mut replies) = mpsc::channel::<Vec<u8>>(64);
     let mut files: Option<blocking::Sender<Vec<u8>>> = None;
+    let (sound_sender, mut sounds) = mpsc::channel::<Vec<u8>>(16);
+    let mut sound: Option<crate::win::audio::Listening> = None;
     let result = loop {
         tokio::select! {
             message = incoming.recv() => {
@@ -448,7 +454,10 @@ where
                         let _ = sender.send(request);
                     }
                     // Only the user worker handles the user's files and clipboard.
-                    (Some(Command::Transfer(_)), None) => {}
+                    (Some(Command::Transfer(_) | Command::Listen(_)), None) => {}
+                    (Some(Command::Listen(on)), Some(_)) => {
+                        sound = on.then(|| crate::win::audio::listen(sound_sender.clone()));
+                    }
                     (Some(command), _) => {
                         if commands.send(command).is_err() {
                             break Ok(());
@@ -459,6 +468,13 @@ where
             }
             Some(reply) = replies.recv() => {
                 if let Err(error) = send_all(&mut writer, &transfer_reply_message(&reply)).await {
+                    break Err(error);
+                }
+            }
+            Some(packet) = sounds.recv() => {
+                if sound.is_some()
+                    && let Err(error) = send_all(&mut writer, &sound_message(&packet)).await
+                {
                     break Err(error);
                 }
             }
@@ -482,6 +498,7 @@ where
             }
         }
     };
+    drop(sound);
     release(&mut held);
     let _ = commands.send(Command::Stop);
     drop(commands);
@@ -563,7 +580,7 @@ fn follow(
                 Command::Input(input) => inject(&mut held, input, &view),
                 Command::Release => release(&mut held),
                 // The transport side answers Ctrl+Alt+Del; a worker never acts on it.
-                Command::Sas | Command::Transfer(_) => {}
+                Command::Sas | Command::Transfer(_) | Command::Listen(_) => {}
                 Command::Monitor(chosen) => {
                     selection = select(chosen);
                     stream = None;
@@ -906,8 +923,9 @@ where
                     continue;
                 }
                 // Frames and the encoder report follow the picture's source; the user's transfer
-                // answers pass whichever desktop is shown.
+                // answers and the sound pass whichever desktop is shown.
                 if read_transfer_reply(&message).is_some()
+                    || is_sound(&message)
                     || !route(desktop, privileged.is_some()).frames_privileged
                 {
                     forward(&frames, message);
@@ -998,8 +1016,9 @@ where
                         (true, true)
                     }
                     Command::Keyframe | Command::Stop => (true, true),
-                    // Files and the clipboard belong to the user; never to the privileged worker.
-                    Command::Transfer(_) => (!vacant, false),
+                    // Files, the clipboard and the sound belong to the user; never to the
+                    // privileged worker.
+                    Command::Transfer(_) | Command::Listen(_) => (!vacant, false),
                     // Only with UAC rights, whose privileged worker handles the secure desktop
                     // that Ctrl+Alt+Del opens; the console session and Windows policy decide too.
                     Command::Sas => {
@@ -1088,7 +1107,7 @@ mod tests {
         // An unknown transfer flag is refused.
         let mut unknown = message.clone();
         let flags = unknown.len() - 4;
-        unknown[flags] = 8;
+        unknown[flags] = 16;
         assert_eq!(read_offer(&unknown), None);
         assert_eq!(read_offer(&with_relay[..with_relay.len() - 8]), None);
         assert_eq!(read_offer(&message[..5]), None);

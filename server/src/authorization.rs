@@ -43,6 +43,7 @@ permissions! {
     RemoteClipboard => ("remote.clipboard", false),
     RemoteFilesUpload => ("remote.files.upload", true),
     RemoteFilesDownload => ("remote.files.download", true),
+    RemoteAudio => ("remote.audio", false),
     TerminalExecute => ("terminal.execute", true),
     FilesRead => ("files.read", false),
     FilesWrite => ("files.write", true),
@@ -72,6 +73,7 @@ impl Permission {
                 | Self::RemoteClipboard
                 | Self::RemoteFilesUpload
                 | Self::RemoteFilesDownload
+                | Self::RemoteAudio
         )
     }
 }
@@ -168,6 +170,8 @@ pub struct Transfer {
     pub upload: bool,
     /// Files from the device to the operator.
     pub download: bool,
+    /// What the device plays; only agents that can send it understand such a grant.
+    pub audio: bool,
 }
 
 impl Transfer {
@@ -176,6 +180,7 @@ impl Transfer {
             (self.clipboard, Permission::RemoteClipboard),
             (self.upload, Permission::RemoteFilesUpload),
             (self.download, Permission::RemoteFilesDownload),
+            (self.audio, Permission::RemoteAudio),
         ]
         .into_iter()
         .filter_map(|(on, permission)| on.then_some(permission))
@@ -186,6 +191,7 @@ impl Transfer {
             clipboard: self.clipboard,
             upload: self.upload,
             download: self.download,
+            audio: self.audio,
         }
     }
 }

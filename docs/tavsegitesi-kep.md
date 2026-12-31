@@ -105,6 +105,19 @@ A vágólapot és a fájlátvitelt a kérés külön kéri, és mindhárom rész
 
 A REMOTE-08 szerint a vágólap tartalma és a fájlok tartalma nem kerül naplóba. A SEC-04 szerint minden átvitel auditba kerül (`remote.transfer`). Az agent-szolgáltatás kétmásodpercenként begyűjti az aktív munkamenet átviteleit, és jelenti a szervernek. A szerver csak az adott kapcsolat aktív kéréséhez tartozó jelentést fogadja el. Az auditban az irány (`clipboard_to_device`, `clipboard_from_device`, `upload`, `download`), az eredmény (`started`, `completed`, `failed`, `cancelled`, `interrupted`), fájlnál a név, a méret és a kész fájl SHA-256 lenyomata, hibánál az ok szerepel. A vágólapnál csak az irány; a szöveg és a hossza sem. Egy munkamenet legfeljebb 1000 átvitelt auditál; a hibás jelentés `malformed_report` eredménnyel kerül be.
 
+### Hang (MIDAS-091)
+
+A technikus hallhatja, amit a gép lejátszik, például egy hibajelzést vagy egy akadozó videót. A mikrofont az agent nem nyitja meg.
+
+- **Engedély:** külön jog (`remote.audio`), külön jelölőnégyzet a kérésben és külön sor a felhasználó ablakában. Az aláírt felhatalmazás is tartalmazza.
+- **Alapból néma.** A gép csak akkor kezdi felvenni a hangot, amikor a technikus a nézőben bekapcsolja. Kikapcsoláskor és a munkamenet végén a felvétel is leáll, nem csak a lejátszás.
+- **Út:** a bejelentkezett felhasználó segédje az alapértelmezett kimenetet hallgatja (WASAPI loopback), 48 kHz-es sztereóban. 20 ms-os Opus-csomagokat készít, nagyjából 64 kbit/s-mal. Hosszabb csendben nem megy adat. A csomagok a képpel azonos, titkosított kapcsolaton jutnak a böngészőbe.
+- **Szinkron:** a kép és a hang ugyanattól az órától kapja az időbélyegét, és egy adatfolyamhoz tartozik, ezért a böngésző össze tudja igazítani őket.
+- **Kimenet váltása:** ha a felhasználó másik hangszórót vagy fejhallgatót választ, a hang két másodpercen belül követi.
+- **Hol nincs?** Linuxon, felhasználó nélküli szerver-munkamenetben és régebbi agentnél. A panel ilyenkor nem kínálja fel, vagy nem szól semmi.
+
+A hangot a MIDAS nem tárolja.
+
 ### Chat (MIDAS-056)
 
 Az elfogadott munkamenet két résztvevője, a technikus és a bejelentkezett felhasználó, üzenetet válthat. A panel a néző alatt mutatja a beszélgetést: üzenetlista élő régióként, beviteli mező, Küldés gomb; az Enter küld, a Shift+Enter új sort kezd. A felhasználó a gépén, a távsegítés jelzőablakában válaszol. Az Üzenetek gomb nyitja meg a beszélgetést, a technikus első üzenete pedig magától kinyitja, de a fókuszt nem veszi el, csak a címsor villog.
@@ -235,6 +248,19 @@ The request asks for the clipboard and file transfer separately, and each of the
 - **Flow control:** data travels in 16 KiB pieces, and a sender keeps at most 1 MiB unacknowledged. The receiver acknowledges the offset it has written. The user worker's answers pass even while the secure desktop shows.
 
 Under REMOTE-08 clipboard and file contents are never logged. Under SEC-04 every transfer is audited (`remote.transfer`). The agent service collects the active session's transfers every two seconds and reports them to the server, which accepts a report only for its connection's active request. The audit holds the direction (`clipboard_to_device`, `clipboard_from_device`, `upload`, `download`), the result (`started`, `completed`, `failed`, `cancelled`, `interrupted`), for a file its name, size and the finished file's SHA-256 digest, and for a failure its reason. For the clipboard it holds only the direction; neither the text nor its length. One session audits at most 1000 transfers; a malformed report is recorded as `malformed_report`.
+
+### Sound (MIDAS-091)
+
+The technician can hear what the device plays, such as an error sound or a stuttering video. The agent never opens the microphone.
+
+- **Permission:** a right of its own (`remote.audio`), a checkbox of its own in the request and a line of its own in the user's window. The signed grant carries it too.
+- **Silent by default.** The device starts to record sound only when the technician turns it on in the viewer. Turning it off and the end of the session stop the recording as well, not only the playback.
+- **Path:** the signed-in user's worker listens to the default output (WASAPI loopback) in 48 kHz stereo. It makes Opus packets of 20 ms at about 64 kbit/s. Longer silence sends nothing. The packets reach the browser on the same encrypted connection as the picture.
+- **Synchronization:** picture and sound take their time stamps from the same clock and belong to one stream, so the browser can align them.
+- **Changed output:** when the user picks another loudspeaker or headphones, the sound follows within two seconds.
+- **Where not?** On Linux, in a server session without a user and with older agents. The panel then does not offer it, or nothing is heard.
+
+MIDAS does not store the sound.
 
 ### Chat (MIDAS-056)
 

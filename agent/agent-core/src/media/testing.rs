@@ -10,6 +10,7 @@ use str0m::{
     Candidate, Event, Input, Output, Rtc, RtcConfig,
     change::{SdpAnswer, SdpPendingOffer},
     channel::ChannelId,
+    format::Codec,
     media::{Direction, MediaKind},
     net::{Protocol, Receive},
 };
@@ -67,6 +68,8 @@ pub struct Browser {
     socket: UdpSocket,
     local: SocketAddr,
     pub frames: Vec<Vec<u8>>,
+    /// Sound packets with their time in samples.
+    pub sounds: Vec<(u64, Vec<u8>)>,
     pub messages: Vec<Vec<u8>>,
     /// What arrived on the `transfer` channel.
     pub transfers: Vec<Vec<u8>>,
@@ -96,11 +99,13 @@ impl Browser {
         let mut rtc = RtcConfig::new()
             .clear_codecs()
             .enable_h264(true)
+            .enable_opus(true, false)
             .build(Instant::now());
         rtc.add_local_candidate(Candidate::host(local, "udp").unwrap())
             .unwrap();
         let mut change = rtc.sdp_api();
         change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        change.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None);
         let channel = change.add_channel("control".into());
         let transfer = change.add_channel("transfer".into());
         let (offer, pending) = change.apply().unwrap();
@@ -109,6 +114,7 @@ impl Browser {
             socket,
             local,
             frames: Vec::new(),
+            sounds: Vec::new(),
             messages: Vec::new(),
             transfers: Vec::new(),
             channel: Some(channel),
@@ -239,6 +245,11 @@ impl Browser {
                 Output::Transmit(t) => {
                     let contents = t.contents.to_vec();
                     self.transmit(contents, t.destination);
+                }
+                Output::Event(Event::MediaData(data))
+                    if data.params.spec().codec == Codec::Opus =>
+                {
+                    self.sounds.push((data.time.numer(), data.data.to_vec()));
                 }
                 Output::Event(Event::MediaData(data)) => self.frames.push(data.data.to_vec()),
                 Output::Event(Event::ChannelOpen(..)) => self.open = true,

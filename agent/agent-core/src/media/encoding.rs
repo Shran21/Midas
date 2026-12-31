@@ -89,6 +89,7 @@ impl<B: Backend> Encoding<B> {
             | Command::Release
             | Command::Sas
             | Command::Transfer(_)
+            | Command::Listen(_)
             // A new selection opens a new stream.
             | Command::Monitor(_) => {}
             Command::Settings(settings) => {

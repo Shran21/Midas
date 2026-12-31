@@ -28,6 +28,10 @@ const TRANSFER_REPLY: u8 = 12;
 const ENCODER: u8 = 13;
 const MONITOR: u8 = 14;
 const MONITORS: u8 = 15;
+const LISTEN: u8 = 16;
+const SOUND: u8 = 17;
+/// Bytes of one Opus packet of 20 ms; far above what the encoder is set to.
+const SOUND_LIMIT: usize = 1275;
 /// Bytes of a monitor's device name, such as `\\.\DISPLAY1`.
 const MONITOR_NAME: usize = 32;
 const MONITOR_COUNT: usize = 16;
@@ -161,6 +165,8 @@ pub enum Command {
     Transfer(Vec<u8>),
     /// Shows one monitor by its device name, or every monitor together.
     Monitor(Option<String>),
+    /// Whether what the device plays is captured and sent.
+    Listen(bool),
 }
 
 /// An attached monitor as the technician can choose it.
@@ -255,6 +261,23 @@ pub fn read_encoder(message: &[u8]) -> Option<EncoderReport> {
     })
 }
 
+/// One Opus packet with 20 ms of what the device plays.
+pub fn sound_message(packet: &[u8]) -> Vec<u8> {
+    [&[SOUND], packet].concat()
+}
+
+/// Whether `message` carries sound, whatever is in it.
+pub fn is_sound(message: &[u8]) -> bool {
+    message.first() == Some(&SOUND)
+}
+
+pub fn read_sound(message: &[u8]) -> Option<&[u8]> {
+    match message {
+        [SOUND, packet @ ..] if (1..=SOUND_LIMIT).contains(&packet.len()) => Some(packet),
+        _ => None,
+    }
+}
+
 /// Whether `message` is a piece of an encoded frame.
 pub fn is_frame(message: &[u8]) -> bool {
     message.first() == Some(&FRAME)
@@ -327,6 +350,7 @@ pub fn command_message(command: &Command) -> Vec<u8> {
         Command::Release => vec![RELEASE],
         Command::Sas => vec![SAS],
         Command::Stop => vec![STOP],
+        Command::Listen(on) => vec![LISTEN, u8::from(*on)],
         Command::Transfer(request) => [&[TRANSFER], request.as_slice()].concat(),
         Command::Monitor(name) => {
             [&[MONITOR], name.as_deref().unwrap_or_default().as_bytes()].concat()
@@ -371,6 +395,7 @@ pub fn read_command(message: &[u8]) -> Option<Command> {
         [RELEASE] => Some(Command::Release),
         [SAS] => Some(Command::Sas),
         [STOP] => Some(Command::Stop),
+        [LISTEN, on @ (0 | 1)] => Some(Command::Listen(*on == 1)),
         [MONITOR] => Some(Command::Monitor(None)),
         [MONITOR, name @ ..] => {
             let name = std::str::from_utf8(name).ok()?;

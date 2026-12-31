@@ -91,7 +91,8 @@ impl Question {
                 | (u8::from(self.uac) << 1)
                 | (u8::from(self.transfer.clipboard) << 2)
                 | (u8::from(self.transfer.upload) << 3)
-                | (u8::from(self.transfer.download) << 4),
+                | (u8::from(self.transfer.download) << 4)
+                | (u8::from(self.transfer.audio) << 5),
         );
         for name in [&self.operator, &self.customer] {
             if name.is_empty() || name.len() > NAME_BYTES {
@@ -120,11 +121,12 @@ impl Question {
                 clipboard: flags & 4 != 0,
                 upload: flags & 8 != 0,
                 download: flags & 16 != 0,
+                audio: flags & 32 != 0,
             },
             seconds,
         };
         (bytes.is_empty()
-            && flags < 32
+            && flags < 64
             && !request.is_nil()
             && (1..=LONGEST_WAIT).contains(&seconds))
         .then_some(question)
@@ -198,6 +200,9 @@ pub fn texts(question: &Question, hungarian: bool) -> Texts {
         if question.transfer.download {
             lines.push("• letöltheti azokat a fájlokat, amelyekhez neked hozzáférésed van".into());
         }
+        if question.transfer.audio {
+            lines.push("• hallhatja, amit a géped lejátszik (a mikrofonodat nem)".into());
+        }
     } else {
         lines.push(format!("Organisation: {}", question.customer));
         lines.push(format!(
@@ -227,6 +232,9 @@ pub fn texts(question: &Question, hungarian: bool) -> Texts {
         }
         if question.transfer.download {
             lines.push("• download the files you can open".into());
+        }
+        if question.transfer.audio {
+            lines.push("• hear what your computer plays (not your microphone)".into());
         }
     }
     Texts {
@@ -353,6 +361,7 @@ mod tests {
                 clipboard: true,
                 upload: true,
                 download: true,
+                audio: true,
             },
             ..question.clone()
         };
@@ -361,7 +370,7 @@ mod tests {
             Some(everything)
         );
         let mut unknown = bytes.clone();
-        unknown[24] |= 32;
+        unknown[24] |= 64;
         assert_eq!(Question::decode(&unknown), None);
         for seconds in [0, LONGEST_WAIT + 1] {
             let encoded = Question {
@@ -439,6 +448,13 @@ mod tests {
                         ..Transfer::NONE
                     },
                     if hungarian { "letöltheti" } else { "download" },
+                ),
+                (
+                    Transfer {
+                        audio: true,
+                        ..Transfer::NONE
+                    },
+                    if hungarian { "hallhatja" } else { "hear" },
                 ),
             ] {
                 let shown = texts(

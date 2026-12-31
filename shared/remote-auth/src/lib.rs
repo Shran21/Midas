@@ -75,12 +75,15 @@ pub struct Transfer {
     pub upload: bool,
     /// Files from the device to the operator.
     pub download: bool,
+    /// What the device plays, for the operator to hear.
+    pub audio: bool,
 }
 impl Transfer {
     pub const NONE: Self = Self {
         clipboard: false,
         upload: false,
         download: false,
+        audio: false,
     };
 }
 
@@ -188,6 +191,8 @@ struct Wire {
     upload: bool,
     #[prost(bool, tag = "16")]
     download: bool,
+    #[prost(bool, tag = "17")]
+    audio: bool,
 }
 
 impl From<&Claims> for Wire {
@@ -212,6 +217,7 @@ impl From<&Claims> for Wire {
             clipboard: c.rights.transfer.clipboard,
             upload: c.rights.transfer.upload,
             download: c.rights.transfer.download,
+            audio: c.rights.transfer.audio,
         }
     }
 }
@@ -308,6 +314,7 @@ pub fn verify(key: &[u8; 32], grant: &SignedGrant) -> Result<VerifiedGrant, Erro
                 clipboard: wire.clipboard,
                 upload: wire.upload,
                 download: wire.download,
+                audio: wire.audio,
             },
         },
         issued_at: wire.issued_at,

@@ -40,6 +40,10 @@ pub trait Native: Send + Sync {
         let _ = (offer, relays);
         Err(Error::Target)
     }
+    /// Whether what the device plays can be sent, where the grant allows it.
+    fn audio(&self) -> bool {
+        false
+    }
     /// Clipboard and file transfers of the active session since the last call, for the audit.
     fn transfers(&self) -> Vec<Report> {
         Vec::new()
@@ -123,6 +127,10 @@ impl Backend {
             slot: Arc::new(Semaphore::new(1)),
             quiet: Quiet::default(),
         })
+    }
+
+    pub fn audio(&self) -> bool {
+        self.native.audio()
     }
 
     /// Names what has to wait while somebody is helped here.
@@ -603,6 +611,7 @@ impl Transport {
             },
             uac: request.uac,
             transfer: Transfer {
+                audio: request.audio,
                 clipboard: request.clipboard,
                 upload: request.upload,
                 download: request.download,

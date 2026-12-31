@@ -21,6 +21,9 @@ const hu = {
     monitor: { width: number; height: number; primary: boolean },
   ) =>
     `${number}. képernyő (${monitor.width} × ${monitor.height}${monitor.primary ? ", elsődleges" : ""})`,
+  soundOn: "Hang bekapcsolása",
+  soundOff: "Hang kikapcsolása",
+  soundBlocked: "A böngésző nem engedte lejátszani a hangot.",
   profile: "Képprofil",
   text: "Szöveg",
   motion: "Mozgás",
@@ -95,6 +98,9 @@ const en: {
   allMonitors: "All screens",
   oneMonitor: (number, monitor) =>
     `Screen ${number} (${monitor.width} × ${monitor.height}${monitor.primary ? ", primary" : ""})`,
+  soundOn: "Turn sound on",
+  soundOff: "Turn sound off",
+  soundBlocked: "The browser did not allow the sound to play.",
   profile: "Picture profile",
   text: "Text",
   motion: "Motion",

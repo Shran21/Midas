@@ -107,3 +107,20 @@ fn short_waits_do_not_round_up_to_the_system_tick() {
         "{shortest:?}"
     );
 }
+
+#[test]
+fn picture_and_sound_are_answered_as_one_stream() {
+    let (_, offer, _) = crate::media::testing::Browser::offer_on(IpAddr::from([127, 0, 0, 1]));
+    let socket = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    let hosts = [IpAddr::from([127, 0, 0, 1])];
+    let answered = answer(&offer, socket, &hosts, None, software(), Instant::now()).unwrap();
+    let names: Vec<_> = answered
+        .answer
+        .lines()
+        .filter_map(|line| line.strip_prefix("a=msid:"))
+        .map(|line| line.split_once(' ').unwrap())
+        .collect();
+    assert_eq!(names.len(), 2, "{}", answered.answer);
+    assert_eq!(names[0].0, names[1].0);
+    assert_ne!(names[0].1, names[1].1);
+}

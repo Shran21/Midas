@@ -14,6 +14,7 @@ const TRANSFER: Transfer = Transfer {
     clipboard: true,
     upload: false,
     download: true,
+    audio: true,
 };
 
 struct Broker {
@@ -184,6 +185,7 @@ impl Fixture {
                 clipboard: TRANSFER.clipboard,
                 upload: TRANSFER.upload,
                 download: TRANSFER.download,
+                audio: TRANSFER.audio,
             },
             key,
             broker,

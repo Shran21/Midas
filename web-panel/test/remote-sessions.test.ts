@@ -184,7 +184,7 @@ test("attended requests are read only for the expected request and session", () 
     id,
     mode: "administrative",
     uac: true,
-    transfer: { clipboard: true, upload: false, download: false },
+    transfer: { clipboard: true, upload: false, download: false, audio: false },
     os_session_id: "2",
     unattended: false,
     requester: "Trial Operator",
@@ -195,7 +195,7 @@ test("attended requests are read only for the expected request and session", () 
     id,
     mode: "administrative",
     uac: true,
-    transfer: { clipboard: true, upload: false, download: false },
+    transfer: { clipboard: true, upload: false, download: false, audio: false },
     os_session_id: "2",
     unattended: false,
     requester: "Trial Operator",
@@ -208,7 +208,12 @@ test("attended requests are read only for the expected request and session", () 
   assert.equal(
     readRequest({
       ...waiting,
-      transfer: { clipboard: "yes", upload: false, download: false },
+      transfer: {
+        clipboard: "yes",
+        upload: false,
+        download: false,
+        audio: false,
+      },
     }),
     null,
   );

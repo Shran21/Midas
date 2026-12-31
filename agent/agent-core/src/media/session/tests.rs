@@ -1,6 +1,9 @@
 use super::*;
 use crate::media::{
-    link::{MonitorInfo, desktop_message, frame_messages, monitors_message, sas_result_message},
+    link::{
+        MonitorInfo, desktop_message, frame_messages, monitors_message, sas_result_message,
+        sound_message,
+    },
     testing::{connect, keyframe, software},
 };
 
@@ -247,6 +250,7 @@ fn transfer_messages_pass_only_with_their_right_and_answers_come_back() {
         clipboard: true,
         upload: true,
         download: true,
+        audio: true,
     };
     let (mut browser, peer, _) = connect(software());
     let mut transport = Transport::new(peer, Profile::Text, (1920, 1080), Instant::now());
@@ -373,4 +377,55 @@ fn input_meant_for_the_old_desktop_never_reaches_the_new_one() {
         transport.worker_message(&message).unwrap();
     }
     assert!(pass(&mut transport, long, true) > 0, "the secure desktop");
+}
+
+#[test]
+fn sound_needs_the_grant_and_the_technicians_wish_and_stops_with_either() {
+    let hear = |allowed: bool| {
+        let (mut browser, peer, _) = connect(software());
+        let mut transport = Transport::new(peer, Profile::Text, (1280, 720), Instant::now());
+        transport.allow_transfer(Rights {
+            audio: allowed,
+            ..Rights::NONE
+        });
+        let mut wishes = Vec::new();
+        let mut play = |browser: &mut crate::media::testing::Browser, wish: Option<bool>| {
+            for round in 0..40u8 {
+                if round == 0
+                    && let Some(on) = wish
+                {
+                    browser.send(format!(r#"{{"type":"sound","on":{on}}}"#).as_bytes());
+                }
+                transport
+                    .worker_message(&sound_message(&[0xfc, round]))
+                    .unwrap();
+                transport
+                    .drive(Instant::now() + Duration::from_millis(10))
+                    .unwrap();
+                browser.step();
+                wishes.extend(
+                    commands(&mut transport)
+                        .into_iter()
+                        .filter(|command| matches!(command, Command::Listen(_))),
+                );
+            }
+            std::mem::take(&mut browser.sounds)
+        };
+        let until = Instant::now() + Duration::from_secs(10);
+        while !browser.open {
+            assert!(Instant::now() < until);
+            assert!(play(&mut browser, None).is_empty(), "nobody asked yet");
+        }
+        let heard = play(&mut browser, Some(true));
+        play(&mut browser, Some(false));
+        let after = play(&mut browser, None);
+        (heard, after, wishes)
+    };
+    let (heard, after, wishes) = hear(true);
+    assert!(heard.len() > 10, "{} packets", heard.len());
+    assert!(heard.windows(2).all(|pair| pair[1].0 - pair[0].0 == 960));
+    assert!(after.is_empty(), "sound after it was turned off");
+    assert_eq!(wishes, [Command::Listen(true), Command::Listen(false)]);
+    let (heard, after, wishes) = hear(false);
+    assert!(heard.is_empty() && after.is_empty() && wishes.is_empty());
 }
