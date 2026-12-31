@@ -1,5 +1,5 @@
-//! Who works at a graphical desktop of this machine, as systemd's logind tells it. Only X11 can
-//! be shown and controlled; other sessions are left out rather than offered in vain.
+//! Who works at a graphical desktop of this machine, as systemd's logind tells it. Text
+//! consoles and sign-ins from afar are left out: nobody there could be asked.
 
 use std::{collections::HashMap, sync::Mutex};
 
@@ -19,7 +19,7 @@ pub struct Desktop {
     pub name: String,
     pub user: u32,
     pub account: String,
-    /// Like `:0`; what the session's own processes call their screen.
+    /// Like `X11 :0`, for the technician.
     pub display: String,
     pub seat: String,
     pub since: String,
@@ -50,18 +50,22 @@ fn parse(text: &str) -> Vec<Desktop> {
                 .filter_map(|line| line.split_once('='))
                 .collect();
             let field = |name: &str| fields.get(name).copied().unwrap_or_default();
-            let shown = field("Type") == "x11"
+            let wayland = field("Type") == "wayland";
+            let shown = (wayland || field("Type") == "x11" && !field("Display").is_empty())
                 && field("Class") == "user"
                 && field("Remote") == "no"
-                && matches!(field("State"), "active" | "online")
-                && !field("Display").is_empty();
+                && matches!(field("State"), "active" | "online");
             shown.then(|| {
                 Some(Desktop {
                     session: number(field("Id"))?,
                     name: field("Id").to_owned(),
                     user: field("User").parse().ok()?,
                     account: field("Name").to_owned(),
-                    display: field("Display").to_owned(),
+                    display: if wayland {
+                        "Wayland".to_owned()
+                    } else {
+                        format!("X11 {}", field("Display"))
+                    },
                     seat: field("Seat").to_owned(),
                     since: field("Timestamp").to_owned(),
                     active: field("Active") == "yes",
@@ -136,7 +140,7 @@ pub fn wire(desktop: &Desktop, generation: Uuid) -> OsSession {
         id: desktop.session,
         generation: generation.as_bytes().to_vec(),
         presence: Presence::Occupied as i32,
-        station: format!("X11 {}", desktop.display),
+        station: desktop.display.clone(),
         account: desktop.account.clone(),
         console: desktop.active && desktop.seat == "seat0",
         locked: Some(desktop.locked),
@@ -156,10 +160,10 @@ Id=c1\nUser=120\nName=gdm\nTimestamp=x\nSeat=seat0\nDisplay=:9\nRemote=no\nType=
 Id=7\nUser=1002\nName=zita\nTimestamp=x\nSeat=seat0\nDisplay=:2\nRemote=no\nType=x11\nClass=user\nActive=no\nState=closing\nLockedHint=no\n";
 
     #[test]
-    fn only_x11_desktops_somebody_works_at_are_offered() {
+    fn only_desktops_somebody_works_at_are_offered() {
         let desktops = parse(ANSWER);
         let names: Vec<_> = desktops.iter().map(|one| one.account.as_str()).collect();
-        assert_eq!(names, ["anna", "bela"]);
+        assert_eq!(names, ["anna", "bela", "anna"]);
         let sessions: Vec<_> = Watch::default()
             .name(desktops)
             .iter()
@@ -171,6 +175,8 @@ Id=7\nUser=1002\nName=zita\nTimestamp=x\nSeat=seat0\nDisplay=:2\nRemote=no\nType
             (sessions[0].locked, sessions[1].locked),
             (Some(false), Some(true))
         );
+        let stations: Vec<_> = sessions.iter().map(|one| one.station.as_str()).collect();
+        assert_eq!(stations, ["X11 :0", "X11 :1", "Wayland"]);
         assert!(parse("").is_empty());
     }
 

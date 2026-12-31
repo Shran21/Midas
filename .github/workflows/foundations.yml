@@ -63,7 +63,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly xvfb
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly xvfb pipewire pipewire-bin wireplumber gstreamer1.0-pipewire gstreamer1.0-tools python3-gi gir1.2-glib-2.0
           Xvfb :99 -screen 0 1280x800x24 -nolisten tcp > /dev/null 2>&1 &
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
           echo "MIDAS_TEST_X11=1" >> "$GITHUB_ENV"
@@ -99,6 +99,9 @@ jobs:
           python .github/scripts/check-msi.py --install --signing target/signing.json
           python .github/scripts/check-windows-imports.py agent/agent-windows/service/imports.txt target/release/midas-agent.exe target/release/midas-tray.exe
         shell: bash
+      - name: Wayland portal (Linux)
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- /usr/bin/python3 .github/scripts/check-wayland-portal.py
       - name: Service hardening (Linux)
         if: runner.os == 'Linux'
         run: python .github/scripts/check-linux-unit.py

@@ -5,13 +5,14 @@ use std::{
     os::unix::net::UnixStream,
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
     },
     time::{Duration, Instant},
 };
 
 use midas_agent_core::{
-    companion::{MEDIA, send},
+    companion::{END, MEDIA, send},
     media::{
         adapt::Settings,
         capture::{Rect, Selection, view},
@@ -21,7 +22,12 @@ use midas_agent_core::{
     },
 };
 
-use crate::{encode::Encoder, x11::Screen};
+use crate::{
+    encode::Encoder,
+    portal,
+    screen::{Eyes, Hands},
+    x11::Screen,
+};
 
 pub type Writer = Arc<Mutex<UnixStream>>;
 
@@ -45,7 +51,9 @@ pub fn write(writer: &Writer, kind: u8, body: &[u8]) -> io::Result<()> {
 
 /// Ends when it is dropped: nothing is seen or typed after that.
 pub struct Session {
-    screen: Screen,
+    /// Not there yet while a Wayland desktop still asks its user what to share.
+    hands: Arc<Mutex<Option<Box<dyn Hands>>>>,
+    stop: Arc<AtomicBool>,
     held: Held,
     /// What the technician sees now; input for anything else has no place to go.
     shown: Arc<Mutex<Option<Rect>>>,
@@ -54,21 +62,27 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn begin(writer: Writer) -> io::Result<Self> {
-        let screen = Screen::open().map_err(failed)?;
-        let picture = Screen::open().map_err(failed)?;
+    pub fn begin(writer: Writer, wayland: bool) -> io::Result<Self> {
+        let hands: Arc<Mutex<Option<Box<dyn Hands>>>> = Arc::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (offered, stopped) = (hands.clone(), stop.clone());
         let (commands, received) = mpsc::channel();
         let shown: Arc<Mutex<Option<Rect>>> = Arc::default();
         let place = shown.clone();
         let capture = std::thread::Builder::new()
             .name("capture".into())
             .spawn(move || {
-                if let Err(error) = stream(&picture, &received, &writer, &place) {
+                let result = show(wayland, &offered, &stopped, &received, &writer, &place);
+                *offered.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                if let Err(error) = result {
                     eprintln!("the picture stopped: {error}");
+                    // Without a picture there is no session either.
+                    let _ = write(&writer, END, &[]);
                 }
             })?;
         Ok(Self {
-            screen,
+            hands,
+            stop,
             held: Held::default(),
             shown,
             commands: Some(commands),
@@ -113,19 +127,30 @@ impl Session {
             Input::Key { code, down } => self.held.key(&code, down).into_iter().collect(),
             Input::Text { text } => self.held.text(&text),
         };
-        if let Err(error) = self.screen.act(&events) {
+        let mut hands = self.hands.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hands) = hands.as_mut()
+            && let Err(error) = hands.act(&events)
+        {
             eprintln!("input was not typed: {error}");
         }
     }
 
     fn release(&mut self) {
         let _ = self.held.release();
-        let _ = self.screen.release();
+        if let Some(hands) = self
+            .hands
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            let _ = hands.release();
+        }
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
         self.release();
         self.commands = None;
         if let Some(capture) = self.capture.take() {
@@ -138,8 +163,30 @@ fn select(chosen: Option<String>) -> Selection {
     chosen.map_or(Selection::Combined, Selection::Monitor)
 }
 
+fn show(
+    wayland: bool,
+    offered: &Mutex<Option<Box<dyn Hands>>>,
+    stop: &AtomicBool,
+    commands: &Receiver<Command>,
+    writer: &Writer,
+    shown: &Mutex<Option<Rect>>,
+) -> io::Result<()> {
+    let offer = |hands: Box<dyn Hands>| {
+        *offered.lock().unwrap_or_else(|e| e.into_inner()) = Some(hands);
+    };
+    if wayland {
+        let (mut eyes, hands) = portal::open(stop).map_err(failed)?;
+        offer(Box::new(hands));
+        stream(&mut eyes, commands, writer, shown)
+    } else {
+        let mut eyes = Screen::open().map_err(failed)?;
+        offer(Box::new(Screen::open().map_err(failed)?));
+        stream(&mut eyes, commands, writer, shown)
+    }
+}
+
 fn stream(
-    screen: &Screen,
+    screen: &mut dyn Eyes,
     commands: &Receiver<Command>,
     writer: &Writer,
     shown: &Mutex<Option<Rect>>,
@@ -250,7 +297,7 @@ mod tests {
     #[test]
     fn a_browser_sees_the_screen_and_moves_its_pointer() {
         let _alone = crate::x11::ALONE.lock().unwrap_or_else(|e| e.into_inner());
-        if Screen::open().is_err() || !crate::encode::available() {
+        if Screen::open().is_err() || !crate::encode::available(false) {
             assert!(
                 std::env::var_os("MIDAS_TEST_X11").is_none(),
                 "nothing to show"
@@ -261,7 +308,7 @@ mod tests {
         let (service, desktop) = UnixStream::pair().unwrap();
         let writer: Writer = Arc::new(Mutex::new(desktop.try_clone().unwrap()));
         let mut heard = desktop;
-        let mut session = Session::begin(writer).unwrap();
+        let mut session = Session::begin(writer, false).unwrap();
         let companion = std::thread::spawn(move || {
             while let Ok((MEDIA, body)) = receive(&mut heard) {
                 assert!(session.take(&body));

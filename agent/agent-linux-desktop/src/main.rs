@@ -1,8 +1,12 @@
-//! Started with a user's X11 desktop and with nothing but that user's rights. It waits for the
+//! Started with a user's desktop and with nothing but that user's rights. It waits for the
 //! agent's service to ask; the user decides, and can end everything at any moment.
 
 #[cfg(unix)]
 mod encode;
+#[cfg(unix)]
+mod portal;
+#[cfg(unix)]
+mod screen;
 #[cfg(unix)]
 mod window;
 #[cfg(unix)]
@@ -50,16 +54,14 @@ mod unix {
             println!("midas-agent-desktop {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
-        if std::env::var("XDG_SESSION_TYPE").is_ok_and(|kind| kind != "x11") {
-            eprintln!("only X11 desktops can be supported yet");
-            return ExitCode::SUCCESS;
-        }
         let Ok(session) = std::env::var("XDG_SESSION_ID") else {
             eprintln!("this has to be started with a desktop session");
             return ExitCode::FAILURE;
         };
-        if !encode::available() {
-            eprintln!("GStreamer has no H.264 encoder here, so this desktop cannot be supported");
+        if !encode::available(wayland()) {
+            eprintln!(
+                "GStreamer lacks an H.264 encoder or PipeWire here, so this desktop cannot be supported"
+            );
             return ExitCode::FAILURE;
         }
         let (notices, shown) = mpsc::channel();
@@ -86,6 +88,10 @@ mod unix {
                 ExitCode::FAILURE
             }
         }
+    }
+
+    fn wayland() -> bool {
+        std::env::var("XDG_SESSION_TYPE").is_ok_and(|kind| kind == "wayland")
     }
 
     fn serve(
@@ -138,7 +144,7 @@ mod unix {
             let notice = match kind {
                 ASK => Notice::Ask(serde_json::from_slice(&body)?),
                 BEGIN => {
-                    session = Some(Session::begin(writer.clone())?);
+                    session = Some(Session::begin(writer.clone(), wayland())?);
                     Notice::Begin
                 }
                 CHAT => Notice::Chat(String::from_utf8(body).map_err(|_| invalid())?),

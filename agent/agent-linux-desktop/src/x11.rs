@@ -19,7 +19,7 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+use crate::screen::{Eyes, Hands, Result};
 
 const PRESS: u8 = x11rb::protocol::xproto::KEY_PRESS_EVENT;
 const RELEASE: u8 = x11rb::protocol::xproto::KEY_RELEASE_EVENT;
@@ -27,7 +27,7 @@ const BUTTON_PRESS: u8 = x11rb::protocol::xproto::BUTTON_PRESS_EVENT;
 const BUTTON_RELEASE: u8 = x11rb::protocol::xproto::BUTTON_RELEASE_EVENT;
 const MOTION: u8 = x11rb::protocol::xproto::MOTION_NOTIFY_EVENT;
 /// One step of a wheel as Windows and the browser count it.
-const NOTCH: i32 = 120;
+pub const NOTCH: i32 = 120;
 
 pub struct Screen {
     connection: RustConnection,
@@ -42,7 +42,7 @@ pub struct Screen {
 }
 
 /// The key of a set 1 scan code, as the kernel numbers keys, moved by eight as X does.
-fn keycode(scan: Scan) -> Option<u8> {
+pub fn keycode(scan: Scan) -> Option<u8> {
     let key = match (scan.extended, scan.code) {
         (false, code @ 1..=0x58) => code as u8,
         (true, 0x1c) => 96,
@@ -78,13 +78,24 @@ fn button(button: Button) -> u8 {
 }
 
 /// X names characters by themselves in Latin-1, others by their number in Unicode.
-fn keysym(character: char) -> u32 {
+pub fn keysym(character: char) -> u32 {
     match character {
         '\r' | '\n' => 0xff0d,
         '\t' => 0xff09,
         ' '..='~' | '\u{a0}'..='\u{ff}' => character as u32,
         _ => 0x0100_0000 | character as u32,
     }
+}
+
+/// The typed characters among the events, put together from their halves.
+pub fn characters(events: &[Event]) -> Vec<char> {
+    let units = events.iter().filter_map(|event| match event {
+        Event::Unicode { unit, down: true } => Some(*unit),
+        _ => None,
+    });
+    char::decode_utf16(units)
+        .filter_map(|one| one.ok())
+        .collect()
 }
 
 impl Screen {
@@ -113,7 +124,7 @@ impl Screen {
         })
     }
 
-    pub fn monitors(&self) -> Result<Vec<Monitor>> {
+    fn monitors_now(&self) -> Result<Vec<Monitor>> {
         let reply = self
             .connection
             .randr_get_monitors(self.root, true)?
@@ -138,7 +149,7 @@ impl Screen {
     }
 
     /// What `view` shows now, with the pointer.
-    pub fn capture(&self, view: Rect) -> Result<Frame> {
+    fn capture_now(&self, view: Rect) -> Result<Frame> {
         let image = self
             .connection
             .get_image(
@@ -244,8 +255,7 @@ impl Screen {
         Ok(())
     }
 
-    pub fn act(&mut self, events: &[Event]) -> Result<()> {
-        let mut high = None;
+    fn act_now(&mut self, events: &[Event]) -> Result<()> {
         for event in events {
             match *event {
                 Event::Move { x, y } => {
@@ -264,23 +274,18 @@ impl Screen {
                         self.hold(false, key, down)?;
                     }
                 }
-                Event::Unicode { unit, down: true } => {
-                    let units = high.take().into_iter().chain([unit]);
-                    match char::decode_utf16(units).next() {
-                        Some(Ok(character)) => self.character(character)?,
-                        _ if (0xd800..0xdc00).contains(&unit) => high = Some(unit),
-                        _ => {}
-                    }
-                }
-                Event::Unicode { down: false, .. } => {}
+                Event::Unicode { .. } => {}
             }
+        }
+        for character in characters(events) {
+            self.character(character)?;
         }
         self.connection.flush()?;
         Ok(())
     }
 
     /// Lets go of whatever this side still holds, and of the borrowed key.
-    pub fn release(&mut self) -> Result<()> {
+    fn release_now(&mut self) -> Result<()> {
         for (is_button, detail) in std::mem::take(&mut self.held) {
             self.hold(is_button, detail, false)?;
         }
@@ -294,7 +299,27 @@ impl Screen {
 
 impl Drop for Screen {
     fn drop(&mut self) {
-        let _ = self.release();
+        let _ = self.release_now();
+    }
+}
+
+impl Eyes for Screen {
+    fn monitors(&mut self) -> Result<Vec<Monitor>> {
+        self.monitors_now()
+    }
+
+    fn capture(&mut self, view: Rect) -> Result<Frame> {
+        self.capture_now(view)
+    }
+}
+
+impl Hands for Screen {
+    fn act(&mut self, events: &[Event]) -> Result<()> {
+        self.act_now(events)
+    }
+
+    fn release(&mut self) -> Result<()> {
+        self.release_now()
     }
 }
 

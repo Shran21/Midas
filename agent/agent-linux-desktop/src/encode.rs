@@ -71,9 +71,12 @@ fn kinds() -> impl Iterator<Item = &'static Kind> {
         .filter(|kind| gst::ElementFactory::find(kind.element).is_some())
 }
 
-/// Whether anything here can make a picture browsers understand.
-pub fn available() -> bool {
-    gst::init().is_ok() && kinds().next().is_some()
+/// Whether anything here can make a picture browsers understand,
+/// and, on Wayland, whether the picture can get here at all.
+pub fn available(wayland: bool) -> bool {
+    gst::init().is_ok()
+        && kinds().next().is_some()
+        && (!wayland || gst::ElementFactory::find("pipewiresrc").is_some())
 }
 
 pub struct Encoder {
