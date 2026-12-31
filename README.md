@@ -6,7 +6,7 @@ A MIDAS fejlesztés alatt álló, saját szerveren üzemeltethető, nyílt forr�
 
 ## Állapot
 
-A monitorozás, a [távsegítés](docs/fazisok/2-fazis.md) és az [automatizált karbantartás](docs/fazisok/3-fazis.md) fejlesztése elkészült és automatizáltan ellenőrzött; a kézi elfogadás hátravan. A megerősítés és a pilot előkészítése folyik, elsőként a szerver telepítője ([Linux](docs/telepites-linux.md), [Windows](docs/telepites-windows.md)). Kiadás még nincs. A 0–5. fázis feladatai a [GitHub Projectben](https://github.com/users/Shran21/projects/4) követhetők: 97 ütemezett tétel és 6 külön javaslat. A [kézi elfogadási próbák](docs/vegso-ellenorzes.md) a fejlesztés végén következnek.
+A monitorozás, a [távsegítés](docs/fazisok/2-fazis.md) és az [automatizált karbantartás](docs/fazisok/3-fazis.md) fejlesztése elkészült és automatizáltan ellenőrzött; a kézi elfogadás hátravan. A [megerősítés és a pilot előkészítése](docs/fazisok/4-fazis.md) is elkészült, benne a szerver telepítője ([Linux](docs/telepites-linux.md), [Windows](docs/telepites-windows.md)); a pilot még nem indult el. Kiadás még nincs. A 0–5. fázis feladatai a [GitHub Projectben](https://github.com/users/Shran21/projects/4) követhetők: 97 ütemezett tétel és 6 külön javaslat. A [kézi elfogadási próbák](docs/vegso-ellenorzes.md) a fejlesztés végén következnek.
 
 - A [rendszerterv](docs/rendszerterv.md) tartalmazza az architektúrát, a platformokat, a biztonsági modellt és az ütemtervet.
 - A [működési követelmények](docs/kovetelmenyek.md) írják le az agent és az adminpanel használatát, a jogosultságokat és az elfogadási próbákat.
@@ -55,7 +55,7 @@ MIDAS is a self-hosted, open-source remote monitoring and management platform un
 
 ### Status
 
-Monitoring, [remote support](docs/fazisok/2-fazis.md#english) and [automated maintenance](docs/fazisok/3-fazis.md#english) are developed and automatically verified; manual acceptance is still ahead. Hardening and the preparation of the pilot are under way, starting with the server installer ([Linux](docs/telepites-linux.md#english), [Windows](docs/telepites-windows.md#english)). There is no release yet. Phases 0–5 are tracked in the [GitHub Project](https://github.com/users/Shran21/projects/4): 97 scheduled items and 6 separate proposals. [Manual acceptance trials](docs/vegso-ellenorzes.md#english) are deferred until the end of development.
+Monitoring, [remote support](docs/fazisok/2-fazis.md#english) and [automated maintenance](docs/fazisok/3-fazis.md#english) are developed and automatically verified; manual acceptance is still ahead. [Hardening and the preparation of the pilot](docs/fazisok/4-fazis.md#english) are finished too, including the server installer ([Linux](docs/telepites-linux.md#english), [Windows](docs/telepites-windows.md#english)); the pilot has not started yet. There is no release yet. Phases 0–5 are tracked in the [GitHub Project](https://github.com/users/Shran21/projects/4): 97 scheduled items and 6 separate proposals. [Manual acceptance trials](docs/vegso-ellenorzes.md#english) are deferred until the end of development.
 
 - The [system plan](docs/rendszerterv.md#english) covers architecture, platforms, security and delivery.
 - The [operating requirements](docs/kovetelmenyek.md#english) describe the agent and admin panel, permissions and acceptance trials.
