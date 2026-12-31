@@ -23,6 +23,8 @@ import { type Tab, useDeviceActions } from "./devices/DeviceMenu";
 import { DevicePage } from "./devices/DevicePage";
 import { DevicesView } from "./devices/DevicesView";
 import { DiscoveryView } from "./devices/DiscoveryView";
+import { Groups } from "./directories/Groups";
+import { Providers } from "./directories/Providers";
 import { StopBanner, StopPanel } from "./halt/EmergencyStop";
 import { Icon, type IconName } from "./Icon";
 import { type Copy, type Language, translations } from "./i18n";
@@ -400,6 +402,14 @@ export function Shell({
           fail={fail}
           confirmIdentity={confirmIdentity}
         />
+        <Providers
+          tenants={tenants.state === "ready" ? tenants.value : []}
+          t={t}
+          language={language}
+          changes={changes}
+          fail={fail}
+          confirmIdentity={confirmIdentity}
+        />
         <CustomersView
           t={t}
           csrf={signedIn.csrf_token}
@@ -548,6 +558,17 @@ export function Shell({
               changes={changes}
               confirmIdentity={confirmIdentity}
               fail={fail}
+            />
+          )}
+        {context.state === "ready" &&
+          context.value.tenant_wide.includes("access.manage") && (
+            <Groups
+              tenant={tenantId}
+              t={t}
+              language={language}
+              changes={changes}
+              fail={fail}
+              confirmIdentity={confirmIdentity}
             />
           )}
         <AccessView
@@ -996,6 +1017,7 @@ function Sessions({
     password_totp: t.sessionMethodPassword,
     recovery_code: t.sessionMethodRecovery,
     directory: t.methodDirectory,
+    oidc: t.methodOidc,
   };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the reload counter re-requests the data

@@ -126,6 +126,37 @@ impl Vault {
         Ok(envelope)
     }
 
+    /// Any secret of the server's own, bound to what it belongs to.
+    pub fn seal_secret(&self, owner: Uuid, secret: &[u8]) -> Result<Vec<u8>> {
+        let nonce = random::<24>()?;
+        let encrypted = XChaCha20Poly1305::new((&*self.key).into())
+            .encrypt(
+                &XNonce::from(nonce),
+                Payload {
+                    msg: secret,
+                    aad: &secret_context(owner),
+                },
+            )
+            .map_err(|_| AuthError::Unavailable)?;
+        Ok([nonce.as_slice(), &encrypted].concat())
+    }
+
+    pub fn open_secret(&self, owner: Uuid, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+        let (nonce, encrypted) = sealed
+            .split_first_chunk::<24>()
+            .ok_or(AuthError::Unavailable)?;
+        XChaCha20Poly1305::new((&*self.key).into())
+            .decrypt(
+                &XNonce::from(*nonce),
+                Payload {
+                    msg: encrypted,
+                    aad: &secret_context(owner),
+                },
+            )
+            .map(Zeroizing::new)
+            .map_err(|_| AuthError::Unavailable)
+    }
+
     /// The same for the same login, and nothing that tells it from a real credential's name.
     pub fn decoy(&self, login: &str) -> Result<Vec<u8>> {
         let mut mac = <hmac::Hmac<sha2::Sha256> as hmac::KeyInit>::new_from_slice(&*self.key)
@@ -155,6 +186,10 @@ impl Vault {
             .map(Zeroizing::new)
             .map_err(|_| AuthError::Unavailable)
     }
+}
+
+fn secret_context(owner: Uuid) -> Vec<u8> {
+    [b"midas/oidc-client/v1/".as_slice(), owner.as_bytes()].concat()
 }
 
 fn context(user: Uuid) -> Vec<u8> {

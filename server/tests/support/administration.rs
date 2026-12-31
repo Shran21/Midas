@@ -38,6 +38,12 @@ pub struct Client {
 }
 
 impl Client {
+    pub fn new(cookie: String, csrf: &str) -> Self {
+        Self {
+            cookie,
+            csrf: csrf.to_owned(),
+        }
+    }
     pub fn cookie(&self) -> &str {
         &self.cookie
     }

@@ -1,5 +1,10 @@
 import type { AuditPage, AuditQuery, AuditState } from "./audit/model";
 import type { BackupState } from "./backup/model";
+import type {
+  DirectoryGroups,
+  NewProvider,
+  Provider,
+} from "./directories/model";
 import type { JoinPlan } from "./domain/model";
 import type { Ended, Stops } from "./halt/model";
 import type {
@@ -40,7 +45,8 @@ export type Method =
   | "passkey"
   | "password_totp"
   | "recovery_code"
-  | "directory";
+  | "directory"
+  | "oidc";
 export type Session = {
   id: string;
   operator_id: string;
@@ -378,6 +384,53 @@ export const api = {
       method: "POST",
       body: { login, password },
     }),
+  /** Where the sign-in page of this login's directory is. */
+  oidcStart: (login: string) =>
+    request<{ url: string }>("/api/auth/oidc/start", {
+      method: "POST",
+      body: { login },
+    }),
+  oidcFinish: (state: string, code: string) =>
+    request<SignedIn>("/api/auth/oidc/finish", {
+      method: "POST",
+      body: { state, code },
+    }),
+  providers: () => request<Provider[]>("/api/platform/providers"),
+  addProvider: (provider: NewProvider, csrf: string) =>
+    request<{ id: string }>("/api/platform/providers", {
+      method: "POST",
+      body: provider,
+      csrf,
+    }),
+  renewProvider: (provider: string, secret: string, csrf: string) =>
+    request<void>(
+      `/api/platform/providers/${encodeURIComponent(provider)}/secret`,
+      { method: "PUT", body: { client_secret: secret }, csrf },
+    ),
+  removeProvider: (provider: string, csrf: string) =>
+    request<void>(`/api/platform/providers/${encodeURIComponent(provider)}`, {
+      method: "DELETE",
+      csrf,
+    }),
+  directoryGroups: (tenant: string) =>
+    request<DirectoryGroups>(`${tenantPath(tenant)}/directory-groups`),
+  mapGroup: (
+    tenant: string,
+    directory: string,
+    group: string,
+    role: string,
+    csrf: string,
+  ) =>
+    request<{ id: string }>(`${tenantPath(tenant)}/directory-groups`, {
+      method: "POST",
+      body: { directory, group, role, scope: { kind: "tenant" } },
+      csrf,
+    }),
+  unmapGroup: (tenant: string, mapping: string, csrf: string) =>
+    request<void>(
+      `${tenantPath(tenant)}/directory-groups/${encodeURIComponent(mapping)}`,
+      { method: "DELETE", csrf },
+    ),
   recovery: (login: string, code: string) =>
     request<SignedIn>("/api/auth/recovery", {
       method: "POST",

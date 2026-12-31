@@ -126,6 +126,7 @@ impl TryFrom<Row> for SessionInfo {
             "password_totp" => AuthenticationMethod::PasswordTotp,
             "recovery_code" => AuthenticationMethod::RecoveryCode,
             "directory" => AuthenticationMethod::Directory,
+            "oidc" => AuthenticationMethod::Oidc,
             _ => return Err(AuthError::Unavailable),
         };
         Ok(Self {
@@ -199,6 +200,7 @@ impl Sessions {
             AuthenticationMethod::PasswordTotp => "password_totp",
             AuthenticationMethod::RecoveryCode => "recovery_code",
             AuthenticationMethod::Directory => "directory",
+            AuthenticationMethod::Oidc => "oidc",
         };
         let verified_at = proof
             .verified_at()

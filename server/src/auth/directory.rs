@@ -28,20 +28,18 @@ pub struct DirectoryConfig<'a> {
 }
 
 struct Directory {
-    tenant: Uuid,
-    id: Uuid,
     url: String,
     base_dn: String,
     ca_pem: String,
 }
 
-struct DirectoryUser {
-    external_id: Vec<u8>,
-    display_name: String,
-    groups: Vec<String>,
+pub(super) struct DirectoryUser {
+    pub external_id: Vec<u8>,
+    pub display_name: String,
+    pub groups: Vec<String>,
 }
 
-fn client_config(ca_pem: &str) -> Result<Arc<ClientConfig>> {
+pub(super) fn client_config(ca_pem: &str) -> Result<Arc<ClientConfig>> {
     let mut roots = RootCertStore::empty();
     for cert in CertificateDer::pem_slice_iter(ca_pem.as_bytes()) {
         roots
@@ -240,42 +238,42 @@ impl AuthService {
             .bind(tenant.to_string())
             .execute(&mut *tx)
             .await?;
-        let row: Option<(String, String, String)> = sqlx::query_as("SELECT url, base_dn, ca_pem FROM midas.directories WHERE tenant_id = $1 AND id = $2 AND enabled")
+        let row: Option<(String, String, String)> = sqlx::query_as("SELECT url, base_dn, ca_pem FROM midas.directories WHERE tenant_id = $1 AND id = $2 AND enabled AND kind = 'ldap'")
             .bind(tenant).bind(id).fetch_optional(&mut *tx).await?;
         tx.commit().await?;
         let (url, base_dn, ca_pem) = row.ok_or(AuthError::InvalidCredentials)?;
         let directory = Directory {
-            tenant,
-            id,
             url,
             base_dn,
             ca_pem,
         };
         let user = lookup(&directory, &upn, &password).await?;
-        self.synchronise(&directory, &upn, user).await
+        self.synchronise((tenant, id), &upn, user, AuthenticationMethod::Directory)
+            .await
     }
 
-    async fn synchronise(
+    /// Gives the person exactly the roles their groups have in this customer now.
+    pub(super) async fn synchronise(
         &self,
-        directory: &Directory,
+        (tenant, directory): (Uuid, Uuid),
         upn: &str,
         user: DirectoryUser,
+        method: AuthenticationMethod,
     ) -> Result<Authenticated> {
-        let tenant = directory.tenant;
         let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT set_config('midas.tenant_id', $1, true)")
             .bind(tenant.to_string())
             .execute(&mut *tx)
             .await?;
         let mappings: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, group_dn FROM midas.directory_groups WHERE tenant_id = $1 AND directory_id = $2")
-            .bind(tenant).bind(directory.id).fetch_all(&mut *tx).await?;
+            .bind(tenant).bind(directory).fetch_all(&mut *tx).await?;
         let granted: Vec<Uuid> = mappings
             .iter()
             .filter(|(_, dn)| user.groups.iter().any(|g| g == dn))
             .map(|(id, _)| *id)
             .collect();
         let linked: Option<Uuid> = sqlx::query_scalar("SELECT operator_id FROM midas.directory_identities WHERE tenant_id = $1 AND directory_id = $2 AND external_id = $3")
-            .bind(tenant).bind(directory.id).bind(&user.external_id).fetch_optional(&mut *tx).await?;
+            .bind(tenant).bind(directory).bind(&user.external_id).fetch_optional(&mut *tx).await?;
         let operator = match linked {
             Some(operator) => operator,
             None if granted.is_empty() => return Err(AuthError::InvalidCredentials),
@@ -293,7 +291,7 @@ impl AuthService {
                     .execute(&mut *tx)
                     .await?;
                 sqlx::query("INSERT INTO midas.directory_identities (tenant_id, directory_id, external_id, operator_id) VALUES ($1, $2, $3, $4)")
-                    .bind(tenant).bind(directory.id).bind(&user.external_id).bind(operator).execute(&mut *tx).await?;
+                    .bind(tenant).bind(directory).bind(&user.external_id).bind(operator).execute(&mut *tx).await?;
                 operator
             }
         };
@@ -332,10 +330,6 @@ impl AuthService {
         .await?;
         let version = version.ok_or(AuthError::InvalidCredentials)?;
         tx.commit().await?;
-        Ok(authenticated(
-            operator,
-            version,
-            AuthenticationMethod::Directory,
-        ))
+        Ok(authenticated(operator, version, method))
     }
 }

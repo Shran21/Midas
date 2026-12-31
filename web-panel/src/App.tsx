@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, type SignedIn } from "./api";
+import { returned } from "./directories/model";
 import { Icon } from "./Icon";
 import { translations } from "./i18n";
 import { Preview } from "./Preview";
@@ -14,7 +15,7 @@ type Mode =
   | { kind: "setup"; token: string }
   | { kind: "preview" }
   | { kind: "unavailable" }
-  | { kind: "signed-out"; reason: SignOutReason | null }
+  | { kind: "signed-out"; reason: SignOutReason | null; error?: unknown }
   | { kind: "signed-in"; session: SignedIn };
 
 // The setup secret travels only in the fragment; it is read once and removed from the address bar at once.
@@ -24,8 +25,15 @@ const setupToken = (() => {
   return match?.[1] ?? null;
 })();
 
+// So does the answer of a directory's sign-in page.
+const answer = returned(location.hash);
+if (answer) history.replaceState(null, "", location.pathname);
+
 // The usability prototype uses sample data only and never contacts the server.
 const usabilityRoute = location.hash.startsWith("#usability");
+
+// The answer works once, however often the page is drawn.
+let finishing: Promise<SignedIn> | null = null;
 
 export function App() {
   const preferences = usePreferences();
@@ -49,7 +57,16 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!setupToken && !usabilityRoute) void check();
+    if (setupToken || usabilityRoute) return;
+    if (!answer) {
+      void check();
+      return;
+    }
+    finishing ??= api.oidcFinish(answer.state, answer.code);
+    finishing.then(
+      (session) => setMode({ kind: "signed-in", session }),
+      (error) => setMode({ kind: "signed-out", reason: null, error }),
+    );
   }, [check]);
 
   const signedOut = useCallback(
@@ -85,6 +102,7 @@ export function App() {
       return (
         <SignIn
           preferences={preferences}
+          failure={mode.error}
           notice={
             mode.reason === "ended"
               ? t.sessionEnded

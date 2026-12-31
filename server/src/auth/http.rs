@@ -113,6 +113,7 @@ fn method_name(method: AuthenticationMethod) -> &'static str {
         AuthenticationMethod::PasswordTotp => "password_totp",
         AuthenticationMethod::RecoveryCode => "recovery_code",
         AuthenticationMethod::Directory => "directory",
+        AuthenticationMethod::Oidc => "oidc",
     }
 }
 
@@ -134,6 +135,7 @@ impl From<AuthError> for Failure {
                 Self(StatusCode::UNAUTHORIZED, "authentication_failed")
             }
             AuthError::RateLimited => Self(StatusCode::TOO_MANY_REQUESTS, "try_later"),
+            AuthError::TooManyGroups => Self(StatusCode::FORBIDDEN, "too_many_groups"),
             AuthError::Busy | AuthError::Unavailable => {
                 Self(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable")
             }
@@ -441,6 +443,23 @@ pub fn router(state: Arc<WebAuth>) -> Router {
         )
         .route("/api/platform/backup", get(platform_backup))
         .route("/api/platform/operators", get(operators))
+        .route("/api/platform/providers", get(providers).post(add_provider))
+        .route(
+            "/api/platform/providers/{provider}",
+            delete(remove_provider),
+        )
+        .route(
+            "/api/platform/providers/{provider}/secret",
+            put(renew_provider),
+        )
+        .route(
+            "/api/tenants/{id}/directory-groups",
+            get(directory_groups).post(map_group),
+        )
+        .route(
+            "/api/tenants/{id}/directory-groups/{mapping}",
+            delete(unmap_group),
+        )
         .route("/api/platform/operators/{operator}", put(change_operator))
         .route(
             "/api/platform/operators/{operator}/recovery",
@@ -473,6 +492,8 @@ pub fn router(state: Arc<WebAuth>) -> Router {
         .route("/api/auth/password", post(password))
         .route("/api/auth/recovery", post(recovery))
         .route("/api/auth/directory", post(directory))
+        .route("/api/auth/oidc/start", post(oidc_start))
+        .route("/api/auth/oidc/finish", post(oidc_finish))
         .route("/api/setup/start", post(setup_start))
         .route("/api/setup/finish", post(setup_finish))
         .route("/api/session/socket", get(upgrade))
@@ -483,6 +504,12 @@ pub fn router(state: Arc<WebAuth>) -> Router {
             state.clone(),
             browser_boundary,
         ))
+        // The provider's page sends this form, so it comes from elsewhere; it changes nothing.
+        .merge(
+            Router::new()
+                .route("/oidc/callback", post(oidc_callback))
+                .layer(DefaultBodyLimit::max(16_384)),
+        )
         .layer(middleware::from_fn(crate::observe))
         .with_state(state)
 }
@@ -2049,6 +2076,99 @@ async fn watch_recording(
     Ok(([(header::CONTENT_TYPE, "video/mp4")], film).into_response())
 }
 
+async fn providers(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+) -> Result<Json<Vec<crate::providers::ProviderView>>> {
+    Ok(Json(
+        state
+            .administration
+            .providers(&state.sessions, &context.token)
+            .await?,
+    ))
+}
+
+async fn add_provider(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Json(spec): Json<super::oidc::ProviderSpec>,
+) -> Result<(StatusCode, Json<crate::providers::Added>)> {
+    let added = state
+        .administration
+        .add_provider(&state.auth, &state.sessions, &context.token, &spec)
+        .await?;
+    Ok((StatusCode::CREATED, Json(added)))
+}
+
+async fn renew_provider(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(provider): Path<Uuid>,
+    Json(secret): Json<crate::providers::NewSecret>,
+) -> Result<StatusCode> {
+    state
+        .administration
+        .renew_provider(
+            &state.auth,
+            &state.sessions,
+            &context.token,
+            provider,
+            &secret,
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_provider(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(provider): Path<Uuid>,
+) -> Result<StatusCode> {
+    state
+        .administration
+        .remove_provider(&state.sessions, &context.token, provider)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn directory_groups(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<crate::providers::Groups>> {
+    Ok(Json(
+        state
+            .administration
+            .directory_groups(&state.sessions, &context.token, id)
+            .await?,
+    ))
+}
+
+async fn map_group(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path(id): Path<Uuid>,
+    Json(new): Json<crate::providers::NewMapping>,
+) -> Result<(StatusCode, Json<crate::providers::Added>)> {
+    let added = state
+        .administration
+        .map_group(&state.auth, &state.sessions, &context.token, id, &new)
+        .await?;
+    Ok((StatusCode::CREATED, Json(added)))
+}
+
+async fn unmap_group(
+    State(state): State<Arc<WebAuth>>,
+    Extension(context): Extension<Context>,
+    Path((id, mapping)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    state
+        .administration
+        .unmap_group(&state.sessions, &context.token, id, mapping)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn alert_channels(
     State(state): State<Arc<WebAuth>>,
     Extension(context): Extension<Context>,
@@ -2462,6 +2582,88 @@ async fn passkey_start(
 struct Assertion {
     id: String,
     response: PublicKeyCredential,
+}
+
+#[derive(Serialize)]
+struct Elsewhere {
+    url: String,
+}
+
+async fn oidc_start(
+    State(state): State<Arc<WebAuth>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Json(body): Json<Login>,
+) -> Result<Response> {
+    let binding = BrowserBinding::random()?;
+    let url = state
+        .auth
+        .begin_oidc(&body.login, &binding, peer.ip())
+        .await?;
+    with_binding(Elsewhere { url }, &binding)
+}
+
+#[derive(Deserialize)]
+struct Returned {
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    code: String,
+}
+
+/// The browser sends none of this site's cookies with the provider's form. The panel therefore
+/// gets the answer in the part of the address that never leaves the browser, and hands it in
+/// itself.
+async fn oidc_callback(axum::Form(answer): axum::Form<Returned>) -> Response {
+    let plain = |text: &str, limit: usize| {
+        !text.is_empty()
+            && text.len() <= limit
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._~+/=*!".contains(&b))
+    };
+    let place = if plain(&answer.state, 64) && plain(&answer.code, 8192) {
+        format!("/#oidc={}&{}", answer.state, answer.code)
+    } else {
+        "/#oidc=".to_owned()
+    };
+    (
+        StatusCode::SEE_OTHER,
+        [
+            (header::LOCATION, place),
+            (header::CACHE_CONTROL, "no-store".into()),
+            (header::REFERRER_POLICY, "no-referrer".into()),
+        ],
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OidcAnswer {
+    state: String,
+    code: String,
+}
+
+async fn oidc_finish(
+    State(state): State<Arc<WebAuth>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<OidcAnswer>,
+) -> Result<Response> {
+    let binding = binding_from(&headers)?;
+    let result = state
+        .auth
+        .finish_oidc(&body.state, &body.code, &binding)
+        .await;
+    sign_in(
+        &state,
+        AuthenticationMethod::Oidc,
+        None,
+        peer.ip(),
+        result,
+        &headers,
+    )
+    .await
 }
 
 async fn passkey_finish(

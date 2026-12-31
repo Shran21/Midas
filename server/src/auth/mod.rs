@@ -3,6 +3,7 @@ mod challenges;
 mod crypto;
 pub mod directory;
 pub mod http;
+pub mod oidc;
 pub mod sessions;
 pub mod setup;
 
@@ -35,6 +36,8 @@ pub enum AuthError {
     Busy,
     Unavailable,
     Conflict,
+    /// The provider left the groups out of the token, because there are too many.
+    TooManyGroups,
 }
 
 impl fmt::Display for AuthError {
@@ -46,6 +49,7 @@ impl fmt::Display for AuthError {
             Self::Busy => "authentication capacity temporarily unavailable",
             Self::Unavailable => "authentication service unavailable",
             Self::Conflict => "credential already registered or changed",
+            Self::TooManyGroups => "the directory left the groups out",
         })
     }
 }
@@ -118,6 +122,8 @@ pub enum AuthenticationMethod {
     PasswordTotp,
     RecoveryCode,
     Directory,
+    /// The directory's own sign-in page: Entra ID or AD FS.
+    Oidc,
 }
 
 #[derive(Debug, Serialize)]
@@ -197,6 +203,8 @@ crate::database::postgres_row!(Account {
 
 pub struct AuthService {
     pool: PgPool,
+    /// The panel's address, without a slash at its end.
+    origin: String,
     webauthn: Webauthn,
     passwords: Passwords,
     dummy_hash: String,
@@ -229,6 +237,7 @@ impl AuthService {
         {
             return Err(AuthError::InvalidInput);
         }
+        let origin = config.origin.origin().ascii_serialization();
         let webauthn = WebauthnBuilder::new(
             config.origin.domain().ok_or(AuthError::InvalidInput)?,
             &config.origin,
@@ -246,6 +255,7 @@ impl AuthService {
             .await?;
         Ok(Self {
             pool: database.pool().clone(),
+            origin,
             webauthn,
             passwords,
             dummy_hash,

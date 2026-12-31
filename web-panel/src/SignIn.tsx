@@ -1,10 +1,11 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError, api, type SignedIn } from "./api";
+import { elsewhere } from "./directories/model";
 import { Icon } from "./Icon";
 import { type Copy, type Language, translations } from "./i18n";
 import type { Preferences } from "./preferences";
 
-type Mode = "passkey" | "password" | "recovery" | "directory";
+type Mode = "passkey" | "password" | "recovery" | "directory" | "oidc";
 
 export function errorText(error: unknown, t: Copy) {
   const code = error instanceof ApiError ? error.code : "unexpected";
@@ -31,6 +32,8 @@ export function errorText(error: unknown, t: Copy) {
       return t.conflict;
     case "recent_sign_in_required":
       return t.recentSignInRequired;
+    case "too_many_groups":
+      return t.errorTooManyGroups;
     case "device_offline":
       return t.blockedOffline;
     case "emergency_stop":
@@ -76,19 +79,24 @@ export function PreferenceControls({
 export function SignIn({
   preferences,
   notice,
+  failure,
   onSignedIn,
 }: {
   preferences: Preferences;
   notice: string | null;
+  /** What went wrong at the directory's own page. */
+  failure?: unknown;
   onSignedIn: (session: SignedIn) => void;
 }) {
   const t = translations[preferences.language];
-  const [mode, setMode] = useState<Mode>("passkey");
+  const [mode, setMode] = useState<Mode>(failure ? "oidc" : "passkey");
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(
+    failure ? errorText(failure, t) : null,
+  );
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -103,6 +111,12 @@ export function SignIn({
     setBusy(true);
     setError(null);
     try {
+      if (mode === "oidc") {
+        const page = elsewhere((await api.oidcStart(login.trim())).url);
+        if (!page) throw new ApiError(502, "unexpected");
+        window.location.assign(page);
+        return;
+      }
       const session =
         mode === "passkey"
           ? await api.passkey(login)
@@ -125,6 +139,7 @@ export function SignIn({
     ["password", t.methodPassword],
     ["recovery", t.methodRecovery],
     ["directory", t.methodDirectory],
+    ["oidc", t.methodOidc],
   ];
   return (
     <div className="signin-page">
@@ -219,7 +234,9 @@ export function SignIn({
                 ? t.passwordHint
                 : mode === "directory"
                   ? t.directoryHint
-                  : t.recoveryHint}
+                  : mode === "oidc"
+                    ? t.oidcHint
+                    : t.recoveryHint}
           </p>
           {error && (
             <p className="form-error" role="alert">
@@ -235,7 +252,9 @@ export function SignIn({
               ? t.signingIn
               : mode === "passkey"
                 ? t.passkeyAction
-                : t.signInAction}
+                : mode === "oidc"
+                  ? t.oidcAction
+                  : t.signInAction}
           </button>
         </form>
       </main>

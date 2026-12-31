@@ -259,6 +259,12 @@ const hu = {
   recentSignInRequired:
     "Passkey hozzáadásához öt percen belüli belépés kell. Lépj be újra.",
   methodDirectory: "Címtár",
+  methodOidc: "Entra ID / AD FS",
+  oidcHint:
+    "Szervezeti fiók felhasznalo@tartomany alakban. A belépés a szervezet saját oldalán folytatódik; öt perced van rá.",
+  oidcAction: "Tovább a szervezet oldalára",
+  errorTooManyGroups:
+    "A fiók túl sok csoport tagja, ezért a címtár kihagyta a csoportokat. Az alkalmazáshoz csak a hozzárendelt csoportokat kell elküldeni; szólj a címtár kezelőjének.",
   directoryHint:
     "Szervezeti fiók felhasznalo@tartomany alakban és a címtár jelszava. A kiemelt műveletekhez passkey kell.",
   acknowledge: "Nyugtázás",
@@ -717,6 +723,12 @@ const en: Record<keyof typeof hu, string> = {
   recentSignInRequired:
     "Adding a passkey needs a sign-in within the last five minutes. Sign in again.",
   methodDirectory: "Directory",
+  methodOidc: "Entra ID / AD FS",
+  oidcHint:
+    "Organisation account as user@domain. Sign-in goes on at the organisation's own page; you have five minutes.",
+  oidcAction: "Go to the organisation's page",
+  errorTooManyGroups:
+    "The account is in too many groups, so the directory left them out. It should send only the groups assigned to the application; tell whoever runs the directory.",
   directoryHint:
     "Organisation account as user@domain with its directory password. Privileged actions require a passkey.",
   acknowledge: "Acknowledge",

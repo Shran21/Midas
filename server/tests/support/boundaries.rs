@@ -359,6 +359,22 @@ fn rows(own: Uuid, member: Uuid) -> Vec<Row> {
             Some(json!({"code": "000 000 000"})),
         )
         .absent(),
+        row("GET", t!("/directory-groups"), All(&[AccessManage]), None),
+        row(
+            "POST",
+            t!("/directory-groups"),
+            All(&[AccessManage]),
+            Some(json!({
+                "directory": own, "group": "helpers", "role": own, "scope": {"kind": "tenant"},
+            })),
+        ),
+        row(
+            "DELETE",
+            t!("/directory-groups/{mapping}"),
+            All(&[AccessManage]),
+            None,
+        )
+        .absent(),
         row("GET", t!("/recordings"), All(&[RecordingRead]), None),
         row(
             "POST",
@@ -607,6 +623,30 @@ fn rows(own: Uuid, member: Uuid) -> Vec<Row> {
         row("GET", "/api/platform/emergency-stop", PlatformAdmin, None),
         row("GET", "/api/platform/backup", PlatformAdmin, None),
         row("GET", "/api/platform/operators", PlatformAdmin, None),
+        row("GET", "/api/platform/providers", PlatformAdmin, None),
+        row(
+            "POST",
+            "/api/platform/providers",
+            PlatformAdmin,
+            Some(json!({
+                "tenant": own, "kind": "entra", "domain": "trial.example",
+                "issuer": "https://localhost:1/x", "client_id": "x", "client_secret": "x",
+            })),
+        ),
+        row(
+            "PUT",
+            "/api/platform/providers/{provider}/secret",
+            PlatformAdmin,
+            Some(json!({"client_secret": "x"})),
+        )
+        .absent(),
+        row(
+            "DELETE",
+            "/api/platform/providers/{provider}",
+            PlatformAdmin,
+            None,
+        )
+        .absent(),
         row(
             "PUT",
             "/api/platform/operators/{operator}",
@@ -683,12 +723,15 @@ fn rows(own: Uuid, member: Uuid) -> Vec<Row> {
 
 /// Open to strangers, because it is how they sign in, or a socket with a check of its own that
 /// the trials of live updates, terminals and background tools cover.
-const ELSEWHERE: [&str; 10] = [
+const ELSEWHERE: [&str; 13] = [
     "POST /api/auth/passkey/start",
     "POST /api/auth/passkey/finish",
     "POST /api/auth/password",
     "POST /api/auth/recovery",
     "POST /api/auth/directory",
+    "POST /api/auth/oidc/start",
+    "POST /api/auth/oidc/finish",
+    "POST /oidc/callback",
     "POST /api/setup/start",
     "POST /api/setup/finish",
     "GET /api/session/socket",

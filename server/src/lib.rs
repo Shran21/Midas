@@ -32,6 +32,7 @@ pub mod packages;
 pub mod panel;
 pub mod patches;
 pub mod policy;
+pub mod providers;
 pub mod quick;
 pub mod recordings;
 pub mod remediation;

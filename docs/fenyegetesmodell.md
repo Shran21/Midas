@@ -36,6 +36,7 @@ Ez a lap leírja, mit véd a MIDAS, kitől, mivel, és mi az, amit nem tud kivé
 | Határ | Fenyegetés | Védelem | Próba |
 | --- | --- | --- | --- |
 | Internet → panel | jelszótalálgatás, munkamenet-lopás, idegen oldalról küldött kérés, sok nyitott kapcsolat | passkey, munkamenetsüti csak a szerveren feloldható értékkel, Origin- és CSRF-ellenőrzés, szigorú CSP, próbálkozási és kapcsolatkorlát hálózatonként | `authentication`, `sessions`, `boundaries` |
+| [Címtár](cimtaras-belepes.md) → panel | hamis vagy cserélt válasz, továbbadott cím, idegen ügyfél csoportja | kibocsátó és alany együtt, aláírás- és `nonce`-ellenőrzés, böngészőhöz kötött egyszeri válasz PKCE-vel, a szerep csak a címtár saját ügyfelénél él | `oidc`, egységtesztek |
 | Internet → beiratkozás | idegen gép beiratkozása | egyszer használható vagy korlátozott token, kulcsbirtoklás igazolása, kezelői jóváhagyás | `enrollment` |
 | Internet → [gyorssegítség](gyorssegitseg.md) | kód kitalálása, elárasztás kérésekkel, ott maradó hozzáférés | a kód csak bejelentkezett, jogosult kezelőnek jó, egyszer, tíz percig; korlát kezelőnként, hálózatonként és összesen; helyi jóváhagyás, automatikus visszavonás | `quick`, `quick-trial` |
 | Agent → szerver | hamis agent, túl nagy vagy hibás üzenet, idegen ügyfél adata | mTLS, visszavonható tanúsítvány, méretkorlát, sorszintű elválasztás az adatbázisban | `enrollment`, protokolltesztek |
@@ -128,6 +129,7 @@ This page describes what MIDAS protects, from whom, with what, and what it canno
 | Boundary | Threat | Protection | Trial |
 | --- | --- | --- | --- |
 | Internet → panel | guessed passwords, stolen sessions, requests from other pages, many open connections | passkeys, session cookie with a value only the server can resolve, Origin and CSRF checks, strict CSP, limits on attempts and connections per network | `authentication`, `sessions`, `boundaries` |
+| [Directory](cimtaras-belepes.md#english) → panel | forged or exchanged answers, addresses given on, groups of another customer | issuer and subject together, signature and `nonce` checks, a one-time answer bound to the browser with PKCE, roles only at the directory's own customer | `oidc`, unit tests |
 | Internet → enrolment | enrolling a foreign device | single-use or limited token, proof of key possession, approval by an operator | `enrollment` |
 | Internet → [quick support](gyorssegitseg.md#english) | guessing a code, flooding with requests, access that stays | a code works only for a signed-in operator with the rights, once, for ten minutes; limits per operator, per network and altogether; local consent, revoked by itself | `quick`, `quick-trial` |
 | Agent → server | false agent, oversized or broken message, another customer's data | mTLS, revocable certificate, size limits, row-level separation in the database | `enrollment`, protocol tests |

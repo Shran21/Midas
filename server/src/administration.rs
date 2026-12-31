@@ -119,7 +119,7 @@ impl Administration {
         &self.pool
     }
 
-    async fn tenant_tx(&self, tenant: Uuid) -> Result<Transaction<'_, Postgres>> {
+    pub(crate) async fn tenant_tx(&self, tenant: Uuid) -> Result<Transaction<'_, Postgres>> {
         if tenant.is_nil() {
             return Err(AccessError::InvalidInput);
         }
@@ -142,7 +142,7 @@ impl Administration {
         Ok(identity)
     }
 
-    async fn manager(
+    pub(crate) async fn manager(
         &self,
         sessions: &Sessions,
         token: &SessionToken,
@@ -166,7 +166,7 @@ impl Administration {
         Ok(identity)
     }
 
-    async fn ensure_held(
+    pub(crate) async fn ensure_held(
         &self,
         identity: &SessionInfo,
         tenant: Uuid,

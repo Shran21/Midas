@@ -57,6 +57,8 @@ names!(Action {
     PasskeyRegister => "auth.passkey_register",
     DirectoryConfigure => "access.directory_configure",
     DirectoryGroupMap => "access.directory_group_map",
+    DirectoryGroupUnmap => "access.directory_group_unmap",
+    DirectoryRemove => "access.directory_remove",
     EnrollmentTokenCreate => "device.enroll_token_create",
     EnrollmentRequest => "device.enroll_request",
     EnrollmentApprove => "device.enroll_approve",

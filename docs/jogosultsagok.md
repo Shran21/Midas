@@ -57,6 +57,7 @@ A `…` az `/api/tenants/{id}` rövidítése. A táblázat minden bejelentkezés
 | `audit.read` | – | – | `POST …/audit/search`, `POST …/audit/verify` |
 | `recording.read` | `…/recordings` | `POST …/recordings/{recording}/parts/{part}` | – |
 | `recording.manage` | – | `DELETE …/recordings/{recording}` | – |
+| `access.manage` | `…/directory-groups` | `POST …/directory-groups`, `DELETE …/directory-groups/{mapping}` | – |
 | `device.read` | `…/devices/{device}`, `…/devices/{device}/inventory`, `…/devices/{device}/health`, `…/devices/{device}/policy`, `…/devices/{device}/maintenance`, `…/devices/{device}/unattended-policy` | – | – |
 | `terminal.execute` | `…/devices/{device}/terminals` | – | `DELETE …/devices/{device}/terminals/{terminal}` |
 | `domain.join` | `…/devices/{device}/domain-join` | `POST …/devices/{device}/domain-join/units`, `POST …/devices/{device}/domain-join`, `POST …/devices/{device}/domain-join/start` | `DELETE …/devices/{device}/domain-join/{join}` |
@@ -69,7 +70,7 @@ A `…` az `/api/tenants/{id}` rövidítése. A táblázat minden bejelentkezés
 | `alert.acknowledge` | – | – | `POST …/alerts/{alert}/acknowledge` |
 | `script.manage` | – | `POST …/scripts`, `POST …/scripts/{script}/versions`, `PUT …/scripts/{script}` | – |
 | `emergency.stop` | – | `DELETE …/emergency-stop` | `POST …/emergency-stop` |
-| platformadminisztrátor | `/api/platform/emergency-stop`, `/api/platform/backup`, `/api/platform/operators`, `/api/platform/agent-releases` | `PUT /api/platform/operators/{operator}`, `POST /api/platform/operators/{operator}/recovery`, `POST /api/platform/agent-releases`, `POST /api/platform/agent-releases/{version}/stage`, `POST /api/admin/tenants`, `POST /api/admin/operators`, `DELETE /api/platform/emergency-stop` | `POST /api/platform/audit/search`, `POST /api/platform/audit/verify`, `PUT /api/platform/agent-releases/{version}/{platform}/parts/{part}`, `POST /api/platform/emergency-stop` |
+| platformadminisztrátor | `/api/platform/emergency-stop`, `/api/platform/backup`, `/api/platform/operators`, `/api/platform/providers`, `/api/platform/agent-releases` | `POST /api/platform/providers`, `PUT /api/platform/providers/{provider}/secret`, `DELETE /api/platform/providers/{provider}`, `PUT /api/platform/operators/{operator}`, `POST /api/platform/operators/{operator}/recovery`, `POST /api/platform/agent-releases`, `POST /api/platform/agent-releases/{version}/stage`, `POST /api/admin/tenants`, `POST /api/admin/operators`, `DELETE /api/platform/emergency-stop` | `POST /api/platform/audit/search`, `POST /api/platform/audit/verify`, `PUT /api/platform/agent-releases/{version}/{platform}/parts/{part}`, `POST /api/platform/emergency-stop` |
 
 A webpanel Hozzáférés nézete a tagokat, szerepeket, szabályokat és telephelyeket kezeli; a platformadminisztrátor Ügyfelek nézete új ügyfelet és technikust hoz létre, a kódokat egyszer mutatja meg.
 
@@ -187,6 +188,7 @@ Managers cannot exceed their own access: granting a role or allow, removing a de
 | `audit.read` | – | – | `POST …/audit/search`, `POST …/audit/verify` |
 | `recording.read` | `…/recordings` | `POST …/recordings/{recording}/parts/{part}` | – |
 | `recording.manage` | – | `DELETE …/recordings/{recording}` | – |
+| `access.manage` | `…/directory-groups` | `POST …/directory-groups`, `DELETE …/directory-groups/{mapping}` | – |
 | `device.read` | `…/devices/{device}`, `…/devices/{device}/inventory`, `…/devices/{device}/health`, `…/devices/{device}/policy`, `…/devices/{device}/maintenance`, `…/devices/{device}/unattended-policy` | – | – |
 | `terminal.execute` | `…/devices/{device}/terminals` | – | `DELETE …/devices/{device}/terminals/{terminal}` |
 | `domain.join` | `…/devices/{device}/domain-join` | `POST …/devices/{device}/domain-join/units`, `POST …/devices/{device}/domain-join`, `POST …/devices/{device}/domain-join/start` | `DELETE …/devices/{device}/domain-join/{join}` |
@@ -199,7 +201,7 @@ Managers cannot exceed their own access: granting a role or allow, removing a de
 | `alert.acknowledge` | – | – | `POST …/alerts/{alert}/acknowledge` |
 | `script.manage` | – | `POST …/scripts`, `POST …/scripts/{script}/versions`, `PUT …/scripts/{script}` | – |
 | `emergency.stop` | – | `DELETE …/emergency-stop` | `POST …/emergency-stop` |
-| platform administrator | `/api/platform/emergency-stop`, `/api/platform/backup`, `/api/platform/operators`, `/api/platform/agent-releases` | `PUT /api/platform/operators/{operator}`, `POST /api/platform/operators/{operator}/recovery`, `POST /api/platform/agent-releases`, `POST /api/platform/agent-releases/{version}/stage`, `POST /api/admin/tenants`, `POST /api/admin/operators`, `DELETE /api/platform/emergency-stop` | `POST /api/platform/audit/search`, `POST /api/platform/audit/verify`, `PUT /api/platform/agent-releases/{version}/{platform}/parts/{part}`, `POST /api/platform/emergency-stop` |
+| platform administrator | `/api/platform/emergency-stop`, `/api/platform/backup`, `/api/platform/operators`, `/api/platform/providers`, `/api/platform/agent-releases` | `POST /api/platform/providers`, `PUT /api/platform/providers/{provider}/secret`, `DELETE /api/platform/providers/{provider}`, `PUT /api/platform/operators/{operator}`, `POST /api/platform/operators/{operator}/recovery`, `POST /api/platform/agent-releases`, `POST /api/platform/agent-releases/{version}/stage`, `POST /api/admin/tenants`, `POST /api/admin/operators`, `DELETE /api/platform/emergency-stop` | `POST /api/platform/audit/search`, `POST /api/platform/audit/verify`, `PUT /api/platform/agent-releases/{version}/{platform}/parts/{part}`, `POST /api/platform/emergency-stop` |
 
 The web panel's Access view manages members, roles, rules and sites; the platform administrator's Customers view creates tenants and technicians and shows the codes once.
 

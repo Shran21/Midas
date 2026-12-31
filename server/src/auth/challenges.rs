@@ -11,6 +11,8 @@ use super::{AuthError, BrowserBinding, Result, crypto};
 pub(super) enum Ceremony {
     Register(PasskeyRegistration),
     Authenticate(PasskeyAuthentication),
+    /// Somebody is at a directory's own sign-in page.
+    Oidc(super::oidc::Attempt),
 }
 
 pub(super) struct Pending {
